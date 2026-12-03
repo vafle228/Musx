@@ -182,8 +182,6 @@ Desktop.ini
 $RECYCLE.BIN/
 
 # OS generated files #
-Icon?
-
 # Mac desktop service store files
 .DS_Store
 
@@ -226,3 +224,13 @@ AppPackages/
 #####
 
 .env
+
+# Local frontend and desktop build output
+node_modules/
+dist/
+target/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+desktop/src-tauri/gen/schemas/

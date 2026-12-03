@@ -1,0 +1,14 @@
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: src/Musx.Api/Dockerfile
+    ports:
+      - "127.0.0.1:${API_PORT:-8081}:8080"
+  migrate:
+    pull_policy: never
+  web:
+    build: ./web
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

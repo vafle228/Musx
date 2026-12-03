@@ -1,0 +1,61 @@
+# Запуск и проверки
+
+Команды выполняются из корня репозитория, если не указан другой каталог.
+
+## Локальный запуск через Docker
+
+Скопируйте `.env.example` в `.env` и запустите Docker с Linux-контейнерами. В PowerShell файл можно скопировать командой `Copy-Item .env.example .env`. В Linux — `cp .env.example .env`.
+
+```sh
+docker compose up --build -d
+docker compose ps -a
+```
+
+Откройте [MusX в браузере](http://localhost:8080). По умолчанию запрос к [проверке API через веб-клиент](http://localhost:8080/api/health) возвращает `{"status":"ok"}`. API напрямую доступен на порту 8081, PostgreSQL — на 5432. Изменить порты можно в `.env`. Для проверки с iPhone в одной сети откройте адрес компьютера с портом веб-клиента.
+
+Сервис `migrate` завершает работу после применения миграций. Его вывод доступен через `docker compose logs migrate`. Команда `docker compose down` останавливает окружение с сохранением тома базы. Для ранее созданной базы оставьте прежние имя Compose-проекта, пользователя, пароль и имя БД, чтобы подключить тот же том.
+
+## Разработка без пересборки контейнеров
+
+**Сервер.** Требуется .NET SDK 10. При работе с отдельной БД укажите `ConnectionStrings__Musx` или переменные `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` в окружении процесса. Compose читает `.env` сам.
+
+```sh
+dotnet test backend/Musx.slnx
+dotnet run --project backend/src/Musx.Api -- --migrate
+dotnet run --project backend/src/Musx.Api -- --urls http://localhost:8081
+```
+
+**Веб.** Требуется Node.js 24 с npm. Для разработки с Vite и запуска компонентных тестов используйте команды ниже.
+
+```sh
+npm ci --prefix web
+npm --prefix web run dev
+npm --prefix web test
+npm --prefix web run build
+```
+
+**Браузерные тесты.** В каталоге `web/` выполните `npx playwright install chromium`, затем `npm run test:e2e`. Чтобы проверить уже запущенный Compose вместе с API, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080` в окружении перед запуском тестов.
+
+**Настольное приложение.** Установите Rust и зависимости вашей ОС, затем выполните команды ниже. Tauri запускает общий Vite в режиме разработки. Для сборки установщика используйте `npm --prefix desktop run build -- --bundles nsis` на Windows или `--bundles deb` на Linux. [Системные зависимости Tauri](https://v2.tauri.app/start/prerequisites/)
+
+```sh
+npm ci --prefix web
+npm ci --prefix desktop
+npm --prefix desktop run dev
+```
+
+## Контракт HTTP API
+
+После изменения API запустите его на порту 8081 и обновите снимок документа по адресу `/openapi/v1.json`. В PowerShell команда — `curl.exe -fsS http://localhost:8081/openapi/v1.json -o docs/contracts/openapi.json`. В Linux используйте `curl`. CI сравнивает содержимое JSON со снимком, который отдаёт собранный контейнер.
+
+## Развёртывание релиза
+
+Тег релиза должен совпадать с версией установщика. Например, для версии `0.2.0` в `desktop/src-tauri/tauri.conf.json` публикуется тег `v0.2.0`. Workflow проверяет это до публикации образов и сборки пакетов.
+
+На сервере нужны `compose.yaml` и `.env` с паролем PostgreSQL и тегом опубликованных образов в `MUSX_VERSION`. Для закрытых образов потребуется вход в GHCR с правом чтения пакетов. Каноническая конфигурация публикует только порт веб-клиента. Для внешнего HTTPS направьте существующий TLS-прокси на этот порт.
+
+```sh
+docker compose -f compose.yaml pull
+docker compose -f compose.yaml up -d
+docker compose -f compose.yaml ps -a
+```
