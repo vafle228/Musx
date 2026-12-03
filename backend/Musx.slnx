@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Musx.Api/Musx.Api.csproj" />
+    <Project Path="src/Musx.Core/Musx.Core.csproj" />
+    <Project Path="src/Musx.Infrastructure/Musx.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Musx.Api.IntegrationTests/Musx.Api.IntegrationTests.csproj" />
+    <Project Path="tests/Musx.Core.Tests/Musx.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,8 +1,0 @@
-﻿version: "3.8"
-
-services:
-  musx:
-    build:
-      context: .
-      dockerfile: ./docker/dotnet/prod/Dockerfile
-    command: dotnet Musx.Api.dll
