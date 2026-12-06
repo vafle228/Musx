@@ -4,6 +4,7 @@ import { Icon } from './Icon'
 import { Controls, Timeline } from './PlayerControls'
 import { RecordSleeve } from './RecordSleeve'
 import { Queue } from './TrackList'
+import { NextTrackPreview, WaveFeedback } from './WaveFeedback'
 import { art, formatTime, type Player } from './player'
 
 type PlayerProps = {
@@ -43,10 +44,11 @@ export function DesktopQueue({ player, onClose, onStart }: {
       <button className="icon-button" ref={closeButton} onClick={onClose} aria-label="Закрыть очередь"><Icon name="close" size={19} /></button>
     </div>
     {player.current ? <>
+      {player.inWave && <WaveFeedback player={player} />}
       <div className="queue-summary"><span>Дальше</span><span title="Общая длительность">{formatTime(total)}</span></div>
       <Queue player={player} onSelect={track => {
         closeButton.current?.focus({ preventScroll: true })
-        player.start(track)
+        player.selectFromQueue(track)
       }} />
     </> : <div className="empty"><p>Запусти волну, чтобы увидеть следующие треки.</p><button className="primary" onClick={onStart}>Запустить волну</button></div>}
   </aside>
@@ -72,6 +74,7 @@ export function DesktopCover({ player, onClose, onEdit, onQueue, queueOpen, chil
             <div className="room-source"><Icon name="youtube" size={17} /> YouTube <span>·</span> {track.kind}</div>
             <Timeline player={player} onEdit={onEdit} />
             <div className="room-actions"><Controls player={player} /><QueueButton onQueue={onQueue} queueOpen={queueOpen} /></div>
+            {player.inWave && !queueOpen && <NextTrackPreview player={player} />}
           </section>
           {children}
         </div>

@@ -32,18 +32,33 @@ export function formatTime(value: number): string {
 }
 
 type LoadRequest = { track: Track; phase: 'loading' | 'error'; retry: boolean }
-type Playback = { index: number | null; playing: boolean; elapsed: number; request: LoadRequest | null }
+type Playback = {
+  index: number | null
+  order: readonly Track[]
+  beforeReaction: readonly Track[] | null
+  inWave: boolean
+  playing: boolean
+  elapsed: number
+  request: LoadRequest | null
+}
 
-function nextIndex(index: number) {
-  return (index + 1) % tracks.length
+const idle: Playback = {
+  index: null, order: tracks, beforeReaction: null, inWave: false, playing: false, elapsed: 0, request: null,
+}
+
+function advance(state: Playback): Playback {
+  const index = ((state.index ?? -1) + 1) % state.order.length
+  return { ...state, index, elapsed: 0, beforeReaction: null }
 }
 
 export function usePlayer() {
-  const [state, setState] = useState<Playback>({ index: null, playing: false, elapsed: 0, request: null })
-  const current = state.index === null ? null : tracks[state.index]
+  const [state, setState] = useState<Playback>(idle)
+  const current = state.index === null ? null : state.order[state.index]
   const upcoming = state.index === null
-    ? tracks
-    : [...tracks.slice(state.index + 1), ...tracks.slice(0, state.index)]
+    ? state.order
+    : [...state.order.slice(state.index + 1), ...state.order.slice(0, state.index)]
+  const replacedNext = state.beforeReaction && state.index !== null
+    ? state.beforeReaction[(state.index + 1) % state.order.length] : null
 
   useEffect(() => {
     if (!state.playing) return
@@ -51,14 +66,12 @@ export function usePlayer() {
       setState(previous => {
         if (!previous.playing || previous.index === null) return previous
         const elapsed = previous.elapsed + 1
-        if (elapsed >= tracks[previous.index].seconds) {
-          return { ...previous, index: nextIndex(previous.index), elapsed: 0 }
-        }
+        if (elapsed >= previous.order[previous.index].seconds) return advance(previous)
         return { ...previous, elapsed }
       })
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [state.index, state.playing])
+  }, [current, state.playing])
 
   const request = state.request
   useEffect(() => {
@@ -69,7 +82,7 @@ export function usePlayer() {
         if (request.track.failFirstLoad && !request.retry) {
           return { ...previous, request: { ...request, phase: 'error' } }
         }
-        return { index: tracks.indexOf(request.track), playing: true, elapsed: 0, request: null }
+        return { ...idle, index: tracks.indexOf(request.track), playing: true }
       })
     }, 1800)
     return () => window.clearTimeout(timer)
@@ -87,9 +100,34 @@ export function usePlayer() {
     setState(previous => previous.request ? { ...previous, request: null } : previous)
   }
 
-  function start(track: Track = tracks[0]) {
+  function start(track: Track) {
     const index = tracks.findIndex(item => item.id === track.id)
-    if (index >= 0) setState({ index, playing: true, elapsed: 0, request: null })
+    if (index >= 0) setState({ ...idle, index, playing: true })
+  }
+
+  function startWave() {
+    setState({ ...idle, index: 0, inWave: true, playing: true })
+  }
+
+  function selectFromQueue(track: Track) {
+    setState(previous => {
+      const index = previous.order.indexOf(track)
+      if (index < 0) return previous
+      return { ...previous, index, playing: true, elapsed: 0, beforeReaction: null, request: null }
+    })
+  }
+
+  function toggleReaction() {
+    setState(previous => {
+      if (!previous.inWave || previous.index === null || previous.order.length < 3) return previous
+      if (previous.beforeReaction) return { ...previous, order: previous.beforeReaction, beforeReaction: null }
+      const order = [...previous.order]
+      const first = (previous.index + 1) % order.length
+      const second = (first + 1) % order.length
+      order[first] = previous.order[second]
+      order[second] = previous.order[first]
+      return { ...previous, order, beforeReaction: previous.order }
+    })
   }
 
   function toggle() {
@@ -99,16 +137,15 @@ export function usePlayer() {
   }
 
   function next() {
-    setState(previous => ({
-      index: nextIndex(previous.index ?? -1), elapsed: 0, playing: previous.index === null || previous.playing, request: null,
-    }))
+    setState(previous => ({ ...advance(previous), playing: previous.index === null || previous.playing, request: null }))
   }
 
   function previous() {
     setState(playback => {
       if (playback.index === null) return playback
       if (playback.elapsed >= 3) return { ...playback, elapsed: 0, request: null }
-      return { ...playback, index: (playback.index + tracks.length - 1) % tracks.length, elapsed: 0, request: null }
+      const index = (playback.index + playback.order.length - 1) % playback.order.length
+      return { ...playback, index, elapsed: 0, beforeReaction: null, request: null }
     })
   }
 
@@ -116,10 +153,13 @@ export function usePlayer() {
     if (!Number.isFinite(value)) return
     setState(previous => {
       if (previous.index === null) return previous
-      const elapsed = Math.max(0, Math.min(Math.floor(value), tracks[previous.index].seconds))
+      const elapsed = Math.max(0, Math.min(Math.floor(value), previous.order[previous.index].seconds))
       return { ...previous, elapsed }
     })
   }
 
-  return { current, upcoming, playing: state.playing, elapsed: state.elapsed, request, load, retry, cancelLoad, start, toggle, next, previous, seek }
+  return {
+    current, upcoming, playing: state.playing, elapsed: state.elapsed, request, load, retry, cancelLoad,
+    start, toggle, next, previous, seek, inWave: state.inWave, startWave, selectFromQueue, replacedNext, toggleReaction,
+  }
 }

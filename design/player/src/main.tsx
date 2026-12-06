@@ -9,11 +9,13 @@ import { DesktopCover, DesktopDock, DesktopQueue } from './DesktopPlayer'
 import { Queue, TrackRow } from './TrackList'
 import { findTracks, type SearchFilter } from './search'
 import { SearchExamples, SearchPlayer } from './SearchPlayer'
+import { WaveFeedback } from './WaveFeedback'
 import './style.css'
 import './player.css'
 import './mobile-player.css'
 import './desktop-player.css'
 import './search.css'
+import './wave.css'
 
 const featured = tracks.find(track => track.kind === 'DJ-сет')!
 const mobileLayout = window.matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px)')
@@ -153,9 +155,9 @@ function App() {
     if (mobile || alreadyCurrent) openCover()
   }
   function wave() {
-    if (current) openCover()
+    if (player.inWave) openCover()
     else {
-      player.start()
+      player.startWave()
       setQueueOpen(false)
       if (!mobile && window.location.hash === '#cover') setCoverOpen(true)
     }
@@ -188,8 +190,8 @@ function App() {
           <div className="overline"><Icon name="radio" size={17} /> Персональное радио</div>
           <h1>Своя <em>волна</em></h1>
           <p>Знакомые треки и новые открытия.</p>
-          <button className="primary" onClick={wave}><Icon name={current ? 'up' : 'play'} size={17} />
-            {current ? 'Открыть плеер' : 'Запустить волну'}</button>
+          <button className="primary" onClick={wave}><Icon name={player.inWave ? 'up' : 'play'} size={17} />
+            {player.inWave ? 'Открыть плеер' : 'Запустить волну'}</button>
         </div>
       </section>}
 
@@ -227,7 +229,8 @@ function App() {
       <DesktopCover player={player} onClose={returnToCatalog} onEdit={editTime} onQueue={toggleQueue} queueOpen={queueOpen}>{desktopQueue}</DesktopCover>)}
     {mobile && queueOpen && <Dialog title="Очередь" onClose={closeQueue} className="queue-sheet">
       {current ? <><div className="queue-current"><img src={art(current.cover)} alt="" /><div><small>{player.playing ? 'Сейчас играет' : 'На паузе'}</small><strong>{current.title}</strong><span>{current.artist}</span></div></div>
-        <h3>Дальше</h3><Queue player={player} onSelect={choose} /></> :
+        {player.inWave && <WaveFeedback player={player} />}
+        <h3>Дальше</h3><Queue player={player} onSelect={track => { player.selectFromQueue(track); openCover() }} /></> :
         <div className="empty"><p>Запусти волну, чтобы увидеть следующие треки.</p><button className="primary" onClick={wave}>Запустить волну</button></div>}
       {coverOpen && <button className="queue-catalog" onClick={returnToCatalog}><Icon name="down" size={16} /> В каталог</button>}
     </Dialog>}

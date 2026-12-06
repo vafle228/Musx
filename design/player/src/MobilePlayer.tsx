@@ -3,6 +3,7 @@ import { Modal } from './Dialog'
 import { Icon } from './Icon'
 import { Controls, Timeline } from './PlayerControls'
 import { RecordSleeve } from './RecordSleeve'
+import { NextTrackPreview } from './WaveFeedback'
 import { art, type Player } from './player'
 
 export function MobileMini({ player, onExpand }: { player: Player; onExpand: () => void }) {
@@ -22,7 +23,6 @@ export function MobileCover({ player, onClose, onQueue, onEdit }: {
   player: Player; onClose: () => void; onQueue: () => void; onEdit: () => void
 }) {
   const track = player.current!
-  const next = player.upcoming[0]
   return <Modal title="Обложка трека" onClose={onClose} className="cover-screen">
     <div className="cover-layout" style={{ '--art': 'url("' + art(track.cover) + '")' } as CSSProperties}>
       <header className="cover-header">
@@ -43,11 +43,7 @@ export function MobileCover({ player, onClose, onQueue, onEdit }: {
         <Timeline player={player} onEdit={onEdit} />
         <Controls player={player} />
       </div>
-      <button className="queue-peek" onClick={onQueue} aria-haspopup="dialog">
-        <img src={art(next.cover)} alt="" />
-        <span><small>Дальше в очереди</small><strong>{next.title} <span>· {next.artist}</span></strong></span>
-        <Icon name="queue" size={22} />
-      </button>
+      <NextTrackPreview player={player} onQueue={onQueue} />
     </div>
   </Modal>
 }

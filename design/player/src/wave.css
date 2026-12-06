@@ -1,0 +1,72 @@
+.wave-card {
+  min-width: 0;
+  border: 1px solid #e4bdd941;
+  border-radius: 16px;
+  background: linear-gradient(118deg, #473449, #2e2437 70%);
+}
+.wave-feedback {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.feedback-copy { min-width: 0; }
+.feedback-copy small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--apricot);
+  font-size: 11px;
+  font-weight: 650;
+}
+.feedback-copy > span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.3; color: var(--lavender); }
+.feedback-copy b { color: var(--ice); font-weight: 550; }
+.reaction-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #e8c9e64d;
+  border-radius: 24px;
+  color: var(--ice);
+  background: #f6d9ef0d;
+  font-size: 13px;
+  font-weight: 600;
+}
+.reaction-button:hover { background: #f6d9ef1d; }
+.wave-feedback[data-applied=true] .reaction-button { color: #301f2c; background: var(--apricot); border-color: transparent; }
+.wave-card .queue-peek {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid #ffffff20;
+  border-radius: 0 0 15px 15px;
+  background: #100c171f;
+}
+.wave-card button.queue-peek:hover { background: #ffffff09; }
+.room-track .wave-card { margin-top: clamp(16px, 3vh, 32px); }
+.desk-queue .wave-feedback, .queue-sheet .wave-feedback {
+  margin-top: 10px;
+  padding-inline: 0;
+  border-block: 1px solid #ffffff1c;
+}
+.desk-queue:has(.wave-feedback[data-applied=true]) .queue-list > li:first-child strong,
+.queue-sheet:has(.wave-feedback[data-applied=true]) .queue-list > li:first-child strong { color: var(--apricot); }
+@media (max-height: 740px) and (orientation: portrait) {
+  .cover-layout:has(.wave-card) { gap: 10px; }
+  .cover-layout:has(.wave-card) .record-sleeve { width: min(100%, 32dvh); }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .cover-layout:has(.wave-card) { row-gap: 4px; padding-block: 6px; }
+  .cover-layout .wave-feedback { padding-block: 2px; }
+  .cover-layout .wave-card .queue-peek { padding-block: 4px; }
+  .cover-layout .wave-card .queue-peek img { width: 34px; height: 34px; }
+  .queue-sheet:has(.wave-feedback) .queue-current { margin-block: 2px 6px; gap: 8px; padding: 4px 8px; }
+  .queue-sheet:has(.wave-feedback) .queue-current img { width: 28px; height: 28px; border-radius: 5px; }
+  .queue-sheet:has(.wave-feedback) .queue-current > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; }
+  .queue-sheet:has(.wave-feedback) .queue-current strong { margin: 0; font-size: 14px; }
+  .queue-sheet .wave-feedback { margin-top: 0; padding-block: 2px; }
+}
