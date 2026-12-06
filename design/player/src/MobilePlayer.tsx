@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import { Modal } from './Dialog'
 import { Icon } from './Icon'
 import { Controls, Timeline } from './PlayerControls'
+import { RecordSleeve } from './RecordSleeve'
 import { art, type Player } from './player'
 
 export function MobileMini({ player, onExpand }: { player: Player; onExpand: () => void }) {
@@ -29,10 +30,7 @@ export function MobileCover({ player, onClose, onQueue, onEdit }: {
         <span className="brand" aria-label="MusX">mus<span>x</span></span>
       </header>
       <div className="sleeve-stage">
-        <div className="record-sleeve">
-          <div className="vinyl-disc" aria-hidden="true" />
-          <img src={art(track.cover)} alt={'Обложка ' + track.title} />
-        </div>
+        <RecordSleeve track={track} />
       </div>
       <div className="cover-info">
         <div className="cover-meta">
