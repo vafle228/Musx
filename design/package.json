@@ -1,0 +1,29 @@
+{
+  "name": "@musx/design",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": ["system", "assets"],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "exports": {
+    ".": "./system/index.ts",
+    "./styles.css": "./system/components.css",
+    "./tokens.css": "./system/tokens.css",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1"
+  },
+  "peerDependencies": {
+    "react": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "typescript": "~5.9.3"
+  }
+}
