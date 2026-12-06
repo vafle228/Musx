@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test backend/Musx.slnx --configuration Release
+
+  web-and-compose:
+    runs-on: ubuntu-24.04
+    env:
+      POSTGRES_PASSWORD: ci-test-password
+      MUSX_VERSION: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: docker compose -f compose.yaml config --quiet
+      - run: docker compose up --build -d
+      - name: Check API and published contract
+        run: |
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS http://localhost:8080/api/health
+          curl -fsS http://localhost:8080/api/openapi/v1.json | jq -S . > "$RUNNER_TEMP/openapi.json"
+          jq -S . docs/contracts/openapi.json | diff -u - "$RUNNER_TEMP/openapi.json"
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run test:e2e
+        working-directory: web
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:8080
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down --volumes
+
+  desktop:
+    uses: ./.github/workflows/desktop.yml
