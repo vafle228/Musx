@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-const paths: Record<string, ReactNode> = {
+const paths = {
   less: <><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></>,
   undo: <><path d="m9 4-5 5 5 5M5 9h9a6 6 0 0 1 0 12h-2" /></>,
   warning: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3v.2" /></>,
@@ -16,8 +16,10 @@ const paths: Record<string, ReactNode> = {
   radio: <><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><path d="M8.6 8.4a5 5 0 0 0 0 7.2m6.8-7.2a5 5 0 0 1 0 7.2M5.6 5.4a9.2 9.2 0 0 0 0 13.2M18.4 5.4a9.2 9.2 0 0 1 0 13.2" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
   youtube: <><rect x="1" y="4.5" rx="4" width="22" height="15" fill="currentColor" stroke="none" /><path d="m10 8.5 6 3.5-6 3.5z" fill="var(--yt-cutout, #18191e)" stroke="none" /></>,
-}
+} satisfies Record<string, ReactNode>
 
-export function Icon({ name, size = 20 }: { name: keyof typeof paths; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
+export type IconName = keyof typeof paths
+
+export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  return <svg className="mx-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
