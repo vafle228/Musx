@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
 
+const images = import.meta.glob<string>('./assets/*.webp', { eager: true, import: 'default', query: '?url' })
+export function art(file: string) { return images['./assets/' + file] }
+export type Player = ReturnType<typeof usePlayer>
+
 export type Track = {
   id: string
   title: string

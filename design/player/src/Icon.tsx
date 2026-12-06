@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
+  down: <path d="m5 9 7 7 7-7" />,
+  up: <path d="m6 15 6-6 6 6" />,
+  levels: <path d="M4 10v4m4-8v12m4-16v20m4-17v14m4-9v4" />,
   play: <path d="M7 4.8a1 1 0 0 1 1.5-.85l12 7.2a1 1 0 0 1 0 1.7l-12 7.2a1 1 0 0 1-1.5-.85z" fill="currentColor" stroke="none" />,
   pause: <g fill="currentColor" stroke="none"><rect x="5" y="4" width="5" height="16" rx="1.4" /><rect x="14" y="4" width="5" height="16" rx="1.4" /></g>,
   next: <><path d="m5 5 10 7-10 7z" fill="currentColor" strokeLinejoin="round" /><path d="M19 5v14" /></>,

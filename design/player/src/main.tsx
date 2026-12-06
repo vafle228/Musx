@@ -1,55 +1,22 @@
-import { StrictMode, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Icon } from './Icon'
-import { formatTime, tracks, usePlayer, type Track } from './player'
+import { art, formatTime, tracks, usePlayer, type Player, type Track } from './player'
+import { Dialog } from './Dialog'
+import { Controls, Timeline } from './PlayerControls'
+import { MobileCover, MobileMini } from './MobilePlayer'
 import './style.css'
 import './player.css'
+import './mobile-player.css'
 
-const images = import.meta.glob<string>('./assets/*.webp', { eager: true, import: 'default', query: '?url' })
-function art(file: string) { return images['./assets/' + file] }
-type Player = ReturnType<typeof usePlayer>
 type Mode = 'cover' | 'mini'
 type Filter = 'Все' | 'Треки' | 'DJ-сеты'
 const featured = tracks.find(track => track.kind === 'DJ-сет')!
+const mobileLayout = window.matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px)')
 
 function Source() {
   return <span className="source"><Icon name="youtube" size={17} /> YouTube</span>
-}
-
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
-  return <dialog ref={ref} className="dialog" aria-label={title}
-    onCancel={event => { event.preventDefault(); onClose() }}
-    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="dialog-body">
-      <div className="section-heading"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Закрыть"><Icon name="close" /></button></div>
-      {children}
-    </div>
-  </dialog>
-}
-
-function Controls({ player }: { player: Player }) {
-  return <div className="player-controls">
-    <button aria-label="Предыдущий трек" className="icon-button" onClick={player.previous}><Icon name="previous" /></button>
-    <button aria-label={player.playing ? 'Пауза' : 'Продолжить'} className="round-play" onClick={player.toggle}><Icon name={player.playing ? 'pause' : 'play'} /></button>
-    <button aria-label="Следующий трек" className="icon-button" onClick={player.next}><Icon name="next" /></button>
-  </div>
-}
-
-function Timeline({ player, onEdit }: { player: Player; onEdit: () => void }) {
-  const duration = player.current!.seconds
-  return <div className="timeline">
-    <input className="seek" type="range" min={0} max={duration} step={1} value={player.elapsed} aria-label="Позиция воспроизведения"
-      aria-valuetext={formatTime(player.elapsed)} style={{ '--progress': (player.elapsed / duration * 100) + '%' } as CSSProperties}
-      onChange={event => player.seek(Number(event.target.value))} />
-    <div className="timestamps"><button className="clock-edit" aria-label={'Ввести точное время, сейчас ' + formatTime(player.elapsed)}
-      title="Ввести точное время" onClick={onEdit}>{formatTime(player.elapsed)}</button><span>{formatTime(duration)}</span></div>
-  </div>
 }
 
 function TimeDialog({ player, onClose }: { player: Player; onClose: () => void }) {
@@ -77,12 +44,14 @@ function TimeDialog({ player, onClose }: { player: Player; onClose: () => void }
   </Dialog>
 }
 
-function TrackRow({ track, active, playing, onClick, short = false }: {
-  track: Track; active: boolean; playing: boolean; onClick: () => void; short?: boolean
+function TrackRow({ track, active, playing, onClick, short = false, opensCover = false }: {
+  track: Track; active: boolean; playing: boolean; onClick: () => void; short?: boolean; opensCover?: boolean
 }) {
+  const action = active && opensCover ? 'Раскрыть обложку ' : active && playing ? 'Приостановить ' : 'Включить '
+  const icon = active && opensCover ? 'up' : active && playing ? 'pause' : 'play'
   return <li><button className={'track-row' + (active ? ' is-current' : '') + (short ? ' short' : '')}
-    onClick={onClick} aria-label={(active && playing ? 'Приостановить ' : 'Включить ') + track.title + ', ' + track.artist}>
-    <span className="thumb"><img src={art(track.cover)} alt="" /><span className="thumb-action"><Icon name={active && playing ? 'pause' : 'play'} size={16} /></span></span>
+    onClick={onClick} aria-label={action + track.title + ', ' + track.artist}>
+    <span className="thumb"><img src={art(track.cover)} alt="" /><span className="thumb-action"><Icon name={icon} size={16} /></span></span>
     <span className="track-text"><strong>{track.title}</strong><small>{track.artist}</small></span>
     {!short && <Source />}
     <span className="track-time">{formatTime(track.seconds)}</span>
@@ -96,15 +65,30 @@ function Queue({ player, onSelect }: { player: Player; onSelect: (track: Track) 
 
 function App() {
   const player = usePlayer()
+  const [mobile, setMobile] = useState(mobileLayout.matches)
+  const [coverOpen, setCoverOpen] = useState(false)
   const [mode, setMode] = useState<Mode>(window.location.hash === '#mini' ? 'mini' : 'cover')
   const [filter, setFilter] = useState<Filter>('Все')
   const [query, setQuery] = useState('')
   const [panel, setPanel] = useState<'queue' | 'time' | null>(null)
   const catalog = useRef<HTMLElement>(null)
   const current = player.current
-  const expanded = current && mode === 'cover'
-  const compact = current && mode === 'mini'
+  const expanded = current && !mobile && mode === 'cover'
+  const compact = current && (mobile || mode === 'mini')
   const close = () => setPanel(null)
+  function returnToCatalog() {
+    // Unwind native dialogs in order so focus returns to the catalog opener.
+    if (panel) flushSync(close)
+    setCoverOpen(false)
+  }
+  useEffect(() => {
+    const sync = () => {
+      setMobile(mobileLayout.matches)
+      if (!mobileLayout.matches) setCoverOpen(false)
+    }
+    mobileLayout.addEventListener('change', sync)
+    return () => mobileLayout.removeEventListener('change', sync)
+  }, [])
   const queryText = query.trim().toLocaleLowerCase('ru')
   const filtered = tracks.filter(track => {
     const matchesKind = filter === 'Все' || (filter === 'DJ-сеты' ? track.kind === 'DJ-сет' : track.kind === 'Трек')
@@ -112,14 +96,16 @@ function App() {
   })
 
   function choose(track: Track) {
-    if (current?.id === track.id) player.toggle()
-    else player.start(track)
+    if (current?.id !== track.id) player.start(track)
+    else if (!mobile) player.toggle()
     close()
-    if (mode === 'cover') window.scrollTo({ top: 0, behavior: 'instant' })
+    if (mobile) setCoverOpen(true)
+    else if (mode === 'cover') window.scrollTo({ top: 0, behavior: 'instant' })
   }
   function wave() {
-    if (current) player.toggle()
-    else player.start()
+    if (!current) player.start()
+    else if (mobile) setCoverOpen(true)
+    else player.toggle()
   }
   function changeMode(nextMode: Mode) {
     setMode(nextMode)
@@ -160,8 +146,8 @@ function App() {
           <div className="overline"><Icon name="radio" size={17} /> Персональное радио</div>
           <h1>Своя <em>волна</em></h1>
           <p>Знакомые треки и новые открытия.</p>
-          <button className="primary" onClick={wave}><Icon name={current && player.playing ? 'pause' : 'play'} size={17} />
-            {current ? (player.playing ? 'На паузу' : 'Продолжить') : 'Запустить волну'}</button>
+          <button className="primary" onClick={wave}><Icon name={current && mobile ? 'up' : current && player.playing ? 'pause' : 'play'} size={17} />
+            {!current ? 'Запустить волну' : mobile ? 'Открыть плеер' : player.playing ? 'На паузу' : 'Продолжить'}</button>
         </div>}
       </section>
 
@@ -171,7 +157,7 @@ function App() {
           <div className="filters" aria-label="Тип записи">{(['Все', 'Треки', 'DJ-сеты'] as const).map(item =>
             <button key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}</button>)}</div>
           <ul className="tracks">{filtered.map(track => <TrackRow key={track.id} track={track} active={current?.id === track.id}
-            playing={player.playing} onClick={() => choose(track)} />)}</ul>
+            playing={player.playing} opensCover={mobile} onClick={() => choose(track)} />)}</ul>
           {filtered.length === 0 && <div className="empty"><p>В демоподборке ничего не нашлось.</p><button className="text-button" onClick={() => { setQuery(''); setFilter('Все') }}>Показать все записи</button></div>}
         </section>
         <aside className={'side' + (current ? ' side-queue' : '')}>
@@ -183,20 +169,23 @@ function App() {
             </button>}
         </aside>
       </div>
-      <footer className="prototype"><span>Дизайн-прототип <b>·</b> без звука</span><div className="mode-group" role="group" aria-label="Расположение плеера">
+      <footer className="prototype"><span>Дизайн-прототип <b>·</b> без звука</span>{!mobile && <div className="mode-group" role="group" aria-label="Расположение плеера">
         <span>Плеер</span><button aria-pressed={mode === 'cover'} onClick={() => changeMode('cover')}>В обложке</button>
-        <button aria-pressed={mode === 'mini'} onClick={() => changeMode('mini')}>Внизу</button></div></footer>
+        <button aria-pressed={mode === 'mini'} onClick={() => changeMode('mini')}>Внизу</button></div>}</footer>
     </main>
 
-    {compact && <aside className="mini" aria-label="Мини-плеер"><div className="mini-inner">
+    {current && mobile && <MobileMini player={player} onExpand={() => setCoverOpen(true)} />}
+    {compact && !mobile && <aside className="mini" aria-label="Мини-плеер"><div className="mini-inner">
       <div className="mini-track"><img src={art(current.cover)} alt="" /><div><strong>{current.title}</strong><small>{current.artist}</small></div></div>
       <Controls player={player} /><Timeline player={player} onEdit={editTime} />
       <button className="mini-queue icon-button" onClick={openQueue} aria-label="Открыть очередь"><Icon name="queue" /></button>
     </div></aside>}
-    {panel === 'queue' && <Dialog title="Очередь" onClose={close}>
+    {current && mobile && coverOpen && <MobileCover player={player} onClose={returnToCatalog} onQueue={openQueue} onEdit={editTime} />}
+    {panel === 'queue' && <Dialog title="Очередь" onClose={close} className={mobile ? 'queue-sheet' : ''}>
       {current ? <><div className="queue-current"><img src={art(current.cover)} alt="" /><div><small>{player.playing ? 'Сейчас играет' : 'На паузе'}</small><strong>{current.title}</strong><span>{current.artist}</span></div></div>
         <h3>Дальше</h3><Queue player={player} onSelect={choose} /></> :
         <div className="empty"><p>Запусти волну, чтобы увидеть следующие треки.</p><button className="primary" onClick={() => { player.start(); close() }}>Запустить волну</button></div>}
+      {mobile && coverOpen && <button className="queue-catalog" onClick={returnToCatalog}><Icon name="down" size={16} /> В каталог</button>}
     </Dialog>}
     {panel === 'time' && current && <TimeDialog key={current.id} player={player} onClose={close} />}
   </div>

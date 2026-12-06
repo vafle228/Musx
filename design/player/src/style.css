@@ -130,19 +130,12 @@ h2 { font-size: clamp(23px, 2.1vw, 31px); letter-spacing: -.045em; line-height: 
   nav button { min-height: 36px; font-size: 13px; gap: 5px; }
   .search { margin-top: 11px; width: 100%; min-height: 39px; }
   .search input { height: 37px; font-size: 16px; }
-  .hero { min-height: 324px; align-items: flex-end; margin-top: 15px; border-radius: 12px; }
+  .hero { min-height: clamp(230px, 33dvh, 315px); align-items: flex-end; margin-top: 15px; border-radius: 16px; }
   .hero-image { background-position: 66% center; }
   .hero-image::after { background: linear-gradient(0deg, #14121dee 0%, #1411279c 37%, #1b162b0d 76%); }
-  .hero--playing { display: grid; grid-template-columns: 1fr; justify-items: stretch; }
-  .hero--playing .cover-backdrop::after { background: linear-gradient(0deg, #17121be8, #17121b75); }
-  .hero--playing .playing-art { order: -1; width: clamp(120px, 38vw, 169px); margin: 20px auto 0; }
-  .page .hero--playing .now-main { width: 100%; padding: 14px 22px 12px; background: none; }
-  .page .hero--playing .now-main h1 { margin: 4px 0; }
-  .page .hero--playing .player-controls { justify-content: center; margin: 7px 0 0; }
-  .page .hero--playing .timeline { max-width: none; }
   .hero-copy { padding: 23px; }
   .hero-copy h1 { font-size: clamp(43px, 13.1vw, 74px); margin: 8px 0; }
-  .hero-copy .primary { min-height: 44px; margin-top: 15px; }
+  .hero-copy .primary { min-height: 44px; margin-top: 15px; background: #ffdab9; }
   .overline { font-size: 9px; }
   .columns { margin-top: 24px; grid-template-columns: minmax(0,1fr); gap: 26px; }
   .catalog .filters { margin: 12px 0 7px; }
@@ -151,7 +144,7 @@ h2 { font-size: clamp(23px, 2.1vw, 31px); letter-spacing: -.045em; line-height: 
   .feature { margin-top: 12px; min-height: 0; }
   .side-queue { display: none; }
   .prototype { flex-wrap: wrap; margin-top: 24px; }
-  .has-mini { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .has-mini { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   .dialog-body { padding: 18px; }
 }
 @media (min-width: 470px) and (max-width: 700px) {
