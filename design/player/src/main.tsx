@@ -7,12 +7,14 @@ import { Dialog } from './Dialog'
 import { MobileCover, MobileMini } from './MobilePlayer'
 import { DesktopCover, DesktopDock, DesktopQueue } from './DesktopPlayer'
 import { Queue, TrackRow } from './TrackList'
+import { findTracks, type SearchFilter } from './search'
+import { SearchExamples, SearchPlayer } from './SearchPlayer'
 import './style.css'
 import './player.css'
 import './mobile-player.css'
 import './desktop-player.css'
+import './search.css'
 
-type Filter = 'Все' | 'Треки' | 'DJ-сеты'
 const featured = tracks.find(track => track.kind === 'DJ-сет')!
 const mobileLayout = window.matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px)')
 
@@ -45,18 +47,22 @@ function App() {
   const player = usePlayer()
   const [mobile, setMobile] = useState(mobileLayout.matches)
   const [coverOpen, setCoverOpen] = useState(false)
-  const [filter, setFilter] = useState<Filter>('Все')
+  const [filter, setFilter] = useState<SearchFilter>('Все')
   const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
   const [timeOpen, setTimeOpen] = useState(false)
   const queueOpener = useRef<HTMLButtonElement>(null)
   const catalog = useRef<HTMLElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const pendingCover = useRef<string | null>(null)
   const current = player.current
   function closeQueue() {
     setQueueOpen(false)
     if (!mobile) queueOpener.current?.focus({ preventScroll: true })
   }
   function toggleQueue(event: MouseEvent<HTMLButtonElement>) {
+    pendingCover.current = null
     if (queueOpen) closeQueue()
     else {
       queueOpener.current = event.currentTarget
@@ -64,6 +70,8 @@ function App() {
     }
   }
   function openCover() {
+    pendingCover.current = null
+    player.cancelLoad()
     setQueueOpen(false)
     setCoverOpen(true)
   }
@@ -74,6 +82,7 @@ function App() {
   }
   useEffect(() => {
     const sync = () => {
+      pendingCover.current = null
       setMobile(mobileLayout.matches)
       setQueueOpen(false)
       setTimeOpen(false)
@@ -81,6 +90,11 @@ function App() {
     mobileLayout.addEventListener('change', sync)
     return () => mobileLayout.removeEventListener('change', sync)
   }, [])
+  useEffect(() => {
+    if (player.request || !pendingCover.current) return
+    if (mobile && searchOpen && current?.id === pendingCover.current) setCoverOpen(true)
+    pendingCover.current = null
+  }, [player.request, current, mobile, searchOpen])
   useEffect(() => {
     if (mobile || !queueOpen || timeOpen) return
     function dismissQueue(event: KeyboardEvent) {
@@ -92,11 +106,46 @@ function App() {
     window.addEventListener('keydown', dismissQueue)
     return () => window.removeEventListener('keydown', dismissQueue)
   }, [mobile, queueOpen, timeOpen])
-  const queryText = query.trim().toLocaleLowerCase('ru')
-  const filtered = tracks.filter(track => {
-    const matchesKind = filter === 'Все' || (filter === 'DJ-сеты' ? track.kind === 'DJ-сет' : track.kind === 'Трек')
-    return matchesKind && (track.title + ' ' + track.artist + ' ' + track.kind + ' YouTube').toLocaleLowerCase('ru').includes(queryText)
-  })
+  const { results, emptyMessage, filteredOut } = findTracks(searchOpen ? query : '', filter)
+  function changeQuery(value: string) {
+    pendingCover.current = null
+    setSearchOpen(true)
+    setQuery(value)
+    setFilter('Все')
+  }
+  function focusResults() {
+    const heading = catalog.current?.querySelector('h2')
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: 'nearest' })
+  }
+  function home() {
+    pendingCover.current = null
+    setSearchOpen(false)
+    setFilter('Все')
+    setQueueOpen(false)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+  function dismissRequest() {
+    pendingCover.current = null
+    flushSync(() => { player.cancelLoad(); setSearchOpen(true) })
+    focusResults()
+  }
+  function retryResult() {
+    if (!player.request) return
+    pendingCover.current = mobile ? player.request.track.id : null
+    player.retry()
+    focusResults()
+  }
+  function selectResult(track: Track) {
+    if (track.id === current?.id) { openCover(); return }
+    pendingCover.current = mobile ? track.id : null
+    if (player.request?.track.id === track.id) {
+      if (player.request.phase === 'error') player.retry()
+      return
+    }
+    setQueueOpen(false)
+    player.load(track)
+  }
 
   function choose(track: Track) {
     const alreadyCurrent = current?.id === track.id
@@ -114,22 +163,26 @@ function App() {
   const editTime = () => setTimeOpen(true)
   const desktopQueue = !mobile && queueOpen && <DesktopQueue player={player} onClose={closeQueue} onStart={wave} />
 
-  return <div className={'app' + (current ? ' has-mini' : '')}>
+  return <div className={'app' + (current || player.request ? ' has-mini' : '') + (player.request ? ' has-request' : '') + (searchOpen ? ' searching' : '')}>
     <header className="masthead"><div className="header-inner">
-      <a className="brand" href="#top" aria-label="MusX, в начало" onClick={event => { event.preventDefault(); window.scrollTo({ top: 0, behavior: 'instant' }) }}>mus<span>x</span></a>
+      <a className="brand" href="#top" aria-label="MusX, в начало" onClick={event => { event.preventDefault(); home() }}>mus<span>x</span></a>
       <nav aria-label="Навигация">
-        <button className="nav-active" onClick={() => { setQueueOpen(false); window.scrollTo({ top: 0, behavior: 'instant' }) }}><Icon name="radio" size={18} /> Эфир</button>
+        <button className={searchOpen ? '' : 'nav-active'} onClick={home}><Icon name="radio" size={18} /> Эфир</button>
         <button onClick={toggleQueue} aria-expanded={queueOpen}><Icon name="queue" size={17} /> Очередь</button>
       </nav>
-      <form role="search" className="search" onSubmit={event => { event.preventDefault(); catalog.current?.scrollIntoView({ block: 'start' }) }}>
-        <Icon name="search" size={17} /><input aria-label="Найти трек или микс" placeholder="Найти трек или микс" type="search" value={query}
-          onChange={event => { setQuery(event.target.value); setFilter('Все') }} />
-        {query && <button type="button" aria-label="Очистить поиск" onClick={() => setQuery('')}><Icon name="close" size={15} /></button>}
+      <form role="search" className="search" onSubmit={event => { event.preventDefault(); focusResults() }}>
+        <Icon name="search" size={17} /><input ref={searchInput} aria-label="Найти трек или микс" placeholder="Название или ссылка YouTube" type="search" enterKeyHint="search" value={searchOpen ? query : ''}
+          onFocus={() => { pendingCover.current = null; setSearchOpen(true) }} onChange={event => changeQuery(event.target.value)} />
+        {searchOpen && query && <button type="button" aria-label="Очистить поиск" onClick={() => { changeQuery(''); searchInput.current?.focus() }}><Icon name="close" size={15} /></button>}
       </form>
     </div></header>
 
     <main className="page" id="top">
-      <section className="hero" aria-label="Своя волна">
+      {searchOpen ? <header className="search-heading">
+        <div><span className="search-platform"><Icon name="youtube" size={18} /> YouTube</span><h1>Поиск <em>музыки</em></h1></div>
+        <div className="search-sleeves" aria-hidden="true">{[tracks[0], featured, tracks[3]].map(track =>
+          <img key={track.id} src={art(track.cover)} alt="" />)}</div>
+      </header> : <section className="hero" aria-label="Своя волна">
         <div className="hero-image" style={{ backgroundImage: 'url("' + art('hero.webp') + '")' }} />
         <div className="hero-copy">
           <div className="overline"><Icon name="radio" size={17} /> Персональное радио</div>
@@ -138,18 +191,21 @@ function App() {
           <button className="primary" onClick={wave}><Icon name={current ? 'up' : 'play'} size={17} />
             {current ? 'Открыть плеер' : 'Запустить волну'}</button>
         </div>
-      </section>
+      </section>}
 
-      <div className="columns">
+      <div className={'columns' + (searchOpen && !query.trim() ? ' examples-first' : '')}>
         <section className="catalog" ref={catalog} aria-labelledby="catalog-title">
-          <div className="section-heading"><h2 id="catalog-title">{queryText ? 'Результаты поиска' : 'Треки и миксы'}</h2></div>
+          <div className="section-heading"><h2 id="catalog-title" tabIndex={-1}>{searchOpen && query.trim() ? 'Результаты поиска' : 'Треки и миксы'}</h2></div>
           <div className="filters" aria-label="Тип записи">{(['Все', 'Треки', 'DJ-сеты'] as const).map(item =>
-            <button key={item} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}</button>)}</div>
-          <ul className="tracks">{filtered.map(track => <TrackRow key={track.id} track={track} active={current?.id === track.id}
-            onClick={() => choose(track)} />)}</ul>
-          {filtered.length === 0 && <div className="empty"><p>В демоподборке ничего не нашлось.</p><button className="text-button" onClick={() => { setQuery(''); setFilter('Все') }}>Показать все записи</button></div>}
+            <button key={item} aria-pressed={filter === item} onClick={() => { pendingCover.current = null; setFilter(item) }}>{item}</button>)}</div>
+          <ul className="tracks">{results.map(track => <TrackRow key={track.id} track={track} active={current?.id === track.id}
+            search={searchOpen} loadPhase={player.request?.track.id === track.id ? player.request.phase : undefined}
+            onClick={() => searchOpen ? selectResult(track) : choose(track)} />)}</ul>
+          {results.length === 0 && <div className="empty search-empty"><Icon name="search" size={24} /><h3>Ничего не найдено</h3>
+            <p>{emptyMessage}</p><button className="text-button" onClick={() => filteredOut ? setFilter('Все') : changeQuery('')}>
+              {filteredOut ? 'Сбросить фильтр' : 'Показать все записи'}</button></div>}
         </section>
-        {(!mobile || !current) && <aside className="side">
+        {searchOpen ? <SearchExamples onPick={value => { flushSync(() => changeQuery(value)); focusResults() }} /> : (!mobile || !current) && <aside className="side">
           <div className="section-heading"><h2>Длинный микс</h2></div>
             <button className="feature" onClick={() => choose(featured)} aria-label={'Включить микс ' + featured.title}>
               <img src={art(featured.cover)} alt="" /><span className="feature-info"><span className="feature-type">DJ-сет <span>·</span> {formatTime(featured.seconds)}</span>
@@ -160,7 +216,10 @@ function App() {
       <footer className="prototype"><span>Дизайн-прототип <b>·</b> без звука</span></footer>
     </main>
 
-    {current && (mobile ? <MobileMini player={player} onExpand={openCover} /> :
+    <div className="sr-status" role="status">{player.request
+      ? (player.request.phase === 'error' ? 'Не удалось загрузить ' : 'Загружаем ') + player.request.track.title
+      : current && (player.playing ? 'Сейчас играет ' : 'На паузе ') + current.title}</div>
+    {player.request ? <SearchPlayer player={player} onDismiss={dismissRequest} onRetry={retryResult} /> : current && (mobile ? <MobileMini player={player} onExpand={openCover} /> :
       <DesktopDock player={player} onExpand={openCover} onEdit={editTime} onQueue={toggleQueue} queueOpen={queueOpen} />)}
     {!coverOpen && desktopQueue}
     {current && coverOpen && (mobile ?

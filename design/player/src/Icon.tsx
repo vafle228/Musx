@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
+  warning: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3v.2" /></>,
   down: <path d="m5 9 7 7 7-7" />,
   up: <path d="m6 15 6-6 6 6" />,
   levels: <path d="M4 10v4m4-8v12m4-16v20m4-17v14m4-9v4" />,
