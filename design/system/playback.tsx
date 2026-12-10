@@ -27,6 +27,39 @@ export function formatMediaTime(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
 }
 
+type MiniPlayerProps = {
+  track: TrackSummary
+  playing: boolean
+  position: number
+  duration: number
+  onToggle: () => void
+  onSeek: (seconds: number) => void
+  onNext?: () => void
+}
+
+export function MiniPlayer({ track, playing, position, duration, onToggle, onSeek, onNext }: MiniPlayerProps) {
+  return <div className="mx-mini-player mx-glass" role="group" aria-label="Мини-плеер">
+    <Artwork src={track.cover} />
+    <div className="mx-track-copy">
+      <small>{playing ? 'Сейчас играет' : 'На паузе'}{track.source && <> · {track.source.name}</>}
+        {track.source?.status && <> · {track.source.status}</>}</small>
+      <strong>{track.title}</strong>
+      <small>{track.artist}</small>
+    </div>
+    <SeekBar value={position} duration={duration} onSeek={onSeek} />
+    <div className="mx-mini-transport" data-musx-accent="player">
+      <PlaybackControls playing={playing} onToggle={onToggle} onNext={onNext} />
+    </div>
+  </div>
+}
+
+export function QueueChangeNotice({ onUndo }: { onUndo: () => void }) {
+  return <div className="mx-queue-change">
+    <span role="status">Очередь обновлена</span>
+    <Button variant="quiet" onClick={onUndo}>Отменить</Button>
+  </div>
+}
+
 type SeekBarProps = {
   value: number
   duration: number

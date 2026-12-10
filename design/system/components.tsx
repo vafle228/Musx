@@ -1,12 +1,13 @@
-import { useRef, type ButtonHTMLAttributes, type ImgHTMLAttributes, type InputHTMLAttributes } from 'react'
+import { useId, useRef, type ButtonHTMLAttributes, type ImgHTMLAttributes, type InputHTMLAttributes } from 'react'
 import { Icon, type IconName } from './Icon'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'quiet'
+  size?: 'default' | 'large'
 }
 
-export function Button({ className = '', type = 'button', variant = 'primary', ...props }: ButtonProps) {
-  return <button {...props} className={`mx-button ${className}`} type={type} data-variant={variant} />
+export function Button({ className = '', type = 'button', variant = 'primary', size, ...props }: ButtonProps) {
+  return <button {...props} className={`mx-button ${className}`} type={type} data-variant={variant} data-size={size} />
 }
 
 type IconButtonProps = Omit<ButtonProps, 'children' | 'aria-label' | 'variant'> & {
@@ -64,7 +65,7 @@ export type TrackSummary = {
   cover: string
   duration: string
   kind?: string
-  source?: { name: string; icon?: IconName }
+  source?: { name: string; icon?: IconName; status?: string }
 }
 
 type TrackRowProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-busy' | 'aria-current' | 'children' | 'type'> & {
@@ -82,11 +83,12 @@ const trackAction = {
 
 export function TrackRow({ track, state = 'idle', compact = false, className = '', ...props }: TrackRowProps) {
   return <button
-    aria-label={`${trackAction[state]} ${track.title}, ${track.artist}`}
+    aria-label={[`${trackAction[state]} ${track.title}`, track.artist, track.source?.name, track.source?.status].filter(Boolean).join(', ')}
     {...props}
     className={`mx-track ${className}`}
     type="button"
     data-state={state}
+    data-compact={compact || undefined}
     aria-current={state === 'playing' || undefined}
     aria-busy={state === 'loading' || undefined}
   >
@@ -94,14 +96,40 @@ export function TrackRow({ track, state = 'idle', compact = false, className = '
     <span className="mx-track-copy">
       <strong>{track.title}</strong>
       <small>{track.artist}{track.kind && <> · {track.kind}</>}</small>
+      {track.source && <small className="mx-track-mobile-source">
+        {track.source.name}{track.source.status && <> · {track.source.status}</>}
+      </small>}
     </span>
     {!compact && track.source && <span className="mx-track-source">
       {track.source.icon && <Icon name={track.source.icon} size={16} />}
-      {track.source.name}
+      <span>{track.source.name}{track.source.status && <small>{track.source.status}</small>}</span>
     </span>}
     <span className="mx-track-time">{track.duration}</span>
     {state === 'playing' && <Icon name="levels" size={16} />}
     {state === 'loading' && <span className="mx-spinner" aria-hidden="true" />}
     {state === 'error' && <Icon name="warning" size={16} />}
   </button>
+}
+
+export type SourceOption = { id: string; name: string; status: string }
+
+type SourcePickerProps = {
+  options: readonly SourceOption[]
+  value: string
+  onChange: (id: string) => void
+}
+
+export function SourcePicker({ options, value, onChange }: SourcePickerProps) {
+  const group = useId()
+
+  return <fieldset className="mx-source-picker">
+    <legend>Выберите площадку</legend>
+    <div className="mx-source-options">
+      {options.map(option => <label key={option.id}>
+        <input type="radio" name={group} value={option.id} checked={option.id === value}
+          onChange={() => onChange(option.id)} />
+        <span><strong>{option.name}</strong><small>{option.status}</small></span>
+      </label>)}
+    </div>
+  </fieldset>
 }
