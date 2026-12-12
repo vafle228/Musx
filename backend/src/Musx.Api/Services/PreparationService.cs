@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Musx.Api.Exceptions;
 using Musx.Api.Factories;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Providers.YouTube;
@@ -34,7 +35,7 @@ public sealed class PreparationService
     }
 
     public async Task<Preparation> PrepareAsync(
-        Guid owner,
+        PlaybackOwner owner,
         string baseUrl,
         PrepareRequest request,
         CancellationToken cancellationToken)

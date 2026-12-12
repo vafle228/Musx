@@ -1,0 +1,34 @@
+namespace Musx.Core.Entities;
+
+public sealed class Listening
+{
+    public Guid UserId { get; init; }
+    public Guid PlayId { get; init; }
+    public required string TrackId { get; init; }
+    public required string SourceId { get; init; }
+    public required string Title { get; init; }
+    public required string Artist { get; init; }
+    public long DurationMs { get; init; }
+    public DateTimeOffset StartedAt { get; init; }
+    public int Sample { get; private set; } = -1;
+    public long PositionMs { get; private set; }
+    public long ListenedMs { get; private set; }
+
+    public bool TryUpdate(int sample, long positionMs, long listenedMs)
+    {
+        if (sample < Sample)
+            return true;
+
+        if (sample == Sample)
+            return positionMs == PositionMs && listenedMs == ListenedMs;
+
+        if (listenedMs < ListenedMs)
+            return false;
+
+        Sample = sample;
+        PositionMs = positionMs;
+        ListenedMs = listenedMs;
+
+        return true;
+    }
+}

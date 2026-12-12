@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Artwork, Button, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import { moods, songKey, type Song } from './catalog'
+import { HistoryNotice } from './Library'
 import { useMusic } from './music'
 import { Track } from './Track'
 import { TrackSearch } from './TrackSearch'
@@ -10,7 +11,12 @@ export function Home() {
   const { player, go } = useMusic()
   const [restart, setRestart] = useState<{ seed?: Song }>()
   const trigger = useRef<HTMLElement | null>(null)
-  const recent = [...new Map(player.history.map(({ song }) => [songKey(song), song])).values()].slice(0, 4)
+  const recent = new Map<string, Song>()
+  for (const { song } of player.history) {
+    const key = songKey(song)
+    if (!recent.has(key)) recent.set(key, song)
+    if (recent.size === 4) break
+  }
 
   function start(seed?: Song) {
     if (!player.current) return player.startWave(seed)
@@ -27,7 +33,7 @@ export function Home() {
     })
   }
 
-  return <div className={player.current ? 'home populated' : 'home'}>
+  return <div className={player.current || recent.size ? 'home populated' : 'home'}>
     <h1 className="mx-visually-hidden">Моя волна</h1>
     <div className="wave">
       {restart ? <section className="restart" aria-label="Перезапуск волны" onKeyDown={event => {
@@ -55,13 +61,14 @@ export function Home() {
         </button>)}
       </div>
     </section>
-    {recent.length > 0 && <section className="content recent">
+    {(recent.size > 0 || player.historyStatus.page.state === 'error') && <section className="content recent">
       <div className="heading">
         <h2>Недавно слушали</h2>
         <Button className="link" variant="quiet" onClick={() => go('history')}>Вся история <span aria-hidden="true">→</span></Button>
       </div>
+      <HistoryNotice />
       <div className="recent-list">
-        {recent.map(song => <Track key={songKey(song)} song={song} />)}
+        {[...recent].map(([key, song]) => <Track key={key} song={song} />)}
       </div>
     </section>}
   </div>

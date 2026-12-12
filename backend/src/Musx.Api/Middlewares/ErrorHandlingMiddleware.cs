@@ -1,3 +1,4 @@
+using System.Globalization;
 using Musx.Api.Mappers;
 
 namespace Musx.Api.Middlewares;
@@ -54,6 +55,8 @@ internal sealed class ErrorHandlingMiddleware
 
         response.Headers.CacheControl = "no-store";
         response.StatusCode = error.Status;
+        if (error.RetryAfterSeconds is int seconds)
+            response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
 
         if (!HttpMethods.IsHead(context.Request.Method))
             await Results.Problem(error.ToProblemDetails()).ExecuteAsync(context);

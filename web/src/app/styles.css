@@ -150,8 +150,8 @@ main:focus { outline: none; }
 .match .mx-track { border: 0; }
 .matches .link { margin-top: var(--mx-space-5); font-size: 16px; }
 .search h1 { display: none; }
-.search-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mx-space-3); margin-block: var(--mx-space-4); }
-.search-error p { margin: 0; }
+.search-error, .history-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mx-space-3); margin-block: var(--mx-space-4); }
+.search-error p, .history-error p { margin: 0; }
 .search-error p:not([role]) { flex-basis: 100%; }
 .search > h2, .youtube .heading, .history h2, .profile h2 { margin-block: 40px 16px; }
 .search .shelf { --columns: 6; }
@@ -164,7 +164,7 @@ main:focus { outline: none; }
 .columns .heading, .favorites { margin-bottom: 12px; }
 .columns ol { padding-left: 26px; }
 .columns li::marker { color: var(--mx-muted); font-variant-numeric: tabular-nums; }
-.collection p, .profile p, .history p { margin-block: 24px; max-width: 56ch; }
+.collection p, .profile p, .history > p { margin-block: 24px; max-width: 56ch; }
 .favorites, .history-row { display: flex; gap: 16px; align-items: center; }
 .favorites { margin-top: 28px; }
 .favorites > svg {

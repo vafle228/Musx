@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Appearance, Button, Icon, MusXLogo, PlaybackNotice, type AppearanceValue } from '@musx/design'
+import { AccountForm, AccountPanel, initial, RestoreAccount, type AccessMode } from './Account'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
 import { MusicContext, type Page } from './music'
 import { FullPlayer, Mini, Queue } from './Playback'
+import { useAccount } from './useAccount'
 import { usePlayer } from './usePlayer'
 
 const sections = { home: 'Моя волна', search: 'Поиск', collection: 'Коллекция' }
@@ -14,11 +16,19 @@ const platform = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'ios'
 type View = 'catalog' | 'player' | 'queue'
 
 export function App() {
-  const player = usePlayer()
+  const account = useAccount()
+  if (account.token && !account.profile) return <RestoreAccount account={account} />
+  // При смене слушателя сбрасываем и очередь, и открытые результаты поиска, и сам аудиопоток.
+  return <PlayerApp key={account.profile?.userId} account={account} />
+}
+
+function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
+  const player = usePlayer(account.token)
+  const [access, setAccess] = useState<AccessMode>()
   const [page, setPage] = useState<Page>('home')
   const [view, setView] = useState<View>('catalog')
   const [appearance, setAppearance] = useState<AppearanceValue>({ theme: 'system', material: 'auto', accent: 'wave' })
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(account.expired ? 'Сеанс завершён. Войди снова через профиль.' : '')
   const historyParent = useRef<Page>('home')
   const profileParent = useRef<Page>('home')
   const lastPage = useRef(page)
@@ -31,8 +41,8 @@ export function App() {
   const tab = page === 'seed' ? 'home' : page === 'history' ? 'collection' : page
 
   function go(next: Page) {
-    if (next === 'history' && page !== 'profile') historyParent.current = page
-    if (next === 'profile') profileParent.current = page
+    if (next === 'history' && (page !== 'profile' || profileParent.current !== 'history')) historyParent.current = page
+    if (next === 'profile' && (page !== 'history' || historyParent.current !== 'profile')) profileParent.current = page
     setPage(next)
     setView('catalog')
     window.scrollTo(0, 0)
@@ -83,6 +93,9 @@ export function App() {
   const cover = player.current?.song.cover
   const { request } = player
 
+  if (access) return <AccountForm mode={access} appearance={appearance}
+    onClose={() => setAccess(undefined)} onSession={account.change} />
+
   return <MusicContext.Provider value={{ player, go, openPlayer, notify: setNotice }}>
     <div className="mx-theme app" data-musx-theme={inCatalog ? appearance.theme : 'dark'}
       data-musx-platform={platform} data-musx-material={appearance.material} data-musx-accent={appearance.accent}
@@ -111,7 +124,12 @@ export function App() {
             </Button>)}
           </nav>
           <Button variant="quiet" className="avatar" aria-label="Профиль" aria-current={page === 'profile' ? 'page' : undefined}
-            onClick={() => go(page === 'profile' ? profileParent.current : 'profile')}>К</Button>
+            onClick={() => go(page === 'profile' ? profileParent.current : 'profile')}>
+            {account.profile ? initial(account.profile.name) :
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" /><path d="M4 21a8 7 0 0 1 16 0" />
+              </svg>}
+          </Button>
         </header>
         <main tabIndex={-1} ref={catalog}>
           {page === 'home' && <Home />}
@@ -121,7 +139,7 @@ export function App() {
           {page === 'collection' && <Collection />}
           {page === 'profile' && <section className="content profile">
             <h1>Профиль</h1>
-            <p>Ищи музыку на YouTube по названию, исполнителю или ссылке. Демотреки воспроизводятся без звука. Очередь, история, лайки и настройки сохраняются до перезагрузки.</p>
+            <AccountPanel account={account} open={setAccess} />
             <h2>Оформление</h2>
             <Appearance value={appearance} onChange={setAppearance} />
           </section>}

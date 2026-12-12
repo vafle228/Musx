@@ -35,6 +35,15 @@ dotnet run --project backend/src/Musx.Api -- --urls http://localhost:8081
 | Адаптер YouTube, MP4 и настройки подключения | `dotnet test backend/tests/Musx.Infrastructure.Tests` |
 | HTTP API с подменой внешнего источника | `dotnet test backend/tests/Musx.Api.IntegrationTests` |
 
+Для интеграционных тестов аккаунтов и истории укажите строку подключения к отдельной тестовой базе PostgreSQL в `MUSX_TEST_POSTGRES`. Эти команды PowerShell подходят для PostgreSQL из Compose с настройками `.env.example`.
+
+```powershell
+$env:MUSX_TEST_POSTGRES = 'Host=127.0.0.1;Database=musx_tests;Username=postgres;Password=musx-local-only'
+dotnet test backend/Musx.slnx
+```
+
+Тесты применяют миграции и создают слушателей со случайными адресами. При первом запуске нужны права на создание БД, если её ещё нет. Без этой переменной проверки, которым нужен PostgreSQL, пропускаются. В CI для них запускается отдельный PostgreSQL 16.
+
 **Веб.** Требуется Node.js 24 с npm. Для разработки с Vite и запуска компонентных тестов используйте команды ниже.
 
 ```sh
@@ -56,9 +65,11 @@ npm ci --prefix desktop
 npm --prefix desktop run dev
 ```
 
-Собранный Tauri обращается к `http://127.0.0.1:8081`. Для другого сервера перед сборкой задайте `VITE_MUSX_API_URL`, например `https://musx.example/api`. В браузере и режиме разработки Tauri используется прокси `/api`. При внешнем HTTPS укажите в `.env` публичный адрес API с префиксом в `MUSX_PUBLIC_API_URL`, чтобы сервер возвращал правильные ссылки на аудио. Без Compose ту же настройку задаёт `Playback__PublicBaseUrl`. Прототип предназначен для доверенной сети. До появления аккаунтов идентификатор сеанса разделяет очереди, но не ограничивает доступ к сервису.
+Собранный Tauri обращается к `http://127.0.0.1:8081`. Для другого сервера перед сборкой задайте `VITE_MUSX_API_URL`, например `https://musx.example/api`. В браузере и режиме разработки Tauri используется прокси `/api`. При внешнем HTTPS укажите в `.env` публичный адрес API с префиксом в `MUSX_PUBLIC_API_URL`, чтобы сервер возвращал правильные ссылки на аудио. Без Compose ту же настройку задаёт `Playback__PublicBaseUrl`. Поиск и воспроизведение доступны гостям. Для передачи паролей и токенов за пределами локального компьютера используйте HTTPS.
 
-Для проверки [поиска](youtube-search.md) и [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- search.spec.ts youtube.spec.ts`. Понадобится Chrome с поддержкой AAC. Без явного включения два теста с реальным источником пропускаются, чтобы CI не зависел от YouTube.
+Для проверки [поиска](youtube-search.md) и [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- search.spec.ts youtube.spec.ts`. Понадобится браузер с поддержкой AAC. Без явного включения тесты с реальным источником пропускаются, чтобы CI не зависел от YouTube.
+
+Для проверки входа и истории на тестовом Compose задайте `PLAYWRIGHT_BASE_URL` и `MUSX_TEST_ACCOUNTS=1`, выполните `npm --prefix web run test:e2e -- accounts.spec.ts`. Проверка создаёт аккаунты в базе этого стенда. С `MUSX_LIVE_YOUTUBE=1` второй сценарий воспроизводит трек, меняет аккаунт и проверяет историю после повторного входа.
 
 ## Контракт HTTP API
 

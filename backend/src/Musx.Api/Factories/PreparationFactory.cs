@@ -9,7 +9,7 @@ namespace Musx.Api.Factories;
 internal static class PreparationFactory
 {
     public static Reservation Create(
-        Guid owner,
+        PlaybackOwner owner,
         string baseUrl,
         string videoId,
         bool manual,

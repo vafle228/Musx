@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from 'react'
+import type { SourceName } from '@musx/design'
+import { request } from './api'
+import type { Song } from './catalog'
+import type { Entry } from './usePlayer'
+import { trackSong, type TrackData } from './youtube'
+
+type Play = { playId: string; time: number; song: Song; source: SourceName }
+type HistoryPage = {
+  items: { playId: string; startedAt: string; sourceId: string; track: TrackData }[]
+  nextCursor?: string
+}
+type PageState = { state: 'loading' | 'ready' | 'error'; cursor?: string }
+type Sample = {
+  trackId: string
+  sourceId: string
+  startedAt: string
+  sample: number
+  positionMs: number
+  listenedMs: number
+}
+type Pending = { data: Sample; sending?: Promise<void> }
+
+function newPlayId() {
+  // На iPhone при подключении по локальному HTTP нет crypto.randomUUID.
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')
+}
+
+// У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
+function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
+  let play: Play | undefined
+  let previous: Sample | undefined
+  let listened = 0
+  let from: number | undefined
+
+  function resume(audio: HTMLAudioElement) {
+    if (play && !audio.paused && !audio.seeking) from ??= audio.currentTime
+  }
+
+  function count(audio: HTMLAudioElement) {
+    if (from === undefined) return
+    if (!audio.seeking) listened += Math.max(0, audio.currentTime - from)
+    from = audio.currentTime
+  }
+
+  function update(audio: HTMLAudioElement, periodic = false) {
+    if (!play) return
+    count(audio)
+    const positionMs = Math.round(audio.currentTime * 1000)
+    const listenedMs = Math.round(listened * 1000)
+    if (previous) {
+      if (periodic && listenedMs - previous.listenedMs < 15_000) return
+      if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
+    }
+    previous = {
+      trackId: entry.song.videoId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
+      sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
+    }
+    save(play.playId, previous)
+  }
+
+  // Считаем только пройденные участки дорожки. Перед перемоткой закрываем предыдущий участок.
+  function stop(audio?: HTMLAudioElement) {
+    if (audio) count(audio)
+    from = undefined
+  }
+
+  return {
+    id: entry.id, resume, update, stop,
+    playing(audio: HTMLAudioElement) {
+      if (!play) {
+        play = record(entry)
+        update(audio)
+      }
+      resume(audio)
+    },
+    pause(audio: HTMLAudioElement) {
+      stop(audio)
+      update(audio)
+    },
+    end(audio: HTMLAudioElement) {
+      stop(audio)
+      update(audio)
+      play = previous = undefined
+      listened = 0
+    },
+  }
+}
+
+export function useHistory(token?: string) {
+  const [rows, setRows] = useState<Play[]>([])
+  const [page, setPage] = useState<PageState>({ state: token ? 'loading' : 'ready' })
+  const [saveError, setSaveError] = useState(false)
+  const pending = useRef(new Map<string, Pending>())
+  const active = useRef<ReturnType<typeof playback> | undefined>(undefined)
+
+  useEffect(() => {
+    if (!token || page.state !== 'loading') return
+    const controller = new AbortController()
+    const { signal } = controller
+    const query = new URLSearchParams({ limit: '20' })
+    if (page.cursor) query.set('cursor', page.cursor)
+    async function load() {
+      try {
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+        const response = await request('/history?' + query, timeout, 'GET', undefined, token)
+        const { items, nextCursor }: HistoryPage = await response.json()
+        if (signal.aborted) return
+        const loaded = items.map(({ playId, startedAt, track, sourceId }) => {
+          const song = trackSong({ ...track, defaultSourceId: sourceId })
+          return { playId, time: Date.parse(startedAt), song, source: song.source.name }
+        })
+        // Пока история загружалась, слушатель мог уже включить трек.
+        setRows(current => {
+          const known = new Set(current.map(row => row.playId))
+          return [...current, ...loaded.filter(row => !known.has(row.playId))]
+        })
+        setPage({ state: 'ready', cursor: nextCursor })
+      } catch {
+        if (!signal.aborted) setPage({ ...page, state: 'error' })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [page, token])
+
+  function record({ song, source }: Entry): Play {
+    const play = { playId: newPlayId(), song, source, time: Date.now() }
+    setRows(list => [play, ...list])
+    return play
+  }
+
+  function save(id: string, data: Sample) {
+    if (!token) return
+    const writes = pending.current
+    const item: Pending = { data }
+    // В каждом обновлении уже учтено всё время запуска. Для повтора достаточно последнего.
+    writes.set(id, item)
+    item.sending = request('/history/' + id, AbortSignal.timeout(10_000), 'PUT', data, token, true)
+      .then(() => {
+        if (writes.get(id) === item) writes.delete(id)
+      })
+      .catch(() => { item.sending = undefined })
+      .finally(() => setSaveError([...writes.values()].some(write => !write.sending)))
+  }
+
+  async function retry() {
+    setSaveError(false)
+    for (const [id, item] of pending.current) {
+      if (!item.sending) save(id, item.data)
+    }
+    await Promise.all([...pending.current.values()].map(item => item.sending))
+    return pending.current.size === 0
+  }
+
+  function forAudio(entry: Entry) {
+    if (active.current?.id !== entry.id) active.current = playback(entry, record, save)
+    return active.current
+  }
+
+  function demo(entry: Entry) {
+    active.current = undefined
+    if (!token) record(entry)
+  }
+
+  function changeSource(song: Song, source: SourceName) {
+    if (!token) setRows(list => list[0]?.song === song ? [{ ...list[0], source }, ...list.slice(1)] : list)
+  }
+
+  return {
+    rows, forAudio, demo, changeSource,
+    pause: (audio: HTMLAudioElement) => active.current?.pause(audio),
+    beforeSeek: (audio: HTMLAudioElement) => active.current?.stop(audio),
+    status: {
+      signedIn: !!token, page, saveError, retry,
+      load: () => setPage({ ...page, state: 'loading' }),
+    },
+  }
+}

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { catalog, songKey, youtube, type Song } from './catalog'
+import { useHistory } from './history'
 import { prepareAudio, release } from './youtube'
 
 type Selection = { song: Song; source: SourceName }
@@ -9,7 +10,6 @@ type Session = {
   current?: Entry
   queue: Entry[]
   past: Entry[]
-  history: (Entry & { time: number })[]
   audio?: HTMLAudioElement
   position: number
   playing: boolean
@@ -17,13 +17,14 @@ type Session = {
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
 type Request = { song: Song; failure?: { message: string; retry: () => void } }
 
-const initial: Session = { queue: [], past: [], history: [], position: 0, playing: false }
+const initial: Session = { queue: [], past: [], position: 0, playing: false }
 
 function pastWithCurrent(state: Session) {
   return state.current ? [...state.past, state.current] : state.past
 }
 
-export function usePlayer() {
+export function usePlayer(token?: string) {
+  const history = useHistory(token)
   const [session, setSession] = useState<Session>(initial)
   const [likes, setLikes] = useState<Song[]>([])
   const [sources, setSources] = useState(() => new Map<Song, SourceName>())
@@ -46,10 +47,10 @@ export function usePlayer() {
   function switchTo(item: Entry, arrange?: Arrange) {
     cancel()
     function activate(next: Entry, audio?: HTMLAudioElement) {
-      const time = Date.now()
+      if (!audio) history.demo(next)
       setNeedsTap(false)
       setSession(s => ({ ...s, ...arrange?.(s), current: next, audio, playing: !audio,
-        position: arrange ? 0 : s.position, history: audio ? s.history : [{ ...next, time }, ...s.history] }))
+        position: arrange ? 0 : s.position }))
     }
 
     const { song } = item
@@ -81,6 +82,7 @@ export function usePlayer() {
 
   const failed = useEffectEvent((element: HTMLAudioElement) => {
     if (audio !== element || !current) return
+    history.pause(element)
     setSession(s => ({ ...s, playing: false }))
     if (!pending.current) setRequest({ song: current.song,
       failure: { message: 'Воспроизведение прервалось', retry: () => switchTo(current) } })
@@ -101,26 +103,46 @@ export function usePlayer() {
 
   useEffect(() => {
     if (!audio || !current) return
+    const play = history.forAudio(current)
+    const flush = () => play.update(audio)
+    const onHide = () => { if (document.hidden) flush() }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onHide)
     // WebKitGTK при возобновлении после перемотки иногда присылает только play.
     // Кнопку обновляем сразу, в историю по-прежнему пишем после начала звука.
-    audio.onplay = () => setSession(s => ({ ...s, playing: true }))
-    audio.onplaying = () => {
-      const time = Date.now()
-      setNeedsTap(false)
-      setSession(s => ({ ...s, playing: true, history: s.history[0]?.id === current.id
-        ? s.history : [{ ...current, time }, ...s.history] }))
+    audio.onplay = () => {
+      play.resume(audio)
+      setSession(s => ({ ...s, playing: true }))
     }
-    audio.onpause = () => setSession(s => ({ ...s, playing: false }))
+    audio.onplaying = () => {
+      play.playing(audio)
+      setNeedsTap(false)
+      setSession(s => ({ ...s, playing: true }))
+    }
+    audio.onpause = () => {
+      play.pause(audio)
+      setSession(s => ({ ...s, playing: false }))
+    }
+    audio.onseeking = () => play.stop()
+    audio.onseeked = () => play.resume(audio)
     audio.ontimeupdate = () => {
+      play.update(audio, true)
       const position = Math.floor(audio.currentTime)
       setSession(s => s.position === position ? s : { ...s, position })
     }
-    audio.onended = ended
+    audio.onended = () => {
+      play.end(audio)
+      ended()
+    }
     audio.onerror = () => failed(audio)
     if (position) audio.currentTime = position
     resume(audio)
     return () => {
-      audio.onplay = audio.onplaying = audio.onpause = audio.ontimeupdate = audio.onended = audio.onerror = null
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onHide)
+      play.pause(audio)
+      audio.onplay = audio.onplaying = audio.onpause = audio.onseeking = audio.onseeked = null
+      audio.ontimeupdate = audio.onended = audio.onerror = null
       release(audio)
     }
   }, [audio])
@@ -159,11 +181,9 @@ export function usePlayer() {
 
   function setSource(song: Song, source: SourceName) {
     setSources(prev => new Map(prev).set(song, source))
-    setSession(s => {
-      if (s.current?.song !== song || s.current.source === source) return s
-      const [latest, ...older] = s.history
-      return { ...s, current: { ...s.current, source }, history: [{ ...latest, source }, ...older] }
-    })
+    if (current?.song !== song || current.source === source) return
+    history.changeSource(song, source)
+    setSession(s => s.current?.song === song ? { ...s, current: { ...s.current, source } } : s)
   }
 
   function like(song: Song) {
@@ -244,8 +264,20 @@ export function usePlayer() {
 
   return { ...session, controls, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
     startWave, enqueue, play, skip, move, remove, request, cancel, needsTap,
+    history: history.rows, historyStatus: history.status,
+    async flushHistory() {
+      cancel()
+      if (audio) {
+        audio.pause()
+        history.pause(audio)
+      }
+      return history.status.retry()
+    },
     seek(position: number) {
-      if (audio) audio.currentTime = position
+      if (audio) {
+        history.beforeSeek(audio)
+        audio.currentTime = position
+      }
       setSession(s => ({ ...s, position }))
     },
   }
