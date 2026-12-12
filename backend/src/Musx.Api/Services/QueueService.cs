@@ -15,16 +15,14 @@ namespace Musx.Api.Services;
 public sealed class QueueService
 {
     private readonly PlaybackStore store;
-    private readonly WaveCatalog catalog;
     private readonly SearchService search;
     private readonly AppDbContext database;
     private readonly IMemoryCache cache;
 
     public QueueService(
-        PlaybackStore store, WaveCatalog catalog, SearchService search, AppDbContext database, IMemoryCache cache)
+        PlaybackStore store, SearchService search, AppDbContext database, IMemoryCache cache)
     {
         this.store = store;
-        this.catalog = catalog;
         this.search = search;
         this.database = database;
         this.cache = cache;
@@ -37,13 +35,7 @@ public sealed class QueueService
             throw new ApiException(ApiErrors.InvalidRequest);
 
         EntryFactory.ValidateTrack(request.TrackId, request.SourceId);
-        var track = catalog.Find(request.TrackId);
-        if (track is null)
-        {
-            var lookup = new SearchRequest { Query = $"https://youtu.be/{request.TrackId}" };
-            track = (await search.SearchAsync(lookup, cancellationToken)).Items.Single();
-        }
-
+        var track = await search.LookupAsync(owner, request.TrackId, cancellationToken);
         var item = EntryFactory.Create(track, "manual", request.SourceId);
 
         return await store.UpdateAsync(owner, revision, session =>

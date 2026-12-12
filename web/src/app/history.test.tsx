@@ -21,8 +21,8 @@ function HistoryView() {
 function row(playId: string, daysAgo: number) {
   const startedAt = new Date()
   startedAt.setDate(startedAt.getDate() - daysAgo)
-  const { sourceId, videoId, title, artist } = youtube[0]
-  const track = { title, artist, trackId: videoId, sources: [{ durationMs: 159000 }] }
+  const { sourceId, trackId, title, artist } = youtube[0]
+  const track = { title, artist, trackId, sources: [{ durationMs: 159000 }] }
   return { playId, startedAt, sourceId, track }
 }
 

@@ -365,7 +365,7 @@
         "tags": [
           "Library"
         ],
-        "summary": "Добавить запись YouTube в «Мне нравится»",
+        "summary": "Добавить запись в «Мне нравится»",
         "operationId": "LikeTrack",
         "parameters": [
           {
@@ -713,7 +713,7 @@
         "tags": [
           "Library"
         ],
-        "summary": "Добавить запись YouTube в конец плейлиста",
+        "summary": "Добавить запись в конец плейлиста",
         "operationId": "AddPlaylistTrack",
         "parameters": [
           {
@@ -1272,6 +1272,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/Stream"
                 }
+              },
+              "audio/mpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
               }
             }
           },
@@ -1279,6 +1284,11 @@
             "description": "Partial Content",
             "content": {
               "audio/mp4": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              },
+              "audio/mpeg": {
                 "schema": {
                   "$ref": "#/components/schemas/Stream"
                 }
@@ -2387,7 +2397,7 @@
         "tags": [
           "Catalog"
         ],
-        "summary": "Найти музыку на YouTube по тексту или открыть запись по ссылке",
+        "summary": "Найти треки на YouTube и в подключённой Яндекс Музыке по тексту или ссылке",
         "operationId": "Search",
         "requestBody": {
           "content": {
@@ -2469,6 +2479,239 @@
         "security": [
           {
             "playerSession": [ ]
+          }
+        ]
+      }
+    },
+    "/connections/yandex": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Проверить подключение Яндекс Музыки",
+        "operationId": "GetYandexConnection",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YandexConnection"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Получить код для входа на странице Яндекса",
+        "operationId": "ConnectYandex",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLogin"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Отменить указанный вход или отключить Яндекс Музыку для аккаунта MusX",
+        "operationId": "DisconnectYandex",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      }
+    },
+    "/connections/yandex/confirm": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Проверить подтверждение кода на исходном устройстве",
+        "operationId": "ConfirmYandex",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmConnection"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmConnection"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YandexConnection"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
           }
         ]
       }
@@ -2579,6 +2822,18 @@
           }
         }
       },
+      "ConfirmConnection": {
+        "required": [
+          "connectionId"
+        ],
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Credentials": {
         "required": [
           "email",
@@ -2596,6 +2851,45 @@
           }
         },
         "additionalProperties": false
+      },
+      "DeviceLogin": {
+        "required": [
+          "connectionId",
+          "userCode",
+          "verificationUrl",
+          "intervalSeconds",
+          "expiresInSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userCode": {
+            "type": "string"
+          },
+          "verificationUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "intervalSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "expiresInSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "EnqueueRequest": {
         "required": [
@@ -3192,6 +3486,10 @@
             "items": {
               "$ref": "#/components/schemas/Track"
             }
+          },
+          "yandexConnected": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -3204,6 +3502,13 @@
           "query": {
             "maxLength": 2048,
             "type": "string"
+          },
+          "provider": {
+            "pattern": "youtube|yandex",
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "limit": {
             "maximum": 100,
@@ -3359,6 +3664,27 @@
           "liked": {
             "type": "boolean",
             "default": false
+          },
+          "coverUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "YandexConnection": {
+        "required": [
+          "enabled",
+          "connected"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
           }
         }
       }
@@ -3394,6 +3720,9 @@
     },
     {
       "name": "Catalog"
+    },
+    {
+      "name": "Account"
     }
   ]
 }

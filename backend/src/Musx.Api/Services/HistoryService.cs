@@ -5,7 +5,6 @@ using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Persistence.Configurations;
-using Musx.Infrastructure.Providers.YouTube;
 using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.Services;
@@ -55,10 +54,10 @@ public sealed class HistoryService
     public async Task RecordAsync(Guid userId, Guid playId, PlaySample sample, CancellationToken cancellationToken)
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
-            || sample.StartedAt == default || !YouTubeResolver.IsValidId(sample.TrackId))
+            || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId))
             throw new ApiException(ApiErrors.InvalidRequest);
 
-        if (sample.SourceId != TrackFactory.YouTubeSourceId(sample.TrackId))
+        if (sample.SourceId != TrackFactory.SourceId(sample.TrackId))
             throw new ApiException(ApiErrors.InvalidSource);
 
         // PostgreSQL хранит время с точностью до микросекунды. Повтор сверяем в той же точности.
@@ -105,6 +104,7 @@ public sealed class HistoryService
             TrackId = track.TrackId,
             SourceId = sample.SourceId,
             Title = track.Title,
+            CoverUrl = track.CoverUrl,
             Artist = track.Artist,
             Kind = track.Kind,
             DurationMs = track.Sources[0].DurationMs,
@@ -118,8 +118,8 @@ public sealed class HistoryService
 
     private static HistoryItem ToItem(Listening row)
     {
-        var source = new Source(row.SourceId, row.DurationMs);
-        var track = new Track(row.TrackId, row.Title, row.Artist, row.SourceId, [source], row.Kind);
+        var track = TrackFactory.Create(row.TrackId, row.Title, row.Artist, TimeSpan.FromMilliseconds(row.DurationMs), row.Kind)
+            with { CoverUrl = row.CoverUrl };
 
         return new HistoryItem(row.PlayId, track, row.SourceId, row.StartedAt, row.PositionMs, row.ListenedMs);
     }

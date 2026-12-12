@@ -1,18 +1,24 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Icon, SearchField, TrackRow } from '@musx/design'
-import { albumKey, catalog, findDemoTracks, fromLink, songKey, youtube, type Song } from './catalog'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { Button, FilterChip, Icon, SearchField, TrackRow } from '@musx/design'
+import { ApiError } from './api'
+import { albumKey, catalog, findDemoTracks, fromLink, isYandexTrack, songKey, youtube, type Provider, type Song } from './catalog'
 import { useMusic } from './music'
+import { searchTracks } from './playbackApi'
 import { Track } from './Track'
 import type { Playlist } from './useCollection'
-import { ApiError, searchTracks } from './youtube'
 
 type Results = { songs: Song[]; album?: string; error?: string; retry?: boolean }
 
-function useSearch(allowAlbum = false) {
+function useSearch(allowAlbum = false, play?: (song: Song) => void) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Results>()
+  const [connected, setConnected] = useState(false)
+  const [provider, setProvider] = useState<Provider>()
+  const submitted = useRef(false)
+  const playLink = useEffectEvent((song: Song) => play?.(song))
   const term = query.trim()
   const album = allowAlbum && albumKey(term)
+  const link = isYandexTrack(term) || !!fromLink(term)
 
   useEffect(() => {
     if (!term || results || album) return
@@ -20,15 +26,19 @@ function useSearch(allowAlbum = false) {
     const { signal } = controller
     const delay = setTimeout(async () => {
       try {
-        const songs = await searchTracks(term, signal)
-        if (!signal.aborted) setResults({ songs })
+        const { songs, yandexConnected } = await searchTracks(term, signal, link ? undefined : provider)
+        if (signal.aborted) return
+        setResults({ songs })
+        setConnected(yandexConnected)
+        if (!yandexConnected) setProvider(undefined)
+        if (submitted.current && songs.length === 1) playLink(songs[0])
       } catch (error) {
         if (signal.aborted) return
         if (error instanceof ApiError) {
           const retry = error.status >= 500 || error.status === 429 || error.code === 'track_unavailable'
           setResults({ songs: [], error: error.message, retry })
         } else {
-          setResults({ songs: findDemoTracks(term), error: 'Нет связи с сервером MusX', retry: true })
+          setResults({ songs: provider ? [] : findDemoTracks(term), error: 'Нет связи с сервером MusX', retry: true })
         }
       }
     }, 350)
@@ -41,11 +51,15 @@ function useSearch(allowAlbum = false) {
       clearTimeout(timeout)
       controller.abort()
     }
-  }, [term, results, album])
+  }, [term, results, album, provider, link])
 
   function change(value: string) {
     setQuery(value)
-    if (term !== value.trim()) setResults(undefined)
+    if (term !== value.trim()) {
+      submitted.current = false
+      setResults(undefined)
+      if (!value.trim()) setProvider(undefined)
+    }
   }
 
   function openAlbum(album: string) {
@@ -53,20 +67,37 @@ function useSearch(allowAlbum = false) {
     setResults({ album, songs: catalog.filter(song => song.album === album) })
   }
 
-  function selected() {
-    if (results) return results.songs.length === 1 ? results.songs[0] : undefined
-    // Enter сразу после вставки ссылки запускает подготовку без ожидания метаданных.
+  function submit() {
+    if (results) {
+      if (results.songs.length === 1) play?.(results.songs[0])
+      return
+    }
+    // Для Яндекс Музыки сначала проверяем доступ к треку через поиск.
     const song = fromLink(term)
-    if (song) setResults({ songs: [song] })
-    return song
+    if (song) {
+      setResults({ songs: [song] })
+      play?.(song)
+    } else submitted.current = isYandexTrack(term)
   }
 
-  return { query, change, openAlbum, album, results, selected, retry: () => setResults(undefined) }
+  function filter(next?: Provider) {
+    if (provider === next) return
+    setProvider(next)
+    setResults(undefined)
+  }
+
+  const filters = connected && term && !link && !album && !results?.album &&
+    <div className="search-filters" role="group" aria-label="Площадка">
+      <FilterChip pressed={!provider} onClick={() => filter()}>Все</FilterChip>
+      <FilterChip pressed={provider === 'youtube'} onClick={() => filter('youtube')}>YouTube</FilterChip>
+      <FilterChip pressed={provider === 'yandex'} onClick={() => filter('yandex')}>Яндекс Музыка</FilterChip>
+    </div>
+  return { query, change, openAlbum, album, results, submit, filters, retry: () => setResults(undefined) }
 }
 
 function SearchNotice({ results, retry }: { results?: Results; retry: () => void }) {
-  if (!results) return <p role="status">Ищем на YouTube…</p>
-  const demo = results.songs.some(song => !song.videoId) && <p>Демотреки без звука</p>
+  if (!results) return <p role="status">Ищем музыку…</p>
+  const demo = results.songs.some(song => !song.trackId) && <p>Демотреки без звука</p>
   if (results.error) return <div className="search-error">
     <p role="alert">{results.error}</p>
     {results.retry && <Button variant="secondary" onClick={retry}>Повторить</Button>}
@@ -92,16 +123,17 @@ export function SaveAlbum({ name }: { name: string }) {
 
 export function AddTracks({ list }: { list: Playlist }) {
   const { player } = useMusic()
-  const { query, change, results, retry } = useSearch()
+  const { query, change, results, retry, filters } = useSearch()
   const available = query.trim() ? results?.songs ?? [] : [...player.likes, ...youtube]
-  const songs = [...new Map(available.filter(song => song.videoId).map(song => [song.videoId, song])).values()]
+  const songs = [...new Map(available.filter(song => song.trackId).map(song => [song.trackId, song])).values()]
   return <section className="add-tracks">
-    <SearchField label="Поиск для альбома" placeholder="Трек или ссылка YouTube" autoFocus
+    <SearchField label="Поиск для альбома" placeholder="Трек или ссылка" autoFocus
       value={query} onChange={e => change(e.target.value)} onClear={() => change('')} />
+    {filters}
     {query.trim() && <SearchNotice results={results} retry={retry} />}
     {songs.map(song => {
-      const included = list.tracks.some(track => track.videoId === song.videoId)
-      return <div className="match" key={song.videoId}>
+      const included = list.tracks.some(track => track.trackId === song.trackId)
+      return <div className="match" key={song.trackId}>
         <TrackRow track={player.select(song)} onClick={() => player.play(song)} />
         <Button variant="secondary" disabled={player.library.busy || included} aria-label={`${included ? 'Добавлено' : 'Добавить'} · ${song.title}`}
           onClick={() => player.library.setMembership(song, new Map([[list.id, true]]))}>
@@ -114,18 +146,17 @@ export function AddTracks({ list }: { list: Playlist }) {
 
 export function TrackSearch({ onStart, children }: Props) {
   const { player } = useMusic()
-  const { query, change, openAlbum, album, results, selected, retry } = useSearch(!onStart)
+  const { query, change, openAlbum, album, results, submit, retry, filters } = useSearch(!onStart, onStart ?? player.play)
   const imported = player.library.youtubeAlbums.find(item => item.id === album)
-  const label = onStart ? 'Песня, исполнитель или ссылка YouTube' : 'Трек, альбом, артист или ссылка'
-  const play = onStart ?? player.play
+  const label = onStart ? 'Песня, исполнитель или ссылка' : 'Трек, альбом, артист или ссылка'
   return <>
     <SearchField label={label} placeholder={label} value={query} maxLength={2048}
       onChange={e => change(e.target.value)} onClear={() => change('')}
       onKeyDown={e => {
         if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.repeat) return
-        const song = selected()
-        if (song) play(song)
+        submit()
       }} />
+    {filters}
     {!query.trim() ? children?.(openAlbum) : album ? <>
       <h2>{imported?.name ?? 'Альбом YouTube'}</h2>
       <SaveAlbum name={album} />

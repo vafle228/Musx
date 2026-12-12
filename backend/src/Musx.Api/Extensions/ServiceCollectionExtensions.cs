@@ -14,6 +14,9 @@ using Musx.Core.Entities;
 using Musx.Infrastructure.Mail;
 using Musx.Infrastructure.Mail.Interfaces;
 using Musx.Infrastructure.Persistence;
+using Musx.Infrastructure.Providers;
+using Musx.Infrastructure.Providers.Yandex;
+using Musx.Infrastructure.Providers.Yandex.Interfaces;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 
@@ -56,7 +59,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<HistoryService>()
             .AddScoped<CollectionService>()
             .AddSearch()
-            .AddYouTube(configuration);
+            .AddProviders(configuration);
     }
 
     private static IServiceCollection AddDesktopCors(this IServiceCollection services) =>
@@ -157,7 +160,7 @@ public static class ServiceCollectionExtensions
             }))
             .AddScoped<SearchService>();
 
-    private static IServiceCollection AddYouTube(this IServiceCollection services, IConfiguration configuration)
+    private static IServiceCollection AddProviders(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<YouTubeSettings>()
             .Bind(configuration.GetSection(YouTubeSettings.SectionName))
@@ -168,8 +171,23 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IYouTubeSearch>(provider =>
             new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable));
 
-        services.AddHttpClient<YouTubeAudioClient>(YouTubeAudioClient.ClientName, client =>
-                client.Timeout = TimeSpan.FromSeconds(30))
+        services.AddOptions<YandexSettings>().Bind(configuration.GetSection(YandexSettings.SectionName)).ValidateOnStart();
+        services.AddSingleton<IYandexAuthorization>(provider =>
+        {
+            var factory = provider.GetRequiredService<IHttpClientFactory>();
+
+            return new YandexAuthorization(() => factory.CreateClient(YandexAuthorization.ClientName),
+                provider.GetRequiredService<TimeProvider>());
+        });
+        services.AddSingleton<YandexConnections>();
+        services.AddHttpClient(YandexAuthorization.ClientName).ConfigureAudioTransport();
+        services.AddHttpClient<AudioStreamClient>(AudioStreamClient.ClientName).ConfigureAudioTransport();
+
+        return services;
+    }
+
+    private static void ConfigureAudioTransport(this IHttpClientBuilder builder) =>
+        builder.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(30))
             .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
@@ -177,9 +195,6 @@ public static class ServiceCollectionExtensions
                 UseCookies = false,
                 ConnectTimeout = TimeSpan.FromSeconds(10)
             });
-
-        return services;
-    }
 
     private static YouTubeResolver CreateResolver(IServiceProvider provider)
     {

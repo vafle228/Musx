@@ -1,8 +1,8 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using Musx.Infrastructure.Providers.Models;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
-using Musx.Infrastructure.Providers.YouTube.Models;
 using NUnit.Framework;
 
 namespace Musx.Infrastructure.Tests.Providers.YouTube;
@@ -34,7 +34,7 @@ public class YouTubeAudioParserTests
     {
         // Arrange
         var json = CreateMetadata(AudioUrl);
-        var expected = new YouTubeAudio(
+        var expected = new AudioStream(
             Title: "Длинный сет",
             Artist: "Музыкант",
             Duration: TimeSpan.FromSeconds(7441.25),

@@ -42,8 +42,8 @@ export function Home() {
         if (event.key === 'Escape') dismiss()
       }}>
         <h2>Запустить новую волну?</h2>
-        {player.current && !player.current.song.videoId
-          ? <p>Зазвучит музыка с YouTube.<br />Демотреки исчезнут из очереди.</p>
+        {player.current && !player.current.song.trackId
+          ? <p>Зазвучит музыка из твоей волны.<br />Демотреки исчезнут из очереди.</p>
           : <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>}
         <div>
           <Button variant="quiet" autoFocus onClick={dismiss}>Отмена</Button>
@@ -92,7 +92,7 @@ export function ChooseFirst() {
       <Artwork src={firstCover} />
       <div>
         <h2>С какой песни начнём?</h2>
-        <p>Найди песню или длинный микс на YouTube.</p>
+        <p>Найди песню или длинный микс.</p>
       </div>
       <div className="matches">
         <TrackSearch onStart={start} />

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { request } from './api'
-import type { Song } from './catalog'
+import { trackSong, type Song, type TrackData } from './catalog'
 import type { Entry } from './usePlayer'
-import { trackSong, type TrackData } from './youtube'
 
 type Play = { playId: string; time: number; song: Song; source: SourceName }
 type HistoryPage = {
@@ -58,7 +57,7 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
     previous = {
-      trackId: entry.song.videoId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
+      trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
     }
     save(play.playId, previous)

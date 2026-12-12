@@ -4,10 +4,12 @@ using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
+using Musx.Infrastructure.Providers.Exceptions;
+using Musx.Infrastructure.Providers.Models;
+using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
-using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Services;
 
@@ -20,7 +22,8 @@ public sealed class PreparationService
     private readonly ConcurrencyLimiter limiter;
     private readonly ConcurrencyLimiter preloadLimiter;
     private readonly IYouTubeResolver resolver;
-    private readonly YouTubeAudioClient audioClient;
+    private readonly YandexConnections connections;
+    private readonly AudioStreamClient audioClient;
     private readonly PlaybackStore store;
     private readonly WaveService wave;
     private readonly TimeProvider clock;
@@ -29,7 +32,8 @@ public sealed class PreparationService
         ConcurrencyLimiter limiter,
         [FromKeyedServices(PreloadLimiterKey)] ConcurrencyLimiter preloadLimiter,
         IYouTubeResolver resolver,
-        YouTubeAudioClient audioClient,
+        YandexConnections connections,
+        AudioStreamClient audioClient,
         PlaybackStore store,
         WaveService wave,
         TimeProvider clock)
@@ -37,6 +41,7 @@ public sealed class PreparationService
         this.limiter = limiter;
         this.preloadLimiter = preloadLimiter;
         this.resolver = resolver;
+        this.connections = connections;
         this.audioClient = audioClient;
         this.store = store;
         this.wave = wave;
@@ -66,20 +71,21 @@ public sealed class PreparationService
             timeout.CancelAfter(PreparationTimeout);
 
             var session = store.GetSession(owner);
+            var yandex = connections.Find(owner);
             Entry selected;
             PreparedAudio prepared;
             PreloadedEntry? preload = null;
             PlaybackSession? next = null;
             if (request.Preload)
             {
-                selected = wave.SelectPreload(session, request);
-                prepared = await PrepareTrackAsync(selected.Track.TrackId, timeout.Token);
+                selected = wave.SelectPreload(owner, session, request);
+                prepared = await PrepareTrackAsync(selected.Track.TrackId, yandex, timeout.Token);
                 preload = new PreloadedEntry(selected.EntryId, request.LikedTrackIds);
             }
             else
             {
                 var plan = await wave.PlanAsync(owner, session, request, timeout.Token);
-                (next, prepared) = await PrepareSelectionAsync(plan, request.Target, timeout.Token);
+                (next, prepared) = await PrepareSelectionAsync(plan, request.Target, yandex, timeout.Token);
                 selected = next.Queue.Current!;
             }
 
@@ -89,10 +95,13 @@ public sealed class PreparationService
             if (prepared.Audio.ExpiresAt <= now)
                 throw new YouTubeException(YouTubeErrorCode.InvalidLink);
 
+            var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
             var item = PreparationFactory.Create(owner, baseUrl, selected, prepared, now) with
             {
                 Next = next,
-                Preload = preload
+                Preload = preload,
+                ConnectionId = connection?.Id,
+                Disconnected = connection?.Disconnected ?? default
             };
             store.Save(item);
 
@@ -125,16 +134,16 @@ public sealed class PreparationService
     }
 
     private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(
-        PlaybackSession session, Target target, CancellationToken cancellationToken)
+        PlaybackSession session, Target target, YandexSession? yandex, CancellationToken cancellationToken)
     {
         var queue = session.Queue;
         var id = queue.Current!.Track.TrackId;
         try
         {
-            return (session, await PrepareTrackAsync(id, cancellationToken));
+            return (session, await PrepareTrackAsync(id, yandex, cancellationToken));
         }
         catch (Exception exception) when (target is { Type: "wave", TrackId: null }
-            && exception is MediaException or YouTubeException
+            && exception is MediaException or YandexMusicException or YouTubeException
                 { Code: YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream })
         {
             // Один запасной вариант для автоматического старта. Явный выбор слушателя не подменяем.
@@ -146,13 +155,17 @@ public sealed class PreparationService
             var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
             var plan = session.Omit(id) with { Queue = queue with { Current = alternative, Upcoming = rest } };
 
-            return (plan, await PrepareTrackAsync(alternative.Track.TrackId, cancellationToken));
+            return (plan, await PrepareTrackAsync(alternative.Track.TrackId, yandex, cancellationToken));
         }
     }
 
-    private async Task<PreparedAudio> PrepareTrackAsync(string trackId, CancellationToken cancellationToken)
+    private async Task<PreparedAudio> PrepareTrackAsync(
+        string trackId, YandexSession? yandex, CancellationToken cancellationToken)
     {
-        var source = await resolver.ResolveAsync(trackId, cancellationToken);
+        var source = TrackFactory.IsYandex(trackId)
+            ? await (yandex ?? throw new ApiException(ApiErrors.YandexNotConnected)).RequestAsync(
+                client => client.ResolveAsync(trackId[TrackFactory.YandexPrefix.Length..], cancellationToken))
+            : await resolver.ResolveAsync(trackId, cancellationToken);
 
         return await audioClient.PrepareAsync(source, cancellationToken);
     }

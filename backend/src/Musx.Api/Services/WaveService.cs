@@ -21,26 +21,29 @@ public sealed class WaveService
     private const int AlternativeCount = 5;
 
     private readonly WaveCatalog catalog;
+    private readonly YandexConnections connections;
     private readonly CollectionService collection;
     private readonly AppDbContext database;
     private readonly TimeProvider clock;
 
-    public WaveService(WaveCatalog catalog, CollectionService collection, AppDbContext database, TimeProvider clock)
+    public WaveService(WaveCatalog catalog, YandexConnections connections, CollectionService collection,
+        AppDbContext database, TimeProvider clock)
     {
         this.catalog = catalog;
+        this.connections = connections;
         this.collection = collection;
         this.database = database;
         this.clock = clock;
     }
 
-    internal Entry SelectPreload(PlaybackSession session, PrepareRequest request)
+    internal Entry SelectPreload(PlaybackOwner owner, PlaybackSession session, PrepareRequest request)
     {
         Validate(request);
         var selected = SelectEntry(session.Queue, request);
         if (selected.Origin == "wave" && session.Discovery is { } discovery)
         {
-            var seed = session.Queue.Upcoming.First(entry => entry.Origin == "wave").Track.TrackId;
-            discovery.Start(() => catalog.DiscoverInBackgroundAsync(session.MoodId, seed));
+            var seed = session.Queue.Upcoming.First(entry => entry.Origin == "wave").Track;
+            discovery.Start(() => catalog.DiscoverInBackgroundAsync(owner, session.MoodId, seed));
         }
 
         return selected;
@@ -80,14 +83,14 @@ public sealed class WaveService
 
         IEnumerable<string> scrolled = [];
         var start = target.Type == "wave" || target.Type == "track" && queue.Current is null
-            && catalog.Find(target.TrackId!)?.Kind is TrackKinds.Music or TrackKinds.Mix;
+            && catalog.Find(owner, target.TrackId!)?.Kind is TrackKinds.Music or TrackKinds.Mix;
         if (target.Type == "list")
             session = StartPlaylist(session);
         else if (!start)
         {
             var selected = target.Type == "entry"
                 ? SelectEntry(queue, request)
-                : EntryFactory.Create(TrackForPreparation(target.TrackId!), "manual", request.SourceId);
+                : EntryFactory.Create(TrackForPreparation(owner, target.TrackId!), "manual", request.SourceId);
             Entry[] remaining;
             if (request.AdvanceCount is int count)
             {
@@ -112,21 +115,23 @@ public sealed class WaveService
             .Take(HistoryLimit).ToArrayAsync(cancellationToken);
         var feedback = owner.Guest ? session.GuestFeedback : await database.WaveFeedback.AsNoTracking()
             .Where(row => row.UserId == owner.Id).ToArrayAsync(cancellationToken);
-        ResolveHistoryKinds(history);
+        ResolveHistoryKinds(owner, history);
         var liked = owner.Guest
-            ? (request.LikedTrackIds ?? []).Select(catalog.Find).OfType<Track>().ToArray()
+            ? (request.LikedTrackIds ?? []).Select(id => catalog.Find(owner, id)).OfType<Track>().ToArray()
             : await collection.GetLikesAsync(owner.Id, cancellationToken);
         var likes = owner.Guest ? request.LikedTrackIds ?? [] : liked.Select(track => track.TrackId).ToArray();
         var profile = new WaveProfile(history, feedback, likes, session.Skipped.Select(Candidate), clock.GetUtcNow());
+        var connected = connections.Find(owner) is not null;
         var known = history.Select(FromHistory).Concat(session.Recent).Concat(liked)
+            .Where(track => connected || !TrackFactory.IsYandex(track.TrackId))
             .Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix && profile.Allows(track.TrackId))
             .DistinctBy(track => track.TrackId)
             .OrderByDescending(track => profile.Preference(track.TrackId)).ToArray();
 
         if (start)
-            session = await StartAsync(session, request, known, profile, cancellationToken);
+            session = await StartAsync(owner, session, request, known, profile, cancellationToken);
 
-        return await FillAsync(session, known, profile, start || target.Type == "list", preloaded, scrolled, cancellationToken);
+        return await FillAsync(owner, session, known, profile, start || target.Type == "list", preloaded, scrolled, cancellationToken);
     }
 
     private static Entry SelectEntry(PlaybackQueue queue, PrepareRequest request)
@@ -141,7 +146,7 @@ public sealed class WaveService
     }
 
     private async Task<PlaybackSession> StartAsync(
-        PlaybackSession session, PrepareRequest request, Track[] known, WaveProfile profile,
+        PlaybackOwner owner, PlaybackSession session, PrepareRequest request, Track[] known, WaveProfile profile,
         CancellationToken cancellationToken)
     {
         var queue = session.Queue;
@@ -165,14 +170,16 @@ public sealed class WaveService
 
         // Если любимый трек звучал только что, начинаем с открытия из его радио.
         var radio = target.TrackId ?? favorites.FirstOrDefault()?.TrackId ?? seed;
-        var pool = await catalog.DiscoverAsync(mood, radio, cancellationToken);
+        var station = radio is null ? null : known.FirstOrDefault(track => track.TrackId == radio)
+            ?? TrackForPreparation(owner, radio);
+        var pool = await catalog.DiscoverAsync(owner, mood, station, cancellationToken);
         var discovery = pool.FirstOrDefault(track => profile.Allows(track.TrackId)
             && !reserved.Contains(track.TrackId) && !recent.Contains(track.TrackId));
         var first = mood is not null
             ? discovery ?? throw new ApiException(ApiErrors.EmptyWave)
             : radio != seed && discovery is not null
                 ? discovery
-                : known.FirstOrDefault(track => track.TrackId == seed) ?? TrackForPreparation(seed!);
+                : known.FirstOrDefault(track => track.TrackId == seed) ?? TrackForPreparation(owner, seed!);
 
         var current = EntryFactory.Create(first, target.Type == "wave" ? "wave" : "manual", request.SourceId);
 
@@ -186,7 +193,7 @@ public sealed class WaveService
     }
 
     private async Task<PlaybackSession> FillAsync(
-        PlaybackSession session, Track[] known, WaveProfile profile, bool start, bool preloaded,
+        PlaybackOwner owner, PlaybackSession session, Track[] known, WaveProfile profile, bool start, bool preloaded,
         IEnumerable<string> scrolled, CancellationToken cancellationToken)
     {
         var queue = session.Queue;
@@ -207,7 +214,7 @@ public sealed class WaveService
         {
             var fresh = preloaded
                 ? discovery?.Ready
-                : await catalog.DiscoverAsync(session.MoodId, newSeed ? previous!.TrackId : current.TrackId, cancellationToken);
+                : await catalog.DiscoverAsync(owner, session.MoodId, newSeed ? previous : current, cancellationToken);
             if (fresh is not null)
             {
                 pool = fresh.Concat(pool).DistinctBy(track => track.TrackId).Take(PoolLimit).ToArray();
@@ -260,6 +267,13 @@ public sealed class WaveService
         if (tracks.Length == 0)
             throw new ApiException(ApiErrors.MissingEntry);
 
+        if (connections.Find(owner) is null)
+        {
+            tracks = tracks.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray();
+            if (tracks.Length == 0)
+                throw new ApiException(ApiErrors.YandexNotConnected);
+        }
+
         var queue = session.Queue;
         var manual = queue.Upcoming.Where(entry => entry.Origin == "manual");
         var rest = tracks.Skip(1).Select(track => EntryFactory.Create(track, "list"));
@@ -294,7 +308,7 @@ public sealed class WaveService
     private static void Validate(PrepareRequest request)
     {
         var target = request.Target;
-        if (target is null || request.LikedTrackIds?.Any(id => !YouTubeResolver.IsValidId(id)) == true
+        if (target is null || request.LikedTrackIds?.Any(id => !TrackFactory.IsValidId(id)) == true
             || request.Preload && target.Type != "entry"
             || (request.SkippedEntryId is not null || request.AdvanceCount is not null)
                 && (request.Preload || target.Type != "entry"))
@@ -320,22 +334,23 @@ public sealed class WaveService
     }
 
     // Для ID по прямой ссылке название и длительность узнаем при разрешении аудио.
-    private Track TrackForPreparation(string id) => catalog.Find(id)
+    private Track TrackForPreparation(PlaybackOwner owner, string id) => catalog.Find(owner, id)
         ?? TrackFactory.Create(id, "", "", TimeSpan.Zero, TrackKinds.Uncertain);
 
-    private void ResolveHistoryKinds(IEnumerable<Listening> history)
+    private void ResolveHistoryKinds(PlaybackOwner owner, IEnumerable<Listening> history)
     {
         // До MX-005 тип не сохранялся. Узнаём миксы до оценки времени прослушивания.
         foreach (var row in history.Where(row => row.Kind == TrackKinds.Uncertain))
         {
             var duration = TimeSpan.FromMilliseconds(row.DurationMs);
-            row.Kind = catalog.Find(row.TrackId)?.Kind
+            row.Kind = catalog.Find(owner, row.TrackId)?.Kind
                 ?? YouTubeMusicFilter.Classify("", row.Title, row.Artist, "", duration) ?? TrackKinds.Uncertain;
         }
     }
 
     private static Track FromHistory(Listening row) =>
-        TrackFactory.Create(row.TrackId, row.Title, row.Artist, TimeSpan.FromMilliseconds(row.DurationMs), row.Kind);
+        TrackFactory.Create(row.TrackId, row.Title, row.Artist, TimeSpan.FromMilliseconds(row.DurationMs), row.Kind)
+            with { CoverUrl = row.CoverUrl };
 
     private static WaveRanking Ranking(double weight, Track[] tracks, HashSet<string> omitted) =>
         new(weight, tracks.Where(track => !omitted.Contains(track.TrackId)).Select(Candidate));

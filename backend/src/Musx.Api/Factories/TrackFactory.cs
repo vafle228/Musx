@@ -1,23 +1,40 @@
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
+using Musx.Infrastructure.Providers.Models;
+using Musx.Infrastructure.Providers.Yandex;
+using Musx.Infrastructure.Providers.Yandex.Models;
+using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Factories;
 
 internal static class TrackFactory
 {
-    public static string YouTubeSourceId(string videoId) => "yt_" + videoId;
+    // Двоеточие не входит в алфавит ID YouTube. Уже сохранённые ID остаются без префикса.
+    public const string YandexPrefix = "ym:";
 
-    public static Track Create(string videoId, YouTubeAudio audio) =>
-        Create(videoId, audio.Title, audio.Artist, audio.Duration, TrackKinds.Uncertain);
+    public static bool IsYandex(string id) => id.StartsWith(YandexPrefix, StringComparison.Ordinal);
+
+    public static bool IsValidId(string? id) => YouTubeResolver.IsValidId(id)
+        || id is not null && IsYandex(id) && YandexMusicProvider.IsValidId(id[YandexPrefix.Length..]);
+
+    public static string SourceId(string id) => IsYandex(id) ? "ym_" + id[YandexPrefix.Length..] : "yt_" + id;
+
+    public static Track Create(string id, AudioStream audio) =>
+        Create(id, audio.Title, audio.Artist, audio.Duration, IsYandex(id) ? TrackKinds.Music : TrackKinds.Uncertain)
+            with { CoverUrl = audio.CoverUrl };
 
     public static Track Create(YouTubeSearchResult result) =>
         Create(result.VideoId, result.Title, result.Artist, result.Duration, result.Kind);
 
-    public static Track Create(string videoId, string title, string artist, TimeSpan duration, string kind)
-    {
-        var source = new Source(YouTubeSourceId(videoId), (long)duration.TotalMilliseconds);
+    public static Track Create(YandexTrack result) =>
+        Create(YandexPrefix + result.Id, result.Title, result.Artist, result.Duration, TrackKinds.Music)
+            with { CoverUrl = result.CoverUrl };
 
-        return new Track(videoId, title, artist, source.SourceId, [source], kind);
+    public static Track Create(string id, string title, string artist, TimeSpan duration, string kind)
+    {
+        var source = new Source(SourceId(id), (long)duration.TotalMilliseconds, IsYandex(id) ? "yandex" : "youtube");
+
+        return new Track(id, title, artist, source.SourceId, [source], kind);
     }
 }

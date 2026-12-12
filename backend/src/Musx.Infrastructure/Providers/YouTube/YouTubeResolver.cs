@@ -1,6 +1,6 @@
+using Musx.Infrastructure.Providers.Models;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
-using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Infrastructure.Providers.YouTube;
 
@@ -31,7 +31,7 @@ public sealed class YouTubeResolver : IYouTubeResolver
     public static bool IsValidId(string? videoId) =>
         videoId is { Length: 11 } && videoId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    public async Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken)
+    public async Task<AudioStream> ResolveAsync(string videoId, CancellationToken cancellationToken)
     {
         if (!IsValidId(videoId))
             throw new YouTubeException(YouTubeErrorCode.InvalidVideoId);

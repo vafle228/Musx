@@ -42,7 +42,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
   return <Actions label={song.title} close={close}>
     {!active &&
       <Button variant="quiet" onClick={() => player.play(song, source)}><Icon name="play" />Включить сейчас</Button>}
-    {(!playing || !!playing.song.videoId === !!song.videoId) && <>
+    {(!playing || !!playing.song.trackId === !!song.trackId) && <>
       <Button variant="quiet" onClick={() => player.enqueue(song, true, source)}><Icon name="next" />Поставить следующим</Button>
       <Button variant="quiet" onClick={() => player.enqueue(song, false, source)}><Icon name="queue" />В конец очереди</Button>
     </>}
@@ -50,7 +50,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
       {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}
-    {player.library.signedIn && song.videoId && <>
+    {player.library.signedIn && song.trackId && <>
       <Button variant="quiet" onClick={() => player.library.pick(song)}>＋ Добавить в альбомы</Button>
       {playlistId && <Button variant="quiet" className="remove" disabled={player.library.busy}
         onClick={() => player.library.setMembership(song, new Map([[playlistId, false]]))}>

@@ -8,6 +8,7 @@ public sealed class Listening
     public Guid PlayId { get; init; }
     public required string TrackId { get; init; }
     public required string SourceId { get; init; }
+    public string? CoverUrl { get; init; }
     public required string Title { get; init; }
     public required string Artist { get; init; }
     public string Kind { get; set; } = TrackKinds.Uncertain;

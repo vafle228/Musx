@@ -121,7 +121,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const queueOpen = view === 'queue'
   const cover = player.current?.song.cover
   const { request } = player
-  const requested = request?.song ?? { title: 'Своя волна', artist: 'YouTube', cover: waveCover, duration: '—' }
+  const requested = request?.song ?? { title: 'Своя волна', artist: 'MusX', cover: waveCover, duration: '—' }
 
   if (access) return <AccountForm mode={access} appearance={appearance}
     onClose={() => setAccess(undefined)} onSession={account.change} />
@@ -131,6 +131,10 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
       data-musx-platform={platform} data-musx-material={appearance.material} data-musx-accent={appearance.accent}
       data-view={view} data-playing={!!player.current} data-page={page}
       style={!inCatalog && cover ? { '--cover': `url("${cover}")` } as CSSProperties : undefined}
+      onError={event => {
+        const image = event.target
+        if (image instanceof HTMLImageElement && image.src.startsWith('https://avatars.yandex.net/')) image.src = waveCover
+      }}
       onKeyDown={e => {
         if (e.key !== 'Escape' || (e.target as Element).closest('dialog')) return
         if (!inCatalog) back()

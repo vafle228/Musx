@@ -7,7 +7,7 @@ using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
 using NUnit.Framework;
 
 namespace Musx.Api.IntegrationTests.Controllers;
@@ -22,7 +22,7 @@ public sealed class PrefixControllerTests : PlaybackFixture
     {
         base.ConfigureServices(services);
         gate = new CdnReadGate();
-        services.AddHttpClient(YouTubeAudioClient.ClientName).AddHttpMessageHandler(() => gate);
+        services.AddHttpClient(AudioStreamClient.ClientName).AddHttpMessageHandler(() => gate);
     }
 
     [Test]

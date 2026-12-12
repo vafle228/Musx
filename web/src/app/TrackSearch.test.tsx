@@ -7,6 +7,10 @@ const mix = {
   trackId: 'Abcde_Fg-hi', title: 'Ночной сет', artist: 'DJ Mira', kind: 'mix',
   defaultSourceId: 'yt_Abcde_Fg-hi', sources: [{ durationMs: 9_660_000 }],
 }
+const yandex = {
+  ...mix, trackId: 'ym:123', defaultSourceId: 'ym_123', coverUrl: 'https://avatars.yandex.net/music/1/400x400',
+  sources: [{ durationMs: 180000, provider: 'yandex' }],
+}
 const api = vi.fn<typeof fetch>()
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 const type = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
@@ -37,7 +41,7 @@ test('отправляется только законченный запрос,
   await wait(300)
   expect(api).not.toHaveBeenCalled()
   expect(screen.queryByText('Слушать на YouTube')).toBeNull()
-  expect(screen.getByText('Ищем на YouTube…')).toBeTruthy()
+  expect(screen.getByText('Ищем музыку…')).toBeTruthy()
   await wait(50)
   expect(api).toHaveBeenCalledWith('/api/search', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ query: 'DJ set' }),
@@ -48,11 +52,72 @@ test('отправляется только законченный запрос,
   await wait()
   expect(screen.getByRole('button', { name: /Включить Ночной сет, DJ Mira, YouTube, 2:41:00/ })).toBeTruthy()
   expect(screen.queryByText('Afterglow')).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Площадка' })).toBeNull()
   await act(async () => finish(Response.json({ items: [] })))
   expect(screen.getByText('Ночной сет')).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(2)
   click('Очистить поиск')
   expect(screen.getByText('Слушать на YouTube')).toBeTruthy()
+})
+
+test('фильтр площадки меняет запрос, запоздалый ответ другой площадки отбрасывается', async () => {
+  let finish!: (response: Response) => void
+  api.mockResolvedValueOnce(Response.json({ items: [mix, yandex], yandexConnected: true }))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...yandex, coverUrl: null }], yandexConnected: true }))
+    .mockResolvedValueOnce(Response.json({ items: [mix], yandexConnected: false }))
+  click('Поиск')
+  type('Mira')
+  await wait()
+  const hit = /Включить Ночной сет, DJ Mira, Яндекс Музыка, 3:00/
+  const image = screen.getByRole('button', { name: hit }).querySelector('img')!
+  expect(image.src).toBe(yandex.coverUrl)
+  fireEvent.error(image)
+  expect(image.src).toContain('wave-sleeve')
+  expect(screen.getByRole('button', { name: 'Все' }).getAttribute('aria-pressed')).toBe('true')
+  click('YouTube')
+  await wait()
+  click('Яндекс Музыка')
+  await wait()
+  await act(async () => finish(Response.json({ items: [mix], yandexConnected: true })))
+  expect(screen.getAllByText('Ночной сет')).toHaveLength(1)
+  expect(screen.getByRole('button', { name: hit }).querySelector('img')!.src).toContain('wave-sleeve')
+  click('Все')
+  await wait()
+  expect(screen.queryByRole('group', { name: 'Площадка' })).toBeNull()
+  expect(api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { query: 'Mira' }, { query: 'Mira', provider: 'youtube' }, { query: 'Mira', provider: 'yandex' }, { query: 'Mira' },
+  ])
+})
+
+test('ссылка Яндекс Музыки по Enter проверяет доступ и запускает волну с выбранным источником', async () => {
+  api.mockResolvedValueOnce(Response.json({ title: 'Подключите Яндекс Музыку в профиле.' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ items: [yandex], yandexConnected: true }))
+    .mockResolvedValueOnce(Response.json({ revision: 0 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Запись недоступна' }, { status: 422 }))
+  click('Начать с песни')
+  type('music.yandex.kz/track/123/')
+  enter()
+  await wait()
+  expect(screen.getByRole('alert').textContent).toContain('Подключите Яндекс Музыку')
+  expect(api).toHaveBeenCalledTimes(1)
+  type('https://music.yandex.ru/album/456/track/123?utm_source=share')
+  enter()
+  await wait()
+  expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/search', '/api/search', '/api/queue', '/api/preparations'])
+  expect(JSON.parse(String(api.mock.calls[3][1]!.body))).toEqual({
+    target: { type: 'wave', trackId: 'ym:123' }, sourceId: 'ym_123',
+  })
+})
+
+test('редактирование ссылки отменяет автозапуск после Enter', async () => {
+  api.mockResolvedValueOnce(Response.json({ items: [yandex], yandexConnected: true }))
+  click('Поиск')
+  type('https://music.yandex.ru/track/123')
+  enter()
+  type('Mira')
+  await wait()
+  expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/search'])
 })
 
 test('ссылка на альбом открывает сохранение и не уходит в поиск песен', async () => {

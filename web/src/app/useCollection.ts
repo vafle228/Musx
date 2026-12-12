@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, request } from './api'
-import { songKey, type Song } from './catalog'
-import { trackSong, type TrackData } from './youtube'
+import { songKey, trackSong, type Song, type TrackData } from './catalog'
 
 export type Playlist<T = Song> = { id: string; name: string; tracks: T[] }
 type Collection<T = Song> = { likes: T[]; playlists: Playlist<T>[]; albums: string[]; youtubeAlbums: Playlist<T>[] }
@@ -17,7 +16,7 @@ const read: Command = { method: 'GET', path: '' }
 
 export function needsMembership(playlists: Playlist[], id: string, song: Song, add: boolean) {
   const list = playlists.find(playlist => playlist.id === id)
-  return !!list && list.tracks.some(track => track.videoId === song.videoId) !== add
+  return !!list && list.tracks.some(track => track.trackId === song.trackId) !== add
 }
 
 function playlist(list: Playlist<TrackData>): Playlist {
@@ -102,9 +101,9 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   const liked = (song: Song) => likes.some(s => songKey(s) === songKey(song))
 
   function like(song: Song) {
-    if (token && song.videoId) {
+    if (token && song.trackId) {
       if (active.current) return notify?.('Дождись обновления коллекции')
-      void sync([{ method: liked(song) ? 'DELETE' : 'PUT', path: '/likes/' + song.videoId }])
+      void sync([{ method: liked(song) ? 'DELETE' : 'PUT', path: '/likes/' + song.trackId }])
       return
     }
     setLocalLikes(prev => {
@@ -114,7 +113,7 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   }
 
   function updateMetadata(song: Song) {
-    setLocalLikes(list => list.map(item => item.videoId === song.videoId ? song : item))
+    setLocalLikes(list => list.map(item => item.trackId === song.trackId ? song : item))
   }
 
   function saveAlbum(album: string, save = !collection.albums.includes(album)) {
@@ -129,7 +128,7 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
 
   function setMembership(song: Song, changes: Map<string, boolean>) {
     return sync(Array.from(changes, ([id, add]): Command => ({
-      method: add ? 'PUT' : 'DELETE', path: `/playlists/${id}/tracks/${song.videoId}`,
+      method: add ? 'PUT' : 'DELETE', path: `/playlists/${id}/tracks/${song.trackId}`,
       applies: latest => needsMembership(latest.playlists, id, song, add),
     })))
   }

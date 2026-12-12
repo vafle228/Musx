@@ -12,6 +12,9 @@ public sealed class SearchRequest
     [Required, MaxLength(2048)]
     public required string Query { get; init; }
 
+    [RegularExpression("youtube|yandex")]
+    public string? Provider { get; init; }
+
     [Range(1, 100), DefaultValue(DefaultLimit)]
     public int Limit { get; init; } = DefaultLimit;
 }

@@ -1,0 +1,48 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+
+namespace Musx.Infrastructure.Tests.Fixtures;
+
+internal static class YandexFixture
+{
+    public const string Token = "listener-token";
+    public const string Id = "33221455";
+    public const string Url = "https://s1.strm.yandex.net/music-v2/song";
+    public const string Cover = "avatars.yandex.net/get-music-content/11/22/%%";
+    public const string CoverUrl = "https://avatars.yandex.net/get-music-content/11/22/400x400";
+
+    public static object Track(object id, bool available = true, string type = "music", string cover = Cover) =>
+        new
+        {
+            id, available, type,
+            title = "Север",
+            version = "Live",
+            durationMs = 212345,
+            fileSize = 100,
+            artists = new[] { new { name = "Первый" }, new { name = "Второй" } },
+            coverUri = cover
+        };
+
+    public static HttpResponseMessage Tracks(params object[] tracks) => Result(tracks);
+
+    public static HttpResponseMessage Search(params object[] tracks) => Result(new { tracks = new { results = tracks } });
+
+    public static HttpResponseMessage Similar(params object[] similarTracks) => Result(new { similarTracks });
+
+    public static HttpResponseMessage FileInfo(string url = Url, string id = Id, string quality = "nq",
+        string codec = "mp3", string transport = "raw", string? key = null) =>
+        Result(new { downloadInfo = new { trackId = id, quality, codec, transport, key, url } });
+
+    public static HttpResponseMessage Probe(HttpStatusCode status = HttpStatusCode.PartialContent,
+        string contentRange = "bytes 0-0/4200000", int length = 1)
+    {
+        var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(new byte[length]) };
+        response.Content.Headers.ContentRange = ContentRangeHeaderValue.Parse(contentRange);
+
+        return response;
+    }
+
+    private static HttpResponseMessage Result(object result) =>
+        new(HttpStatusCode.OK) { Content = JsonContent.Create(new { result }) };
+}

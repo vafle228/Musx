@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { ApiError, getToken } from './api'
-import { catalog, songKey, youtube, type Song } from './catalog'
+import { catalog, songKey, trackSong, youtube, type Song } from './catalog'
 import { useHistory } from './history'
 import { useCollection } from './useCollection'
 import { usePreload } from './usePreload'
 import { editQueue, readQueue, type Edit, type Feedback, type PlaybackQueue, type QueueEntry } from './queue'
-import { prepareAudio, release, trackSong, type Target } from './youtube'
+import { prepareAudio, release, trackUnavailable, type Target } from './playbackApi'
 
 type Selection = { song: Song; source: SourceName }
 export type Entry = Selection & { id: string; manual: boolean; fromList?: boolean }
@@ -75,7 +75,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const lifetime = useRef(new AbortController())
   const operations = useRef(Promise.resolve())
   const revision = useRef<number | undefined>(undefined)
-  const likedTrackIds = token ? [] : likes.flatMap(item => item.videoId ?? []).slice(0, 100)
+  const likedTrackIds = token ? [] : likes.flatMap(item => item.trackId ?? []).slice(0, 100)
   const duration = audio && Number.isFinite(audio.duration) ? Math.ceil(audio.duration) : current?.song.seconds
   const preload = usePreload(audio, playing, position, duration ?? 0, queue, likedTrackIds,
     !!pending.current, (session.earlySkips ?? 0) >= 2)
@@ -111,7 +111,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const nextFeedback = feedback && current ? { ...feedback, entry: current } : undefined
     setSession(s => {
       // За время запроса слушатель мог открыть демоальбом без звука.
-      if (s.current && !s.current.song.videoId) return s
+      if (s.current && !s.current.song.trackId) return s
       const active = snapshot.current?.entryId === s.current?.id
       return {
         ...s, ...order(snapshot), waveActive: active && snapshot.waveActive,
@@ -158,18 +158,24 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function refreshQueue(advance = false) {
-    if (!token || !audio) return
+  function refreshQueue(reason: 'open' | 'advance' | 'connection') {
+    if (!token || (!audio && reason !== 'connection')) return
+    if (reason === 'connection') {
+      // Отключение меняет версию и отзывает билеты. Текущий звук не прерываем.
+      revision.current = undefined
+      preload.clear()
+    }
+    const advance = reason === 'advance'
     const controller = new AbortController()
     if (advance) pending.current = { controller }
     run(async (token, signal) => {
       const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(10_000)])
       const latest = await readQueue(timeout, token)
       if (controller.signal.aborted) return
-      if (latest.revision !== revision.current) update(latest)
+      if (reason === 'connection' || latest.revision !== revision.current) update(latest)
       if (!advance) return
       pending.current = null
-      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song)
+      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', 1)
     }, error => {
       if (controller.signal.aborted) return
       if (advance) pending.current = null
@@ -219,12 +225,6 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         }
         if (command.steps && snapshot.upcoming.length) {
           command.steps = Math.min(command.steps, snapshot.upcoming.length)
-          const selected = snapshot.upcoming[command.steps - 1]
-          if (selected.entryId !== command.id) {
-            command.id = selected.entryId
-            song = asEntry(selected).song
-            setRequest(request => request && { ...request, song })
-          }
           if (snapshot.revision !== revision.current) update(snapshot)
         }
         // После перезагрузки или во второй вкладке плеер пуст, но у аккаунта уже может играть волна.
@@ -234,10 +234,27 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
           setRestart({ target, song })
           return
         }
-        result = await prepareAudio({
-          target, sourceId, skippedEntryId, advanceCount: command.steps,
-          likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
-        }, signal, token, snapshot, current, onCommit)
+        while (!result) {
+          const selected = command.steps ? snapshot.upcoming[command.steps - 1] : undefined
+          if (selected && selected.entryId !== command.id) {
+            command.id = selected.entryId
+            song = asEntry(selected).song
+            setRequest(request => request && { ...request, song })
+          }
+          try {
+            result = await prepareAudio({
+              target, sourceId, skippedEntryId, advanceCount: command.steps,
+              likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
+            }, signal, token, snapshot, current, onCommit)
+          } catch (error) {
+            // При автопереходе пропускаем недоступную рекомендацию без отрицательной реакции.
+            // Явный выбор и уже начатое подтверждение не подменяем.
+            if (intent !== 'advance' || command.committing || signal.aborted || !trackUnavailable(error)
+              || selected?.origin !== 'wave' || selected.track.sources[0].provider !== 'yandex'
+              || !command.steps || command.steps >= snapshot.upcoming.length) throw error
+            command.steps++
+          }
+        }
       }
       const { audio, queue } = result
       if (controller.signal.aborted) return release(audio)
@@ -268,7 +285,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     if (pending.current) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
-    else refreshQueue(true)
+    else refreshQueue('advance')
   })
 
   const failed = useEffectEvent((element: HTMLAudioElement) => {
@@ -390,15 +407,15 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     history.demo(item)
     setNeedsTap(false)
     setSession(s => ({
-      ...initial, ...arrange(s.current?.song.videoId ? initial : s),
+      ...initial, ...arrange(s.current?.song.trackId ? initial : s),
       current: item, playing: true,
     }))
   }
 
   function enqueue(song: Song, first: boolean, source?: SourceName) {
     const notice = first ? `«${song.title}» сыграет следующим` : `«${song.title}» в конце очереди`
-    if (song.videoId) return change({ method: 'POST', path: 'entries',
-      body: { trackId: song.videoId, sourceId: song.sourceId, placement: first ? 'next' : 'last' } }, notice)
+    if (song.trackId) return change({ method: 'POST', path: 'entries',
+      body: { trackId: song.trackId, sourceId: song.sourceId, placement: first ? 'next' : 'last' } }, notice)
     const item = demoEntry(song, true, source)
     setSession(s => ({ ...s, queue: first ? [item, ...s.queue] : [...s.queue, item] }))
     notify?.(notice)
@@ -409,18 +426,18 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const rest = [...catalog.slice(start + 1), ...catalog.slice(0, start)]
     const wave = [first, ...(playlist ?? rest.slice(0, 5))].map(song => demoEntry(song, false))
     demo(wave[0], s => ({
-      queue: [...s.queue.filter(e => e.manual && !e.song.videoId), ...wave.slice(1)], past: pastWithCurrent(s),
+      queue: [...s.queue.filter(e => e.manual && !e.song.trackId), ...wave.slice(1)], past: pastWithCurrent(s),
     }))
   }
 
   function startWave(seed?: Song, moodId?: string) {
-    if (seed && !seed.videoId) return startDemo(seed)
-    switchTo({ type: 'wave', trackId: seed?.videoId, moodId }, seed)
+    if (seed && !seed.trackId) return startDemo(seed)
+    switchTo({ type: 'wave', trackId: seed?.trackId, moodId }, seed)
   }
 
   function play(song: Song, source?: SourceName) {
-    if (song.videoId) return switchTo({ type: 'track', trackId: song.videoId }, song)
-    if (!current || current.song.videoId) return startDemo(song)
+    if (song.trackId) return switchTo({ type: 'track', trackId: song.trackId }, song)
+    if (!current || current.song.trackId) return startDemo(song)
     demo(demoEntry(song, true, source), s => ({
       queue: s.queue.filter(e => e.manual || songKey(e.song) !== songKey(song)), past: pastWithCurrent(s),
     }))
@@ -434,7 +451,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function skip(index?: number, ended = false) {
     const next = queue[index ?? 0]
     if (!next) return
-    if (next.song.videoId) {
+    if (next.song.trackId) {
       if (index !== undefined) return switchTo({ type: 'entry', entryId: next.id }, next.song, 'skip')
       const command = pending.current
       if (command?.committing && command.steps) {
@@ -451,13 +468,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function previous() {
     const last = past.at(-1)
     if (!last || !current) return
-    if (last.song.videoId) return switchTo({ type: 'previous' }, last.song)
+    if (last.song.trackId) return switchTo({ type: 'previous' }, last.song)
     demo(last, s => ({ queue: [current, ...s.queue], past: s.past.slice(0, -1) }))
   }
 
   function move(from: number, to: number) {
     if (from === to) return
-    if (queue[from].song.videoId) return change({
+    if (queue[from].song.trackId) return change({
       method: 'PATCH', path: `entries/${queue[from].id}`,
       body: { beforeEntryId: queue[to + (from < to ? 1 : 0)]?.id ?? null },
     })
@@ -471,7 +488,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   function remove(entry: Entry) {
     if (pending.current?.id === entry.id) cancel()
-    if (entry.song.videoId) return change({ method: 'DELETE', path: `entries/${entry.id}` })
+    if (entry.song.trackId) return change({ method: 'DELETE', path: `entries/${entry.id}` })
     setSession(s => ({ ...s, queue: s.queue.filter(e => e !== entry) }))
   }
 
@@ -512,7 +529,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
     restart: !!restart, dismissRestart: () => setRestart(undefined),
     confirmRestart: () => restart && switchTo(restart.target, restart.song, 'restart'),
-    refreshQueue: () => refreshQueue(),
+    refreshQueue: () => refreshQueue('open'),
+    connectionChanged: () => refreshQueue('connection'),
     playYouTubeList: () => switchTo({ type: 'list', listId: 'youtube' }, youtube[0]),
     playCollection: (listId: string, song: Song) => switchTo({ type: 'list', listId }, song),
     history: history.rows, historyStatus: history.status,

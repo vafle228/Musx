@@ -33,7 +33,7 @@ public sealed class CollectionController : ControllerBase
         collection.GetAsync(session.Id, cancellationToken);
 
     [HttpPut("likes/{trackId}", Name = "LikeTrack")]
-    [EndpointSummary("Добавить запись YouTube в «Мне нравится»")]
+    [EndpointSummary("Добавить запись в «Мне нравится»")]
     [ProducesProblem(Status422UnprocessableEntity)]
     [ProducesProblem(Status429TooManyRequests)]
     [ProducesProblem(Status503ServiceUnavailable)]
@@ -66,7 +66,7 @@ public sealed class CollectionController : ControllerBase
         collection.DeletePlaylistAsync(session.Id, id, cancellationToken);
 
     [HttpPut("playlists/{id}/tracks/{trackId}", Name = "AddPlaylistTrack")]
-    [EndpointSummary("Добавить запись YouTube в конец плейлиста")]
+    [EndpointSummary("Добавить запись в конец плейлиста")]
     [ProducesProblem(Status404NotFound)]
     [ProducesProblem(Status422UnprocessableEntity)]
     [ProducesProblem(Status429TooManyRequests)]

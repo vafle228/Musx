@@ -1,6 +1,8 @@
 using Musx.Api.Exceptions;
 using Musx.Api.Models.Responses;
 using Musx.Core.Exceptions;
+using Musx.Infrastructure.Providers.Exceptions;
+using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using static Microsoft.AspNetCore.Http.StatusCodes;
 
@@ -15,6 +17,12 @@ internal sealed class ExceptionMapper
         Register<ApiException>(exception => exception.Error);
         Register<PlaybackException>(MapPlayback);
         Register<BadHttpRequestException>(exception => ApiErrors.InvalidRequest with { Status = exception.StatusCode });
+        Register<YandexMusicException>(exception => exception switch
+        {
+            { Unauthorized: true } => ApiErrors.YandexNotConnected,
+            { Unavailable: true } => ApiErrors.YandexTrackUnavailable,
+            _ => ApiErrors.YandexUnavailable
+        });
         Register<YouTubeException>(exception =>
             new ApiError(Status503ServiceUnavailable, ApiErrorCodes.Unavailable, exception.Message));
         Register<MediaException>(exception =>

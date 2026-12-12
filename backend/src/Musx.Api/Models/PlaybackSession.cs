@@ -9,6 +9,7 @@ internal sealed record PlaybackSession
     public static readonly PlaybackSession Empty = new();
 
     public PlaybackQueue Queue { get; init; } = new(0, null, null, []);
+    public Guid? YandexConnectionId { get; init; }
     public Track[] Recent { get; init; } = [];
     public Track[] Skipped { get; init; } = [];
     public Track[] Pool { get; init; } = [];

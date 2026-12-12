@@ -1,4 +1,4 @@
-namespace Musx.Infrastructure.Providers.YouTube.Exceptions;
+namespace Musx.Infrastructure.Providers.Exceptions;
 
 internal static class MediaErrorMessages
 {

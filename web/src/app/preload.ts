@@ -1,5 +1,5 @@
 import { ApiError, request } from './api'
-import { activate, reserveAudio, stageAudio, type Prepared, type Ticket } from './youtube'
+import { activate, reserveAudio, stageAudio, type Prepared, type Ticket } from './playbackApi'
 
 const renewalMs = 12_000
 const bufferGraceMs = 2500
@@ -133,7 +133,7 @@ export class PreloadWindow {
     }
   }
 
-  // С момента выбора за отмену отвечает команда плеера. Уже начатый запрос к yt-dlp продолжается.
+  // С момента выбора за отмену отвечает команда плеера. Уже начатый запрос к источнику продолжается.
   take(id: string, revision: number, cancel: AbortSignal) {
     this.pause()
     const slot = this.slots.get(id)

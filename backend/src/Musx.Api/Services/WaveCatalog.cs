@@ -1,9 +1,10 @@
 using System.Threading.RateLimiting;
 using Microsoft.Extensions.Caching.Memory;
 using Musx.Api.Exceptions;
-using Musx.Api.Factories;
+using Musx.Api.Models;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
+using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using static Musx.Api.Factories.TrackFactory;
@@ -44,6 +45,7 @@ public sealed class WaveCatalog
         ["road"] = "road trip pop rock official music video"
     };
 
+    private readonly YandexConnections connections;
     private readonly IMemoryCache cache;
     private readonly IYouTubeSearch search;
     private readonly ConcurrencyLimiter limiter;
@@ -52,32 +54,111 @@ public sealed class WaveCatalog
 
     public WaveCatalog(
         IMemoryCache cache,
+        YandexConnections connections,
         IYouTubeSearch search,
         [FromKeyedServices(SearchService.LimiterKey)] ConcurrencyLimiter limiter,
         ILogger<WaveCatalog> logger,
         IHostApplicationLifetime lifetime)
     {
         this.cache = cache;
+        this.connections = connections;
         this.search = search;
         this.limiter = limiter;
         this.logger = logger;
         stopping = lifetime.ApplicationStopping;
     }
 
-    internal void Remember(IEnumerable<Track> tracks)
+    internal void Remember(PlaybackOwner owner, IEnumerable<Track> tracks)
     {
         foreach (var track in tracks)
-            cache.Set((typeof(Track), track.TrackId), track, TimeSpan.FromMinutes(30));
+            cache.Set(CacheKey(owner, track.TrackId), track, TimeSpan.FromMinutes(30));
     }
 
-    internal Track? Find(string id) =>
-        cache.Get<Track>((typeof(Track), id)) ?? Reserve.FirstOrDefault(track => track.TrackId == id);
+    internal Track? Find(PlaybackOwner owner, string id)
+    {
+        if (IsYandex(id))
+            connections.Require(owner);
 
-    internal async Task<Track[]> DiscoverInBackgroundAsync(string? moodId, string seed)
+        return cache.Get<Track>(CacheKey(owner, id)) ?? Reserve.FirstOrDefault(track => track.TrackId == id);
+    }
+
+    private static (Type, PlaybackOwner, string) CacheKey(PlaybackOwner owner, string id) =>
+        (typeof(Track), IsYandex(id) ? owner : default, id);
+
+    internal async Task<Track[]> SearchAsync(
+        PlaybackOwner owner, string query, int limit, string? provider, string? seedId, CancellationToken cancellationToken)
+    {
+        var yandexId = seedId is not null && IsYandex(seedId) ? seedId[YandexPrefix.Length..] : null;
+        var videoId = yandexId is null ? seedId : null;
+        if (provider == "yandex")
+            return await SearchYandexAsync(connections.Require(owner), query, limit, yandexId, cancellationToken);
+
+        var yandex = connections.Find(owner);
+        if (provider == "youtube" || yandex is null || query.Length == 0 && videoId is not null)
+            return await SearchYouTubeAsync(query, limit, videoId, cancellationToken);
+
+        if (query.Length == 0)
+            return await SearchYandexAsync(yandex, query, limit, yandexId, cancellationToken);
+
+        var youtubeTask = SearchYouTubeAsync(query, limit, videoId, cancellationToken);
+        var yandexTask = SearchYandexAsync(yandex, query, limit, yandexId, cancellationToken);
+        try
+        {
+            await Task.WhenAll(youtubeTask, yandexTask);
+        }
+        catch (Exception exception) when (exception is YouTubeException or YandexMusicException or OperationCanceledException)
+        {
+            // Частичный результат допустим лишь для общего поиска. Явный выбор площадки не подменяем.
+            if (youtubeTask.IsCompletedSuccessfully)
+                return await youtubeTask;
+            if (yandexTask.IsCompletedSuccessfully)
+                return await yandexTask;
+
+            throw;
+        }
+
+        return Interleave(await youtubeTask, await yandexTask, limit);
+    }
+
+    private async Task<Track[]> SearchYouTubeAsync(
+        string query, int limit, string? radioId, CancellationToken cancellationToken)
+    {
+        var results = radioId is null
+            ? await search.SearchAsync(query, limit, cancellationToken)
+            : await search.RadioAsync(radioId, limit, cancellationToken);
+
+        return results.Select(Create).ToArray();
+    }
+
+    private static async Task<Track[]> SearchYandexAsync(
+        YandexSession session, string query, int limit, string? seedId, CancellationToken cancellationToken)
+    {
+        var results = await session.RequestAsync(client => seedId is null
+            ? client.SearchAsync(query, limit, cancellationToken)
+            : client.SimilarAsync(seedId, limit, cancellationToken));
+
+        return results.Select(Create).ToArray();
+    }
+
+    private static Track[] Interleave(Track[] youtube, Track[] yandex, int limit)
+    {
+        var tracks = new List<Track>(limit);
+        for (var i = 0; i < Math.Max(youtube.Length, yandex.Length) && tracks.Count < limit; i++)
+        {
+            if (i < youtube.Length)
+                tracks.Add(youtube[i]);
+            if (i < yandex.Length && tracks.Count < limit)
+                tracks.Add(yandex[i]);
+        }
+
+        return tracks.ToArray();
+    }
+
+    internal async Task<Track[]> DiscoverInBackgroundAsync(PlaybackOwner owner, string? moodId, Track seed)
     {
         try
         {
-            return await DiscoverAsync(moodId, seed, stopping);
+            return await DiscoverAsync(owner, moodId, seed, stopping);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -90,7 +171,8 @@ public sealed class WaveCatalog
         }
     }
 
-    internal async Task<Track[]> DiscoverAsync(string? moodId, string? seed, CancellationToken cancellationToken)
+    internal async Task<Track[]> DiscoverAsync(
+        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
     {
         if (moodId is not null && !Moods.ContainsKey(moodId))
             throw new ApiException(ApiErrors.InvalidRequest);
@@ -103,14 +185,15 @@ public sealed class WaveCatalog
         timeout.CancelAfter(DiscoveryTimeout);
         try
         {
-            var results = moodId is null
-                ? await search.RadioAsync(seed!, RadioLimit, timeout.Token)
-                : await search.SearchAsync(Moods[moodId], RadioLimit, timeout.Token);
+            var seedId = moodId is null ? seed?.TrackId : null;
+            var query = moodId is not null ? Moods[moodId] : seed?.Artist ?? "";
+            var results = await SearchAsync(owner, query, RadioLimit, null, seedId, timeout.Token);
+            var music = results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix).ToArray();
+            Remember(owner, music);
 
-            return results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix)
-                .Select(TrackFactory.Create).ToArray();
+            return music;
         }
-        catch (YouTubeException)
+        catch (Exception exception) when (exception is YouTubeException or YandexMusicException)
         {
             // Сбой подбора не должен прерывать уже собранную очередь.
             return [];

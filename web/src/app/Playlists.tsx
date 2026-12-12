@@ -61,7 +61,7 @@ function Membership({ song }: { song: Song }) {
   return <Dialog title="Добавить в альбомы" close={close}>
     <small>{song.title}</small>
     {library.playlists.map(({ id, name, tracks }) => {
-      const included = tracks.some(t => t.videoId === song.videoId)
+      const included = tracks.some(t => t.trackId === song.trackId)
       return <label key={id}>
         <Cover song={tracks[0]} />
         <span>{name}<small>{trackCount(tracks.length)}</small></span>
