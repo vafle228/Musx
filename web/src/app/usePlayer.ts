@@ -20,9 +20,19 @@ type Session = {
   version?: number
   position: number
   playing: boolean
+  startPaused?: boolean
   earlySkips?: number
 }
-type Transition = { id?: string; controller: AbortController; steps?: number; committing?: boolean; extra?: number }
+type AdvanceIntent = 'skip' | 'advance' | 'continue'
+type Transition = {
+  id?: string
+  controller: AbortController
+  steps?: number
+  committing?: boolean
+  extra?: number
+  continuation?: boolean
+  pause?: boolean
+}
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
 type Request = { song?: Song; wave?: boolean; failure?: { message: string; retry: () => void } }
 
@@ -84,6 +94,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     pending.current = null
     setRequest(undefined)
     setRestart(undefined)
+  }
+
+  function dismiss() {
+    const command = pending.current
+    if (!command?.committing) return cancel()
+    // Сервер уже мог переключить очередь. Принимаем ответ, но не включаем звук.
+    command.pause = true
+    command.extra = 0
+    audio?.pause()
+    setRequest(undefined)
   }
 
   function update(snapshot: PlaybackQueue, feedback?: Feedback | null) {
@@ -157,13 +177,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function switchTo(target: Target, song?: Song, intent?: 'skip' | 'restart' | 'advance', steps?: number) {
+  function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart', steps?: number) {
     const checkRestart = target.type === 'wave' && intent !== 'restart'
     if (checkRestart && current) return setRestart({ target, song })
     cancel()
     const controller = new AbortController()
     const id = target.type === 'entry' ? target.entryId ?? queue[(steps ?? 1) - 1]?.id : undefined
-    const command: Transition = { id, controller, steps }
+    const command: Transition = { id, controller, steps, continuation: intent === 'continue' }
     pending.current = command
     const onCommit = () => { command.committing = true }
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
@@ -172,7 +192,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     if (prepared) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
       window.setTimeout(() => {
-        if (pending.current?.controller === controller) setRequest({ song })
+        if (pending.current === command && !command.pause) setRequest({ song })
       }, 250)
     } else setRequest({ song, wave: target.type === 'wave' })
     run(async token => {
@@ -180,6 +200,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
       let result = await prepared?.(signal, { skippedEntryId, advanceCount: steps }, onCommit)
       if (!result) {
+        if (command.pause && pending.current === command) return cancel()
+        // Отклонённый PUT не сдвинул очередь. Возвращаем накопленные нажатия
+        // в общий счётчик до следующего await, чтобы новый Next их не потерял.
+        if (command.steps && command.extra) {
+          command.steps += command.extra
+          command.extra = 0
+        }
         command.committing = false
         signal.throwIfAborted()
         const snapshot = await readQueue(signal, token)
@@ -190,6 +217,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
           update(snapshot)
           return
         }
+        if (command.steps && snapshot.upcoming.length) {
+          command.steps = Math.min(command.steps, snapshot.upcoming.length)
+          const selected = snapshot.upcoming[command.steps - 1]
+          if (selected.entryId !== command.id) {
+            command.id = selected.entryId
+            song = asEntry(selected).song
+            setRequest(request => request && { ...request, song })
+          }
+          if (snapshot.revision !== revision.current) update(snapshot)
+        }
         // После перезагрузки или во второй вкладке плеер пуст, но у аккаунта уже может играть волна.
         if (checkRestart && snapshot.current) {
           pending.current = null
@@ -198,7 +235,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
           return
         }
         result = await prepareAudio({
-          target, sourceId, skippedEntryId, advanceCount: steps, likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
+          target, sourceId, skippedEntryId, advanceCount: command.steps,
+          likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
         }, signal, token, snapshot, current, onCommit)
       }
       const { audio, queue } = result
@@ -210,8 +248,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       setRequest(undefined)
       setNeedsTap(false)
       setSession(s => ({
-        ...order(queue), current: next, audio, playing: false,
-        earlySkips: skippedEntryId ? (s.earlySkips ?? 0) + (steps ?? 1) : 0,
+        ...order(queue), current: next, audio, playing: false, startPaused: command.pause,
+        earlySkips: skippedEntryId || (command.continuation && s.earlySkips)
+          ? (s.earlySkips ?? 0) + (command.steps ?? 1) : 0,
         position: target.type === 'current' ? s.position : 0,
         feedback: s.feedback,
       }))
@@ -219,7 +258,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }, message => {
       if (controller.signal.aborted) return
       pending.current = null
-      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent, steps) } })
+      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent, command.steps) } })
     })
   }
 
@@ -293,8 +332,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     if (position) audio.currentTime = position
     // Следующее нажатие могло прийти, когда PUT уже ушёл. Используем ответ как
     // основу для следующего шага, не запуская промежуточную запись.
-    if (followUp.current) advance(followUp.current)
-    else resume(audio)
+    if (followUp.current) advance(followUp.current, 'continue')
+    else if (!session.startPaused) resume(audio)
     return () => {
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', onHide)
@@ -387,9 +426,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }))
   }
 
-  function advance(steps: number, ended = false) {
+  function advance(steps: number, intent: AdvanceIntent) {
     const next = queue[steps - 1]
-    if (next) switchTo({ type: 'entry' }, next.song, ended ? 'advance' : 'skip', steps)
+    if (next) switchTo({ type: 'entry' }, next.song, intent, steps)
   }
 
   function skip(index?: number, ended = false) {
@@ -403,7 +442,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         return
       }
       const steps = (command?.steps ?? 0) + 1
-      if (steps <= queue.length) advance(steps, ended)
+      if (steps <= queue.length) advance(steps, ended ? 'advance' : command?.continuation ? 'continue' : 'skip')
       return
     }
     demo(next, s => ({ queue: s.queue.filter(e => e !== next), past: pastWithCurrent(s) }))
@@ -452,7 +491,10 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function toggle() {
     if (!audio) return setSession(s => ({ ...s, playing: !s.playing,
       position: s.position === s.current?.song.seconds ? 0 : s.position }))
-    if (pending.current && !request) cancel()
+    if (pending.current?.committing) {
+      if (!audio.paused) return dismiss()
+      pending.current.pause = false
+    } else if (pending.current) cancel()
     if (audio.error && current) switchTo({ type: 'current' }, current.song)
     else if (audio.paused) resume(audio)
     else audio.pause()
@@ -466,7 +508,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   return { ...session, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
-    startWave, startDemo, enqueue, play, skip, move, remove, request, cancel, needsTap,
+    startWave, startDemo, enqueue, play, skip, move, remove, request, cancel: dismiss, needsTap,
     lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
     restart: !!restart, dismissRestart: () => setRestart(undefined),
     confirmRestart: () => restart && switchTo(restart.target, restart.song, 'restart'),

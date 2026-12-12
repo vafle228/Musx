@@ -5,7 +5,7 @@ import { useMusic } from './music'
 import { PlayerCover } from './Playback'
 import { Track } from './Track'
 import { AddTracks, SaveAlbum } from './TrackSearch'
-import type { Playlist } from './useCollection'
+import { needsMembership, type Playlist } from './useCollection'
 import './playlists.css'
 
 function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -52,6 +52,12 @@ function Membership({ song }: { song: Song }) {
   const [changes, setChanges] = useState(new Map<string, boolean>())
   const [create, setCreate] = useState(!library.playlists.length)
   const close = () => library.pick(undefined)
+  useLayoutEffect(() => {
+    setChanges(previous => {
+      const pending = new Map([...previous].filter(([id, add]) => needsMembership(library.playlists, id, song, add)))
+      return pending.size === previous.size ? previous : pending
+    })
+  }, [library.playlists, song])
   return <Dialog title="Добавить в альбомы" close={close}>
     <small>{song.title}</small>
     {library.playlists.map(({ id, name, tracks }) => {
@@ -69,7 +75,7 @@ function Membership({ song }: { song: Song }) {
       </label>
     })}
     {create ? <NameForm done={id => {
-      setChanges(new Map(changes).set(id, true))
+      setChanges(previous => new Map(previous).set(id, true))
       setCreate(false)
     }} /> : <>
       <Button variant="quiet" disabled={library.busy} onClick={() => setCreate(true)}>＋ Создать альбом</Button>

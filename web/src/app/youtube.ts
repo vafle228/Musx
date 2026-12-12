@@ -92,6 +92,9 @@ export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, t
 
 export async function reserveAudio(input: PrepareRequest, signal: AbortSignal, token: string) {
   const response = await request('/preparations', signal, 'POST', input, token)
+  // Часы устройства могут спешить. Отсчитываем остаток срока от даты ответа API.
+  const serverTime = Date.parse(response.headers.get('Date') ?? '')
+  const offset = Number.isFinite(serverTime) ? Date.now() - serverTime : 0
   const { preparationId, expiresAt, media } = await response.json()
   let cancelled = false
   const cancel = () => {
@@ -103,7 +106,7 @@ export async function reserveAudio(input: PrepareRequest, signal: AbortSignal, t
     cancel()
     throw signal.reason
   }
-  return { token, preparationId: String(preparationId), expiresAt: Date.parse(expiresAt), url: String(media.url), cancel }
+  return { token, preparationId: String(preparationId), expiresAt: Date.parse(expiresAt) + offset, url: String(media.url), cancel }
 }
 
 export type Ticket = Awaited<ReturnType<typeof reserveAudio>>

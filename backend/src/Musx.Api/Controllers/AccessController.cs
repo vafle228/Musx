@@ -78,7 +78,7 @@ public sealed class AccessController : ControllerBase
     [Tags("Profile")]
     [Consumes(MediaTypeNames.Application.Json)]
     [EndpointSummary("Сохранить имя и фото слушателя")]
-    [EndpointDescription("Для фото передайте JPEG в формате data URL. Значение null удаляет фото.")]
+    [EndpointDescription("Передайте имя, фото или оба поля. Имя не может быть пустым или null. Для фото передайте JPEG в формате data URL. Значение null удаляет фото.")]
     [ProducesResponseType<Profile>(Status200OK, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesProblem(Status401Unauthorized)]

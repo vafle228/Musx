@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 
 namespace Musx.Api.Models.Requests;
@@ -6,9 +7,28 @@ namespace Musx.Api.Models.Requests;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class ProfileChange
 {
-    [Required, MaxLength(100)]
-    public required string Name { get; init; }
+    [DisallowNull, MaxLength(100)]
+    public string? Name
+    {
+        get;
+        init
+        {
+            field = value;
+            HasName = true;
+        }
+    }
 
     [MaxLength(64_000)]
-    public required string? Avatar { get; init; }
+    public string? Avatar
+    {
+        get;
+        init
+        {
+            field = value;
+            HasAvatar = true;
+        }
+    }
+
+    internal bool HasName { get; private init; }
+    internal bool HasAvatar { get; private init; }
 }

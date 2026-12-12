@@ -34,13 +34,55 @@ public sealed class ProfileControllerTests : AccountFixture
     public async Task UpdateProfile_RemovesPhoto_WhenAvatarIsNull()
     {
         var session = await RegisterAsync();
-        var name = session.Profile.Name;
-        using var update = await Client.PatchAsJsonAsync("/me", new ProfileChange { Name = name, Avatar = Avatar });
+        using var update = await Client.PatchAsJsonAsync("/me", new { avatar = Avatar });
         update.EnsureSuccessStatusCode();
 
-        using var remove = await Client.PatchAsJsonAsync("/me", new ProfileChange { Name = name, Avatar = null });
+        using var remove = await Client.PatchAsJsonAsync("/me", new { avatar = (string?)null });
 
         remove.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Client.GetFromJsonAsync<Profile>("/me")).Should().Be(session.Profile);
+    }
+
+    [Test]
+    public async Task UpdateProfile_PreservesBothChanges_WhenTwoDevicesEditDifferentFields()
+    {
+        var first = await RegisterAsync();
+        var credentials = new Credentials { Email = first.Profile.Email, Password = Password };
+        using var login = await Client.PostAsJsonAsync("/session", credentials);
+        var second = (await login.Content.ReadFromJsonAsync<Session>())!;
+        using var photo = await Client.PatchAsJsonAsync("/me", new { avatar = Avatar });
+        photo.EnsureSuccessStatusCode();
+
+        Authenticate(second.AccessToken);
+        using var rename = await Client.PatchAsJsonAsync("/me", new { name = "  Полина  " });
+        var updated = await rename.Content.ReadFromJsonAsync<Profile>();
+        Authenticate(first.AccessToken);
+        using var remove = await Client.PatchAsJsonAsync("/me", new { avatar = (string?)null });
+
+        rename.StatusCode.Should().Be(HttpStatusCode.OK);
+        updated.Should().Be(first.Profile with { Name = "Полина", Avatar = new Uri(Avatar) });
+        remove.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Client.GetFromJsonAsync<Profile>("/me")).Should().Be(first.Profile with { Name = "Полина" });
+    }
+
+    [Test]
+    public async Task UpdateProfile_RejectsEmptyPatch_WhenNoFieldWasProvided()
+    {
+        await RegisterAsync();
+
+        using var response = await Client.PatchAsJsonAsync("/me", new { });
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+    }
+
+    [Test]
+    public async Task UpdateProfile_RejectsNullName_EvenWhenPhotoIsValid()
+    {
+        var session = await RegisterAsync();
+
+        using var response = await Client.PatchAsJsonAsync("/me", new { name = (string?)null, avatar = Avatar });
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
         (await Client.GetFromJsonAsync<Profile>("/me")).Should().Be(session.Profile);
     }
 

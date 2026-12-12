@@ -13,6 +13,7 @@ namespace Musx.Api.Services;
 
 public sealed class PasswordResetService
 {
+    internal const string ConfirmationLimiterKey = "password-reset-confirm";
     private static readonly TimeSpan RestoreTimeout = TimeSpan.FromSeconds(5);
 
     private readonly AppDbContext database;
@@ -25,7 +26,7 @@ public sealed class PasswordResetService
     public PasswordResetService(
         AppDbContext database,
         IPasswordHasher<Account> hasher,
-        [FromKeyedServices(PasswordResetQueue.LimiterKey)] PartitionedRateLimiter<string> limiter,
+        [FromKeyedServices(ConfirmationLimiterKey)] PartitionedRateLimiter<string> limiter,
         TimeProvider clock,
         IPasswordResetSender sender,
         IOptions<PasswordResetSettings> settings)

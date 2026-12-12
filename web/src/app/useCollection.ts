@@ -5,9 +5,20 @@ import { trackSong, type TrackData } from './youtube'
 
 export type Playlist<T = Song> = { id: string; name: string; tracks: T[] }
 type Collection<T = Song> = { likes: T[]; playlists: Playlist<T>[]; albums: string[]; youtubeAlbums: Playlist<T>[] }
-type Command = { method: 'PUT' | 'DELETE' | 'POST' | 'PATCH'; path: string; name?: string }
+type Command = {
+  method: 'GET' | 'PUT' | 'DELETE' | 'POST' | 'PATCH'
+  path: string
+  name?: string
+  applies?: (collection: Collection) => boolean
+}
 
 const empty: Collection = { likes: [], playlists: [], albums: [], youtubeAlbums: [] }
+const read: Command = { method: 'GET', path: '' }
+
+export function needsMembership(playlists: Playlist[], id: string, song: Song, add: boolean) {
+  const list = playlists.find(playlist => playlist.id === id)
+  return !!list && list.tracks.some(track => track.videoId === song.videoId) !== add
+}
 
 function playlist(list: Playlist<TrackData>): Playlist {
   return { ...list, tracks: list.tracks.map(trackSong) }
@@ -31,27 +42,42 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   const active = useRef<AbortController | null>(null)
 
   // Не заменяем результат правки старым снимком при возвращении во вкладку.
-  async function sync(commands: Command[] = []) {
+  async function sync(commands: Command[] = [read]) {
     if (!token || active.current) return
     const controller = active.current = new AbortController()
+    const editing = commands[0]?.method !== 'GET'
     setBusy(true)
     setError('')
+    async function send({ method, path, name }: Command) {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)])
+      const response = await request('/collection' + path, signal, method, name ? { name } : undefined, token)
+      const latest = decode(await response.json())
+      controller.signal.throwIfAborted()
+      setCollection(latest)
+      return latest
+    }
     try {
       let latest = collection
-      for (const { method, path, name } of commands.length ? commands : [{ method: 'GET', path: '', name: undefined }]) {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)])
-        const response = await request('/collection' + path, signal, method, name ? { name } : undefined, token)
-        latest = decode(await response.json())
-        if (controller.signal.aborted) return
-        setCollection(latest)
+      for (const command of commands) {
+        // Каждый ответ уже учитывает правки альбомов с других устройств.
+        if (!command.applies || command.applies(latest)) latest = await send(command)
       }
       return latest
     } catch (e) {
       if (controller.signal.aborted) return
-      const text = e instanceof ApiError ? e.message : commands.length
+      let text = e instanceof ApiError ? e.message : editing
         ? 'Не удалось сохранить изменения в коллекции' : 'Не удалось загрузить коллекцию'
+      if (e instanceof ApiError && e.status === 404 && commands[0]?.path.startsWith('/playlists/')) {
+        try {
+          await send(read)
+          text = 'Альбом уже удалён. Коллекция обновлена, проверь выбор.'
+        } catch {
+          if (controller.signal.aborted) return
+          text = 'Альбом уже удалён. Не удалось обновить коллекцию, попробуй ещё раз.'
+        }
+      }
       setError(text)
-      if (commands.length) notify?.(text)
+      if (editing) notify?.(text)
     } finally {
       if (active.current === controller) {
         active.current = null
@@ -102,8 +128,9 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   }
 
   function setMembership(song: Song, changes: Map<string, boolean>) {
-    return sync(Array.from(changes, ([id, add]) => ({
+    return sync(Array.from(changes, ([id, add]): Command => ({
       method: add ? 'PUT' : 'DELETE', path: `/playlists/${id}/tracks/${song.videoId}`,
+      applies: latest => needsMembership(latest.playlists, id, song, add),
     })))
   }
 

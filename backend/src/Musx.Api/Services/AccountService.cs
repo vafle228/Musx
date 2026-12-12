@@ -96,12 +96,20 @@ public sealed class AccountService
 
     public async Task<Profile> UpdateProfileAsync(Guid userId, ProfileChange change, CancellationToken cancellationToken)
     {
-        var name = NormalizeName(change.Name);
+        if (!change.HasName && !change.HasAvatar)
+            throw new ApiException(ApiErrors.InvalidRequest);
+
+        var name = change.HasName ? NormalizeName(change.Name) : null;
         var avatar = ReadAvatar(change.Avatar);
 
-        await database.Users.Where(user => user.Id == userId).ExecuteUpdateAsync(setters => setters
-            .SetProperty(user => user.Username, name)
-            .SetProperty(user => user.Avatar, avatar), cancellationToken);
+        await database.Users.Where(user => user.Id == userId).ExecuteUpdateAsync(setters =>
+        {
+            if (name is not null)
+                setters.SetProperty(user => user.Username, name);
+
+            if (change.HasAvatar)
+                setters.SetProperty(user => user.Avatar, avatar);
+        }, cancellationToken);
 
         return await GetProfileAsync(userId, cancellationToken);
     }
@@ -129,9 +137,9 @@ public sealed class AccountService
         return new Uri(value, UriKind.Absolute);
     }
 
-    private static string NormalizeName(string value)
+    private static string NormalizeName(string? value)
     {
-        if (value.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))
             throw new ApiException(ApiErrors.InvalidRequest);
 
         return value.Trim();

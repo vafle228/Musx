@@ -7,6 +7,7 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Entities;
+using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.YouTube;
 using Track = Musx.Api.Models.Responses.Track;
@@ -195,14 +196,22 @@ public sealed class CollectionService
 
     private async Task<Track> ResolveTrackAsync(Guid userId, string trackId, CancellationToken cancellationToken)
     {
-        var track = playback.GetActivatedTrack(userId, trackId) ?? catalog.Find(trackId)
+        // При запуске отдельного видео источник может вернуть звук без типа публикации.
+        // Сначала ищем известный тип, чтобы лайк импортированного микса учитывался в волне.
+        var activated = playback.GetActivatedTrack(userId, trackId);
+        if (activated is { Kind: not TrackKinds.Uncertain })
+            return activated;
+
+        var track = catalog.Find(trackId)
             ?? playback.GetQueue(new PlaybackOwner(userId)).Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
-        if (track is not null)
+        if (track is { Kind: not TrackKinds.Uncertain })
             return track;
 
         var saved = await database.CollectionTracks.AsNoTracking()
-            .FirstOrDefaultAsync(row => row.UserId == userId && row.TrackId == trackId, cancellationToken);
-        if (saved is not null)
+            .Where(row => row.UserId == userId && row.TrackId == trackId)
+            .OrderBy(row => row.Kind == TrackKinds.Uncertain)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (saved is { Kind: not TrackKinds.Uncertain })
             return CollectionFactory.ToTrack(saved);
 
         var needle = JsonSerializer.Serialize(new { Tracks = new[] { new { VideoId = trackId } } });
@@ -210,6 +219,11 @@ public sealed class CollectionService
             row.UserId == userId && row.Metadata != null && EF.Functions.JsonContains(row.Metadata, needle), cancellationToken);
         if (album is not null)
             return CollectionFactory.ReadAlbum(album).Tracks.First(item => item.TrackId == trackId);
+
+        if ((activated ?? track) is { } fallback)
+            return fallback;
+        if (saved is not null)
+            return CollectionFactory.ToTrack(saved);
 
         var previous = await database.Listenings.AsNoTracking().Where(row => row.UserId == userId && row.TrackId == trackId)
             .OrderByDescending(row => row.StartedAt).FirstOrDefaultAsync(cancellationToken);

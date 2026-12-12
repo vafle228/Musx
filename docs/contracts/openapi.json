@@ -204,7 +204,7 @@
           "Profile"
         ],
         "summary": "Сохранить имя и фото слушателя",
-        "description": "Для фото передайте JPEG в формате data URL. Значение null удаляет фото.",
+        "description": "Передайте имя, фото или оба поля. Имя не может быть пустым или null. Для фото передайте JPEG в формате data URL. Значение null удаляет фото.",
         "operationId": "UpdateProfile",
         "requestBody": {
           "content": {
@@ -3092,14 +3092,12 @@
         }
       },
       "ProfileChange": {
-        "required": [
-          "name",
-          "avatar"
-        ],
+        "minProperties": 1,
         "type": "object",
         "properties": {
           "name": {
             "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "avatar": {

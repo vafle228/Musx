@@ -88,8 +88,10 @@ function EditProfile({ profile, save }: { profile: Profile; save: SaveProfile })
     setPending(true)
     setError('')
     try {
-      await save(name.trim(), avatar)
-      setName(name.trim())
+      const updated = await save(name.trim(), avatar)
+      if (!updated) return
+      setName(updated.name)
+      setAvatar(updated.avatar ?? null)
       setSaved(true)
     } catch (error) {
       setError(error instanceof ApiError ? error.message : 'Не удалось сохранить профиль. Попробуй ещё раз.')

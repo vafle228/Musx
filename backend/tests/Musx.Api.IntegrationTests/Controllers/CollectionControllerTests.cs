@@ -189,6 +189,22 @@ public sealed class CollectionControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task LikeTrack_PreservesImportedMixKind_WhenPlayingTheTrackSeparately()
+    {
+        await RegisterAsync();
+        Search.Results = [new(SearchId, "Сет", "DJ", TimeSpan.FromHours(1), "mix")];
+        await PutAsync(AlbumPath);
+        await StartAsync(new Target("track", TrackId: SearchId));
+
+        var result = await PutAsync($"/collection/likes/{SearchId}");
+
+        var liked = result.Likes.Should().ContainSingle().Which;
+        liked.Kind.Should().Be("mix");
+        liked.Should().BeEquivalentTo(result.YouTubeAlbums.Single().Tracks.Single());
+        Resolver.RequestCount.Should().Be(1);
+    }
+
+    [Test]
     public async Task ActivateAlbum_PreservesTrackOrder_WhenPlayingSavedYouTubeAlbum()
     {
         await RegisterAsync();

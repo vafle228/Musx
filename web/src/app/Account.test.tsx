@@ -160,6 +160,26 @@ test('имя и фото сохраняются вместе, почту изм�
   expect(screen.getByText('Лена')).toBeTruthy()
 })
 
+test('смена имени сохраняет удаление фото с другого устройства и обновляет редактор', async () => {
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json({ ...profile, avatar: 'data:image/jpeg;base64,/9j/2Q==' }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ ...profile, name: 'Анна' }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  fill('Имя', 'Анна')
+
+  await act(async () => { click('Сохранить') })
+
+  expect(api).toHaveBeenLastCalledWith('/api/me', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: 'Анна' }),
+  }))
+  expect(screen.queryByRole('button', { name: 'Удалить фото' })).toBeNull()
+  await act(async () => { click('Сохранить') })
+  expect(api.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+})
+
 test('после ухода из редактора настройки открываются только с сохранённым профилем', async () => {
   let finish!: (response: Response) => void
   const patch = new Promise<Response>(resolve => { finish = resolve })

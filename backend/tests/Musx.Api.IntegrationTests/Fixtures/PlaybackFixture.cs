@@ -30,6 +30,8 @@ public abstract class PlaybackFixture
         application.Services.GetRequiredKeyedService<ConcurrencyLimiter>(SearchService.LimiterKey);
     protected PartitionedRateLimiter<string> AccountLimiter =>
         application.Services.GetRequiredService<PartitionedRateLimiter<string>>();
+    protected PartitionedRateLimiter<string> ResetMailLimiter =>
+        application.Services.GetRequiredKeyedService<PartitionedRateLimiter<string>>(PasswordResetQueue.LimiterKey);
     protected PlaybackClock Clock { get; private set; } = null!;
     protected FakeCdnHandler Cdn { get; private set; } = null!;
     protected FakeYouTubeResolver Resolver { get; private set; } = null!;

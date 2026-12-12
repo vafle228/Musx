@@ -2,9 +2,11 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using Musx.Api.Exceptions;
 using Musx.Api.Filters;
 using Musx.Api.Mappers;
+using Musx.Api.Models.Requests;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
 using Musx.Api.Settings;
@@ -29,6 +31,18 @@ public static class ServiceCollectionExtensions
         {
             options.AddDocumentTransformer<MusxDocumentTransformer>();
             options.AddOperationTransformer<PlaybackOperationTransformer>();
+            options.AddSchemaTransformer((schema, context, _) =>
+            {
+                // В PATCH допустимо опустить имя, но null удаляет только фото.
+                if (context.JsonTypeInfo.Type == typeof(ProfileChange) && schema.Properties?["name"] is OpenApiSchema name)
+                {
+                    schema.MinProperties = 1;
+                    name.Type = JsonSchemaType.String;
+                    name.MinLength = 1;
+                }
+
+                return Task.CompletedTask;
+            });
         });
 
         return services
@@ -48,6 +62,7 @@ public static class ServiceCollectionExtensions
     private static IServiceCollection AddDesktopCors(this IServiceCollection services) =>
         services.AddCors(options => options.AddDefaultPolicy(policy => policy
             .WithOrigins("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
+            .WithExposedHeaders("Date")
             .WithMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
             .WithHeaders("Authorization", "Content-Type", "Range")));
 
@@ -87,6 +102,7 @@ public static class ServiceCollectionExtensions
 
         return services
             .AddKeyedSingleton(PasswordResetQueue.LimiterKey, (_, _) => CreateResetLimiter())
+            .AddKeyedSingleton(PasswordResetService.ConfirmationLimiterKey, (_, _) => CreateResetLimiter())
             .AddSingleton<IPasswordResetSender>(provider =>
                 new SmtpPasswordResetSender(provider.GetRequiredService<IOptions<PasswordResetSettings>>().Value))
             .AddScoped<PasswordResetService>()

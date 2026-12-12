@@ -106,7 +106,9 @@ export class PreloadWindow {
         void reserved.then(ticket => {
           created.loading = false
           created.expiresAt = ticket?.expiresAt
-          created.failed = !ticket
+          // Билет с истекающим сроком тоже расходует попытку, иначе каждый timeupdate
+          // запрашивал бы его заново до конца трека.
+          created.failed = !ticket || !(ticket.expiresAt > Date.now() + renewalMs)
           if (this.slots.get(id) !== created) return
           this.fill()
         })

@@ -68,6 +68,23 @@ public class ApiTests
     }
 
     [Test]
+    public async Task GetOpenApi_DescribesPartialProfileUpdate_WithNullableAvatarOnly()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var schema = document.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("ProfileChange");
+        var fields = schema.GetProperty("properties");
+
+        schema.GetProperty("minProperties").GetInt32().Should().Be(1);
+        schema.TryGetProperty("required", out _).Should().BeFalse();
+        fields.GetProperty("name").GetProperty("type").GetString().Should().Be("string");
+        fields.GetProperty("avatar").GetProperty("type").EnumerateArray()
+            .Select(type => type.GetString()).Should().BeEquivalentTo("string", "null");
+    }
+
+    [Test]
     public async Task CheckMigrations_MatchesCurrentModel_WithRegisteredPostgresContext()
     {
         // Arrange

@@ -106,8 +106,14 @@ test.describe('Аккаунты в Compose', () => {
       await button(other, 'Удалить фото').click()
       await button(other, 'Сохранить').click()
       await expect(other.getByText('Профиль сохранён')).toBeVisible()
+      // В редакторе на первом устройстве осталось старое фото.
+      await page.getByRole('group', { name: 'Разделы настроек' }).getByText('Профиль').click()
+      await page.getByLabel('Имя', { exact: true }).fill('Анна')
+      await button(page, 'Сохранить').click()
+      await expect(page.getByText('Профиль сохранён')).toBeVisible()
+      await expect(page.locator('.profile-editor img')).toHaveCount(0)
       await page.reload()
-      await expect(button(page, 'Профиль')).toHaveText('В')
+      await expect(button(page, 'Профиль')).toHaveText('А')
     } finally {
       await other.close()
     }

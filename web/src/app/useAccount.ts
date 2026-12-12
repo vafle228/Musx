@@ -98,15 +98,22 @@ export function useAccount() {
   }
 
   async function edit(name: string, avatar: string | null) {
-    if (!access) return
+    if (!access || !profile) return
+    // На другом устройстве могли уже сменить имя или удалить фотографию.
+    const change = {
+      name: name !== profile.name ? name : undefined,
+      avatar: avatar !== (profile.avatar ?? null) ? avatar : undefined,
+    }
+    if (change.name === undefined && change.avatar === undefined) return profile
     // Редактор можно закрыть во время запроса. Следующий откроем с актуальными данными.
     setProfileSave('saving')
     try {
-      const response = await request('/me', AbortSignal.timeout(15_000), 'PATCH', { name, avatar }, access.accessToken)
+      const response = await request('/me', AbortSignal.timeout(15_000), 'PATCH', change, access.accessToken)
       const updated: Profile = await response.json()
       if (getToken() !== access.accessToken) return
       setProfile(updated)
       setProfileSave('ready')
+      return updated
     } catch (error) {
       if (getToken() === access.accessToken) setProfileSave('failed')
       throw error

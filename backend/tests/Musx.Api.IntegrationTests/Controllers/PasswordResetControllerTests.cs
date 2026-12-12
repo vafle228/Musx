@@ -68,6 +68,25 @@ public sealed class PasswordResetControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task ResetPassword_AcceptsIssuedLink_WhenMailQuotaIsExhausted()
+    {
+        var session = await RegisterAsync();
+        var token = await RequestTokenAsync(session.Profile.Email);
+        for (var i = 1; i < 60; i++)
+        {
+            using var lease = ResetMailLimiter.AttemptAcquire($"other{i}@example.com");
+            lease.IsAcquired.Should().BeTrue();
+        }
+
+        var request = new ResetRequest { Email = session.Profile.Email };
+        using var limited = await Client.PostAsJsonAsync("/password-resets", request);
+        using var accepted = await ResetAsync(token);
+
+        await AssertProblemAsync(limited, HttpStatusCode.TooManyRequests, "rate_limited");
+        accepted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Test]
     public async Task ResetPassword_ThrottlesRepeatedToken_WithoutBlockingOtherLinks()
     {
         var session = await RegisterAsync();

@@ -8,6 +8,8 @@ import { usePlayer } from './usePlayer'
 const players: HTMLAudioElement[] = []
 const calls: string[] = []
 let conflict = false
+let clockSkew = 0
+let ticketLifetime = 300_000
 let server: PlaybackQueue
 
 function entry(index: number, origin: QueueEntry['origin'] = 'wave'): QueueEntry {
@@ -26,6 +28,8 @@ function lastPreparation() {
 
 beforeEach(() => {
   conflict = false
+  clockSkew = 0
+  ticketLifetime = 300_000
   players.length = calls.length = 0
   server = { revision: 7, upcoming: [], waveActive: false }
   const tickets = new Map<string, { ready: QueueEntry; target: { type: string; entryId?: string }; steps?: number }>()
@@ -73,10 +77,11 @@ beforeEach(() => {
         target.type === 'wave' ? 'wave' : 'manual')
       const preparationId = preload ? 'buffer-' + ++serial : ready.track.trackId
       tickets.set(preparationId, { ready, target, steps: advanceCount })
+      const now = Date.now() - clockSkew
       return Response.json({
-        preparationId, expiresAt: new Date(Date.now() + 300_000),
+        preparationId, expiresAt: new Date(now + ticketLifetime),
         media: { url: 'https://musx.test/media/' + preparationId + '?ticket=one' }, track: ready.track,
-      }, { status: 201 })
+      }, { status: 201, headers: { Date: new Date(now).toUTCString() } })
     }
     if (options.method === 'DELETE') return new Response(null, { status: 204 })
     if (conflict || !url.endsWith('revision=' + server.revision))
@@ -225,13 +230,44 @@ test('при третьем нажатии во время загрузки за
   expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
 })
 
-test('повторные нажатия после отправки PUT ждут подтверждения и не запускают промежуточное аудио', async () => {
-  const { result } = await startBuffered()
-  await act(async () => { fireEvent.canPlay(players[1]); fireEvent.canPlay(players[3]) })
+function delayNextResponse() {
   const original = vi.mocked(fetch).getMockImplementation()!
   let finish!: () => void
   const delay = new Promise<void>(resolve => { finish = resolve })
-  vi.mocked(fetch).mockImplementationOnce(async (...args) => { await delay; return original(...args) })
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    const response = await original(...args)
+    await delay
+    return response
+  })
+  return finish
+}
+
+test.each(['пауза', 'отмена'])('%s после отправки PUT принимает новый трек без звука и записи в историю', async action => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  expect(server.current?.entryId).toBe('wave-1')
+  await act(async () => action === 'пауза' ? result.current.controls.onToggle() : result.current.cancel())
+  expect(players[0].paused).toBe(true)
+  await act(async () => finish())
+
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(result.current.queue[0].id).toBe('wave-2')
+  expect(result.current.playing).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(result.current.history).toHaveLength(1)
+  await act(async () => result.current.controls.onToggle())
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+  expect(result.current.history).toHaveLength(2)
+})
+
+test('нажатия во время PUT продолжают серию ранних пропусков без запуска промежуточного аудио', async () => {
+  const { result } = await startBuffered()
+  server.upcoming.push(entry(1, 'manual'), entry(2, 'manual'), entry(3, 'manual'))
+  available(players[3])
+  await act(async () => { fireEvent.canPlay(players[1]); fireEvent.canPlay(players[3]) })
+  const finish = delayNextResponse()
   await act(async () => result.current.skip())
   await act(async () => { result.current.skip(); result.current.skip() })
   await act(async () => finish())
@@ -239,7 +275,45 @@ test('повторные нажатия после отправки PUT ждут
   expect(result.current.current?.id).toBe('wave-3')
   expect(players[1].play).not.toHaveBeenCalled()
   expect(latestActivation()).toEqual({ preparationId: 'buffer-3', advanceCount: 2 })
-  expect(result.current.history).toHaveLength(2)
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
+  expect(result.current.earlySkips).toBe(3)
+  expect(calls.filter(c => c.endsWith('/prefix'))).toHaveLength(2)
+})
+
+test('после конфликта учитывает нажатия до, во время и после PUT в новом порядке очереди', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]); fireEvent.canPlay(players[2]) })
+  server.upcoming.unshift(entry(5, 'manual'))
+  server.revision++
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  await act(async () => result.current.skip())
+  await act(async () => finish())
+
+  expect(lastPreparation()).toMatchObject({ target: { entryId: 'wave-1' }, advanceCount: 2 })
+  await act(async () => result.current.skip())
+  expect(latestActivation()).toEqual({ preparationId: 'buffer-2', advanceCount: 3, skippedEntryId: 'wave-0' })
+  expect(result.current.current?.id).toBe('wave-2')
+  expect(result.current.queue.map(e => e.id)).toEqual(['wave-3', 'wave-4', 'wave-5'])
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[2].videoId, youtube[0].videoId])
+})
+
+test('при конфликте ограничивает шаги остатком очереди и не помечает пропуск на другом устройстве', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  server.current = entry(4)
+  server.upcoming = [entry(5)]
+  server.revision++
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  await act(async () => { result.current.skip(); result.current.skip() })
+  await act(async () => finish())
+
+  expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'wave-5' }, advanceCount: 1 })
+  await act(async () => { fireEvent.canPlay(players.at(-1)!) })
+  expect(result.current.current?.id).toBe('wave-5')
+  expect(result.current.queue).toEqual([])
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[5].videoId, youtube[0].videoId])
 })
 
 test('серия быстрых пропусков включает два префикса на сервере, затем режим завершается', async () => {
@@ -404,6 +478,34 @@ test('тройной пропуск с пустым буфером идёт ср
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(result.current.queue.map(e => e.id)).toEqual(['wave-4', 'wave-5'])
   expect(result.current.history).toHaveLength(2)
+})
+
+test('часы устройства спешат на десять минут, готовый резерв остаётся действительным', async () => {
+  clockSkew = 600_000
+  const { result } = await startBuffered(5)
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.seek(2))
+  await act(async () => result.current.skip())
+
+  expect(latestActivation().preparationId).toBe('buffer-1')
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+})
+
+test('истекающие при выдаче билеты не запрашиваются каждую секунду', async () => {
+  vi.useFakeTimers()
+  try {
+    ticketLifetime = 5_000
+    const { result } = await startBuffered(5)
+    for (const second of [1, 2, 12, 13, 25]) {
+      await act(async () => vi.advanceTimersByTimeAsync(1000 * (second - result.current.position)))
+      await act(async () => result.current.seek(second))
+    }
+
+    // Первый запуск и две фоновые попытки для единственной следующей записи.
+    expect(calls.filter(call => call === 'POST /api/preparations')).toHaveLength(3)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('для длинного микса готовит одну песню, обновляет билет и расширяет запас в последнюю минуту', async () => {
