@@ -96,6 +96,7 @@ public sealed class SearchControllerTests : PlaybackFixture
     }
 
     [TestCase("https://youtube.com/watch?v=11aucq-07hU")]
+    [TestCase("https://youtube.com/watch?V=11aucq-07hU")]
     [TestCase("https://www.youtube.com/watch?list=x&v=11aucq-07hU&t=7")]
     [TestCase("http://m.youtube.com/watch?v=11aucq-07hU")]
     [TestCase("https://music.youtube.com/watch?v=11aucq-07hU")]
@@ -133,6 +134,7 @@ public sealed class SearchControllerTests : PlaybackFixture
     [TestCase("https://youtu.be/11aucq-07hU/more")]
     [TestCase("https://youtube.com/playlist?list=x")]
     [TestCase("https://youtube.com/watch?v=11aucq-07hU&v=11aucq-07hU")]
+    [TestCase("https://youtube.com/watch?v=11aucq-07hU&V=jPQ2TD7DK1w")]
     [TestCase("https://")]
     [TestCase("ftp://youtu.be/11aucq-07hU")]
     [TestCase("www.example.com/video")]
@@ -192,10 +194,24 @@ public sealed class SearchControllerTests : PlaybackFixture
     }
 
     [Test]
+    public async Task Search_ReturnsProviderUnavailable_WhenResolvingLinkFailsBeforeTimeout()
+    {
+        // Arrange
+        Resolver.Failure = new YouTubeException(YouTubeErrorCode.ProviderUnavailable, new IOException("secret"));
+
+        // Act
+        using var response = await Client.PostAsJsonAsync("/search", new { query = $"https://youtu.be/{VideoId}" });
+
+        // Assert
+        var problem = await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "provider_unavailable");
+        problem.GetRawText().Should().NotContain("secret");
+    }
+
+    [Test]
     public async Task Search_HidesProviderDetailsAndReleasesSlot_WhenProviderFails()
     {
         // Arrange
-        Search.Failure = new YouTubeException(YouTubeErrorCode.SearchUnavailable, new IOException("secret"));
+        Search.Failure = new YouTubeException(YouTubeErrorCode.ProviderUnavailable, new IOException("secret"));
 
         // Act
         using var response = await Client.PostAsJsonAsync("/search", new { query = "mix" });

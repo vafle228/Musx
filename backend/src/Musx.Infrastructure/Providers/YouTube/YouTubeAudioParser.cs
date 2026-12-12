@@ -10,6 +10,15 @@ public static class YouTubeAudioParser
     private const string CdnSuffix = ".googlevideo.com";
     private const string DefaultUserAgent = "Mozilla/5.0";
 
+    // При сетевом сбое и недоступном видео yt-dlp возвращает одинаковый код выхода.
+    // Только явный отказ для конкретной записи позволяет сообщить, что недоступен сам трек.
+    public static bool IsAudioUnavailable(string line) =>
+        line.StartsWith("ERROR: [youtube] ", StringComparison.Ordinal)
+        && (line.Contains(": This video is unavailable", StringComparison.OrdinalIgnoreCase)
+            || line.Contains(": Video unavailable", StringComparison.OrdinalIgnoreCase)
+            || line.Contains(": Private video", StringComparison.OrdinalIgnoreCase)
+            || line.Contains(": Requested format is not available", StringComparison.OrdinalIgnoreCase));
+
     public static YouTubeAudio Parse(string videoId, string json, DateTimeOffset now)
     {
         var metadata = ReadMetadata(json);

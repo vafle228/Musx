@@ -35,6 +35,8 @@ public class YouTubeSearchParserTests
     [TestCase("ヴァンパイア", 179, "Provided to YouTube by The Orchard", "music")]
     [TestCase("Mili - world.execute(me); [FMV]", 213, "", "music")]
     [TestCase("Rammstein - Sonne [AMV]", 239, "", "music")]
+    [TestCase("Rammstein - Sonne X Shanks vs Kidd [ AMV ] One Piece Episode 1112", 146, "", "uncertain")]
+    [TestCase("Tal Wilkenfeld - Under The Sun (live on Lex Fridman Podcast)", 291, "", "uncertain")]
     [TestCase("Interstellar (Piano Cover)", 287, "", "music")]
     [TestCase("Виктор Цой - Группа крови", 291, "", "uncertain")]
     [TestCase("Joe Rogan Podcast Theme Music (Guitar)", 95, "", "uncertain")]
@@ -56,6 +58,9 @@ public class YouTubeSearchParserTests
     [TestCase("Skrillex", "SKRILLEX - QUEST FOR FIRE Basement Set Reaction")]
     [TestCase("Кино", "Кукушка на гитаре — быстрый разбор")]
     [TestCase("Metallica", "Reacting to the official music video for One")]
+    [TestCase("Rammstein", "Reaction to Sonne [AMV] One Piece Episode 1112")]
+    [TestCase("Joe Rogan", "Reacting to Joe Rogan Podcast Theme Music (Guitar)")]
+    [TestCase("One Piece", "One Piece Episode 1112")]
     [TestCase("Интервью с музыкантом", "Самая известная русская группа в мире прямо сейчас")]
     [TestCase("подкаст о музыке", "Animal Jazz – World Street Art and Russian Music")]
     [TestCase("Post Malone", "Joe Rogan Experience #1516 - Post Malone")]
@@ -72,6 +77,21 @@ public class YouTubeSearchParserTests
     }
 
     [Test]
+    public void Parse_PreservesFractionalDuration_WhenProviderReportsPartialSeconds()
+    {
+        // Arrange
+        const string output = """
+            {"id":"Abcde_Fg-hi","title":"Cover","duration":159.25}
+            """;
+
+        // Act
+        var matches = YouTubeSearchParser.Parse("cover", output);
+
+        // Assert
+        matches.Should().ContainSingle().Which.Duration.Should().Be(TimeSpan.FromMilliseconds(159_250));
+    }
+
+    [Test]
     public void Parse_SkipsUnplayableEntries_AndKeepsRecordedLiveSet()
     {
         // Arrange
@@ -79,7 +99,9 @@ public class YouTubeSearchParserTests
             {"id":"rFZHOHl-L8A","title":"Lofi radio","live_status":"is_live","duration":5400}
             {"id":"Abcde_Fg-hi","title":"Premiere","live_status":"is_upcoming","duration":5400}
             {"id":"Abcde_Fg-hi","title":"Missing duration"}
+            {"id":"Abcde_Fg-hi","title":"Missing duration","duration":null}
             {"id":"Abcde_Fg-hi","title":"Unknown","duration":0}
+            {"id":"Abcde_Fg-hi","title":"Too long","duration":1e25}
             {"id":"bad","title":"Bad ID","duration":120}
             {"id":"Abcde_Fg-hi","title":" ","duration":120}
             {"id":"vqz8c4ZP3Wg","title":"Live set","live_status":"was_live","duration":8028}

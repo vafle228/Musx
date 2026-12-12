@@ -8,7 +8,7 @@ export function Search() {
   const { player } = useMusic()
   return <section className="content search">
     <h1>Поиск</h1>
-    <TrackSearch>{setQuery => <>
+    <TrackSearch>{openAlbum => <>
       <section className="youtube">
         <div className="heading">
           <h2>Слушать на YouTube</h2>
@@ -18,7 +18,7 @@ export function Search() {
       </section>
       <h2>Альбомы для тебя</h2>
       <div className="shelf">
-        {albums.map(song => <button type="button" key={song.album} onClick={() => setQuery(song.album)}>
+        {albums.map(song => <button type="button" key={song.album} onClick={() => openAlbum(song.album)}>
           <Artwork src={song.cover} /><strong>{song.album}</strong><small>{song.artist}</small>
         </button>)}
       </div>

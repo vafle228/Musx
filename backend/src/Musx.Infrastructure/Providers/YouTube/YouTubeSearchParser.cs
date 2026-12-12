@@ -18,7 +18,10 @@ public static class YouTubeSearchParser
 
             var item = ReadItem(line);
             if (item.Id is null || !YouTubeResolver.IsValidId(item.Id) || string.IsNullOrWhiteSpace(item.Title)
-                || item.Duration is not > 0 || item.LiveStatus is "is_live" or "is_upcoming" or "post_live")
+                || item.LiveStatus is "is_live" or "is_upcoming" or "post_live")
+                continue;
+
+            if (item.Duration is not > 0 || item.Duration >= TimeSpan.MaxValue.TotalSeconds)
                 continue;
 
             var duration = TimeSpan.FromSeconds(item.Duration.Value);

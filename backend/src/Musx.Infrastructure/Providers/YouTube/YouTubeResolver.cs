@@ -36,8 +36,7 @@ public sealed class YouTubeResolver : IYouTubeResolver
         if (!IsValidId(videoId))
             throw new YouTubeException(YouTubeErrorCode.InvalidVideoId);
 
-        var json = await YtDlp.ReadAsync(executable, Arguments, WatchUrl + videoId,
-            YouTubeErrorCode.AudioUnavailable, cancellationToken);
+        var json = await YtDlp.ReadAsync(executable, Arguments, WatchUrl + videoId, cancellationToken);
 
         return YouTubeAudioParser.Parse(videoId, json, clock.GetUtcNow());
     }

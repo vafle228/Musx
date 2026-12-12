@@ -8,7 +8,7 @@ internal sealed class YtDlpSearchItem
     public string? Title { get; init; }
     public string? Channel { get; init; }
     public string? Description { get; init; }
-    public int? Duration { get; init; }
+    public double? Duration { get; init; }
 
     [JsonPropertyName("live_status")]
     public string? LiveStatus { get; init; }

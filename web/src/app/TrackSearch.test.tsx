@@ -54,6 +54,27 @@ test('отправляется только законченный запрос,
   expect(screen.getByText('Слушать на YouTube')).toBeTruthy()
 })
 
+test('карточка открывает треки демоальбома, а ввод того же названия ищет на YouTube', async () => {
+  api.mockResolvedValueOnce(Response.json({ items: [mix] }))
+  click('Поиск')
+  click(/Resonance/)
+  await wait()
+  expect(api).not.toHaveBeenCalled()
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('Resonance')
+  expect(screen.getByText('Демотреки без звука')).toBeTruthy()
+  expect(screen.getByText('Signal Bend')).toBeTruthy()
+  expect(screen.getByText('Afterglow')).toBeTruthy()
+  expect(screen.queryByText('Tidal Forms')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  type('Resonanc')
+  type('Resonance')
+  await wait()
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(api.mock.calls[0][1]!.body).toBe(JSON.stringify({ query: 'Resonance' }))
+  expect(screen.getByText('Ночной сет')).toBeTruthy()
+  expect(screen.queryByText('Демотреки без звука')).toBeNull()
+})
+
 test('повтор после ошибки сохраняет запрос и звучащий трек, пустая выдача не подменяется демо', async () => {
   api.mockResolvedValueOnce(Response.json({ title: 'YouTube не отвечает' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [] }))

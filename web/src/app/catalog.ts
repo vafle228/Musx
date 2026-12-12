@@ -46,7 +46,8 @@ export function fromLink(query: string) {
   if (url.port || url.username || url.password) return
   const isWatch = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)
     && url.pathname === '/watch'
-  const ids = url.hostname === 'youtu.be' ? [url.pathname.slice(1)] : isWatch ? url.searchParams.getAll('v') : []
+  const ids = url.hostname === 'youtu.be' ? [url.pathname.slice(1)]
+    : isWatch ? [...url.searchParams.getAll('v'), ...url.searchParams.getAll('V')] : []
   if (ids.length !== 1 || !/^[\w-]{11}$/.test(ids[0])) return
   return youtube.find(song => song.videoId === ids[0]) ?? video(ids[0])
 }

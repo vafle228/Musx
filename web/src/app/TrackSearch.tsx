@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Icon, SearchField, TrackRow } from '@musx/design'
-import { findDemoTracks, fromLink, songKey, type Song } from './catalog'
+import { catalog, findDemoTracks, fromLink, songKey, type Song } from './catalog'
 import { useMusic } from './music'
 import { Track } from './Track'
 import { ApiError, searchTracks } from './youtube'
@@ -46,6 +46,11 @@ function useSearch() {
     if (term !== value.trim()) setResults(undefined)
   }
 
+  function openAlbum(album: string) {
+    setQuery(album)
+    setResults({ songs: catalog.filter(song => song.album === album) })
+  }
+
   function selected() {
     if (results) return results.songs.length === 1 ? results.songs[0] : undefined
     // Enter сразу после вставки ссылки запускает подготовку без ожидания метаданных.
@@ -54,28 +59,29 @@ function useSearch() {
     return song
   }
 
-  return { query, change, results, selected, retry: () => setResults(undefined) }
+  return { query, change, openAlbum, results, selected, retry: () => setResults(undefined) }
 }
 
 function SearchNotice({ results, retry }: { results?: Results; retry: () => void }) {
   if (!results) return <p role="status">Ищем на YouTube…</p>
+  const demo = results.songs.some(song => !song.videoId) && <p>Демотреки без звука</p>
   if (results.error) return <div className="search-error">
     <p role="alert">{results.error}</p>
     {results.retry && <Button variant="secondary" onClick={retry}>Повторить</Button>}
-    {!!results.songs.length && <p>Демотреки без звука</p>}
+    {demo}
   </div>
   if (!results.songs.length) return <p role="status">Ничего не найдено. Попробуй другой запрос.</p>
-  return null
+  return demo
 }
 
 type Props = {
   onStart?: (song: Song) => void
-  children?: (search: (query: string) => void) => ReactNode
+  children?: (openAlbum: (album: string) => void) => ReactNode
 }
 
 export function TrackSearch({ onStart, children }: Props) {
   const { player } = useMusic()
-  const { query, change, results, selected, retry } = useSearch()
+  const { query, change, openAlbum, results, selected, retry } = useSearch()
   const label = onStart ? 'Песня, исполнитель или ссылка YouTube' : 'Трек, альбом, артист или ссылка'
   const play = onStart ?? player.play
   return <>
@@ -86,7 +92,7 @@ export function TrackSearch({ onStart, children }: Props) {
         const song = selected()
         if (song) play(song)
       }} />
-    {!query.trim() ? children?.(change) : <>
+    {!query.trim() ? children?.(openAlbum) : <>
       {!onStart && <h2>Результаты поиска</h2>}
       <SearchNotice results={results} retry={retry} />
       {results?.songs.map(song => onStart ? <div className="match" key={songKey(song)}>

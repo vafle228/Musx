@@ -20,24 +20,25 @@ internal static class YtDlp
         string executable,
         string[] arguments,
         string target,
-        YouTubeErrorCode failure,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // stderr может содержать запрос и подписанные ссылки. Читаем его параллельно с выводом, без записи в журнал.
+        // stderr может содержать запрос и подписанные ссылки. Сохраняем только признак отказа.
+        var unavailable = false;
         var output = new StringBuilder();
         var command = Cli.Wrap(executable)
             .WithArguments(CommonArguments.Concat(arguments).Append("--").Append(target))
             .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output, Encoding.UTF8))
-            .WithStandardErrorPipe(PipeTarget.ToStream(Stream.Null))
+            .WithStandardErrorPipe(PipeTarget.ToDelegate(
+                line => unavailable |= YouTubeAudioParser.IsAudioUnavailable(line), Encoding.UTF8))
             .WithValidation(CommandResultValidation.None);
 
         try
         {
             var result = await command.ExecuteAsync(cancellationToken);
             if (result.ExitCode != 0)
-                throw new YouTubeException(failure);
+                throw new YouTubeException(unavailable ? YouTubeErrorCode.AudioUnavailable : YouTubeErrorCode.ProviderUnavailable);
 
             return output.ToString();
         }
