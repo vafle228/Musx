@@ -124,14 +124,18 @@
 
 /* Непрозрачные панели остаются запасным вариантом без поддержки размытия. */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  @media not (prefers-reduced-transparency: reduce) {
-    .mx-theme[data-musx-material="glass"],
-    .mx-theme:is([data-musx-platform="ios"], [data-musx-platform="macos"]):not([data-musx-material="solid"]) {
-      --mx-panel: color-mix(in srgb, var(--mx-glass) 50%, var(--mx-surface));
-      --mx-panel-line: var(--mx-glass-reflection);
-      --mx-panel-radius: var(--mx-radius-round);
-      --mx-panel-blur: blur(var(--mx-glass-blur));
-      --mx-panel-shadow: 0 5px 16px var(--mx-glass-shadow);
+  .mx-theme[data-musx-material="glass"],
+  .mx-theme:is([data-musx-platform="ios"], [data-musx-platform="macos"]):not([data-musx-material="solid"]) {
+    --mx-panel: color-mix(in srgb, var(--mx-glass) 50%, var(--mx-surface));
+    --mx-panel-line: var(--mx-glass-reflection);
+    --mx-panel-radius: var(--mx-radius-round);
+    --mx-panel-blur: blur(var(--mx-glass-blur));
+    --mx-panel-shadow: 0 5px 16px var(--mx-glass-shadow);
+
+    @media (prefers-reduced-transparency: reduce) {
+      --mx-panel: var(--mx-surface);
+      --mx-panel-line: var(--mx-line);
+      --mx-panel-blur: none;
     }
   }
 }

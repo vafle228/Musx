@@ -62,7 +62,7 @@ for (const width of [320, 390, 768, 1440]) {
   })
 }
 
-test('Тема, материал, акцент и клавиатура', async ({ page }) => {
+test('Тема, материал, акцент и клавиатура', async ({ page, browserName }) => {
   const root = page.getByRole('main')
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await expect(root).toHaveCSS('background-color', 'rgb(24, 19, 33)')
@@ -81,6 +81,14 @@ test('Тема, материал, акцент и клавиатура', async (
   await expect(root).toHaveAttribute('data-musx-accent', 'mint')
   await page.getByRole('switch').press('Space')
   await expect(page.getByRole('switch')).toBeChecked()
+  if (browserName === 'chromium') {
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
+    })
+    await expect(page.locator('.mx-mini')).toHaveCSS('backdrop-filter', 'none')
+    await expect(page.locator('.mx-mini')).toHaveCSS('background-color', 'rgb(255, 252, 255)')
+  }
 })
 
 test('Повтор и замена площадки не сбрасывают позицию', async ({ page }) => {
