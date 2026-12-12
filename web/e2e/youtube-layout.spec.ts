@@ -27,6 +27,7 @@ test('площадка и длительность выровнены у пес�
   const rows = page.locator('.youtube .mx-track')
   await rows.nth(1).locator('.mx-track-hit').click()
   await expect(rows.nth(1)).toHaveAttribute('data-state', 'playing')
+  await expect(page.getByRole('button', { name: 'Следующий трек' })).toBeDisabled()
   await expect(rows.first()).toContainText('2:39')
   await expect(rows.last()).toContainText('2:41:00')
   await page.evaluate(() => document.fonts.ready)
@@ -43,7 +44,8 @@ test('площадка и длительность выровнены у пес�
 test('обложка 1:1 в плеере, запасная картинка при ошибке и заглушке YouTube', async ({ page }) => {
   const rows = page.locator('.youtube .mx-track')
   await expect(rows.first().locator('img')).toHaveAttribute('src', /\/mqdefault\.jpg$/)
-  await rows.nth(1).locator('.mx-track-hit').click()
+  await page.getByRole('button', { name: 'Включить подборку YouTube' }).click()
+  await page.getByRole('button', { name: 'Следующий трек' }).click()
   await page.getByRole('button', { name: /Открыть плеер/ }).click()
   const cover = page.locator('.cover img')
   await expect(cover).toHaveJSProperty('naturalWidth', 1280)

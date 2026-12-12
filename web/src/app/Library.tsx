@@ -1,25 +1,14 @@
-import { useState } from 'react'
-import { Artwork, Button, Icon, IconButton, SearchField } from '@musx/design'
-import { albums, chart, findTracks, songKey, today, trackCount, youtube } from './catalog'
+import { Artwork, Button, Icon, IconButton } from '@musx/design'
+import { albums, chart, songKey, today, trackCount, youtube } from './catalog'
 import { useMusic } from './music'
 import { Track } from './Track'
+import { TrackSearch } from './TrackSearch'
 
 export function Search() {
   const { player } = useMusic()
-  const [query, setQuery] = useState('')
-  const matches = findTracks(query)
   return <section className="content search">
     <h1>Поиск</h1>
-    <SearchField label="Трек, альбом, артист или ссылка" placeholder="Трек, альбом, артист или ссылка"
-      value={query} onChange={e => setQuery(e.target.value)} onClear={() => setQuery('')}
-      onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) player.play(matches[0]) }} />
-    {query.trim() ? <>
-      <h2>Результаты поиска</h2>
-      {matches.map(song => <Track key={songKey(song)} song={song} />)}
-      {!matches.length && <p role="status">{/^https?:/i.test(query.trim())
-        ? 'Вставь ссылку на видео с youtube.com или youtu.be.'
-        : 'В подборке нет совпадений. Попробуй ссылку на YouTube.'}</p>}
-    </> : <>
+    <TrackSearch>{setQuery => <>
       <section className="youtube">
         <div className="heading">
           <h2>Слушать на YouTube</h2>
@@ -46,7 +35,7 @@ export function Search() {
           <ol>{chart.map(song => <li key={song.title}><Track song={song} /></li>)}</ol>
         </section>
       </div>
-    </>}
+    </>}</TrackSearch>
   </section>
 }
 

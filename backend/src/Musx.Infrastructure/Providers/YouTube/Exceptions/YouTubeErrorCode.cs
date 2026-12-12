@@ -5,6 +5,7 @@ public enum YouTubeErrorCode
     InvalidVideoId,
     StartFailed,
     AudioUnavailable,
+    SearchUnavailable,
     InvalidResponse,
     InvalidAudioStream,
     InvalidLink

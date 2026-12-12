@@ -1,4 +1,5 @@
 import { formatMediaTime } from '@musx/design'
+import { video } from './catalog'
 
 const desktop = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost'
 const api = import.meta.env.VITE_MUSX_API_URL || (desktop ? 'http://127.0.0.1:8081' : '/api')
@@ -11,6 +12,18 @@ type Ready = {
   track: { title: string; artist: string; sources: { durationMs: number }[] }
 }
 
+type SearchItem = Ready['track'] & {
+  trackId: string
+  defaultSourceId: string
+  kind: 'music' | 'mix' | 'uncertain'
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message)
+  }
+}
+
 async function request(path: string, signal?: AbortSignal, method = 'GET', body?: object) {
   const response = await fetch(api + path, {
     method, signal, body: JSON.stringify(body),
@@ -18,9 +31,19 @@ async function request(path: string, signal?: AbortSignal, method = 'GET', body?
   })
   if (!response.ok) {
     const problem = await response.json().catch(() => null)
-    throw new Error(problem?.title ?? 'Сервер MusX недоступен')
+    if (problem?.title) throw new ApiError(problem.title, response.status, problem.code)
+    throw new Error('Сервер MusX недоступен')
   }
   return response
+}
+
+export async function searchTracks(query: string, signal: AbortSignal) {
+  const response = await request('/search', signal, 'POST', { query })
+  const { items }: { items: SearchItem[] } = await response.json()
+  return items.map(({ trackId, title, artist, kind, sources, defaultSourceId }) => ({
+    ...video(trackId, title, artist, Math.round(sources[0].durationMs / 1000), defaultSourceId),
+    kind: kind === 'mix' ? 'Микс' : undefined,
+  }))
 }
 
 export function release(audio: HTMLAudioElement) {
@@ -46,23 +69,23 @@ function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
   })
 }
 
-export async function prepareAudio(trackId: string, cancel: AbortSignal) {
+export async function prepareAudio(trackId: string, cancel: AbortSignal, sourceId?: string) {
   const controller = new AbortController()
   const abort = () => controller.abort()
   cancel.addEventListener('abort', abort, { once: true })
   const timeout = setTimeout(() => controller.abort(new DOMException('', 'TimeoutError')), 90_000)
   try {
-    return await prepare(trackId, controller.signal)
+    return await prepare(trackId, controller.signal, sourceId)
   } finally {
     clearTimeout(timeout)
     cancel.removeEventListener('abort', abort)
   }
 }
 
-async function prepare(trackId: string, signal: AbortSignal) {
+async function prepare(trackId: string, signal: AbortSignal, sourceId?: string) {
   // В том числе после конфликта заново читаем версию перед каждой попыткой.
   const { revision } = await (await request('/queue', signal)).json()
-  const response = await request('/preparations', signal, 'POST', { target: { type: 'track', trackId } })
+  const response = await request('/preparations', signal, 'POST', { target: { type: 'track', trackId }, sourceId })
   const { preparationId, media, track }: Ready = await response.json()
   const audio = new Audio()
   try {

@@ -57,7 +57,8 @@ export function usePlayer() {
     const controller = new AbortController()
     pending.current = { id: item.id, controller }
     setRequest({ song })
-    prepareAudio(song.videoId, controller.signal).then(({ audio, details }) => {
+    const sourceId = item.manual ? song.sourceId : undefined
+    prepareAudio(song.videoId, controller.signal, sourceId).then(({ audio, details }) => {
       if (controller.signal.aborted) return release(audio)
       pending.current = null
       setRequest(undefined)
@@ -195,9 +196,10 @@ export function usePlayer() {
   }
 
   function play(song: Song, source?: SourceName) {
-    if (!current || (song.videoId && !current.song.videoId)) return startWave(song)
+    if (!current && !song.videoId) return startWave(song)
     switchTo(entry(song, true, source), s => ({
-      queue: s.queue.filter(e => e.manual || songKey(e.song) !== songKey(song)), past: pastWithCurrent(s),
+      queue: s.queue.filter(e => e.manual || (!song.videoId && songKey(e.song) !== songKey(song))),
+      past: pastWithCurrent(s),
     }))
   }
 

@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
 
 test('запуск с выбранной песни и возврат на главную', async ({ page }) => {
+  await page.route('**/api/search', route => route.abort())
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await button('Начать с песни').click()
   await page.getByRole('searchbox').fill('Afterglow')
+  await expect(page.getByText('Демотреки без звука')).toBeVisible()
   await page.getByRole('searchbox').press('Enter')
   await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Afterglow')
   await button('Мне нравится').click()

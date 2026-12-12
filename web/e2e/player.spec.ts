@@ -84,6 +84,7 @@ test('ручные добавления, отмена перезапуска, п
 })
 
 test('выбор площадки не запускает трек, закрытие меню возвращает фокус', async ({ page }) => {
+  await page.route('**/api/search', route => route.abort())
   await page.goto('/')
   await button(page, 'Поиск').click()
   await page.getByRole('searchbox').fill('Signal Bend')
@@ -106,6 +107,7 @@ test('выбор площадки не запускает трек, закрыт
 })
 
 test('две площадки одного трека в очереди и истории', async ({ page }) => {
+  await page.route('**/api/search', route => route.abort())
   await page.goto('/')
   const click = (name: string | RegExp) => button(page, name).click()
   await click('Поиск')

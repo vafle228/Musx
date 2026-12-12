@@ -21,11 +21,10 @@ internal static class PreparationFactory
 
         var audio = prepared.Audio;
         var state = new PreparationState(now, audio.ExpiresAt);
-        var source = new Source("yt_" + videoId, (long)audio.Duration.TotalMilliseconds);
-        var track = new Track(videoId, audio.Title, audio.Artist, source.SourceId, [source]);
+        var track = TrackFactory.Create(videoId, audio);
 
         var media = new Media($"{baseUrl}/media/{id}?ticket={ticket}", state.MediaExpiresAt, prepared.SizeBytes);
-        var preparation = new Preparation(id, track, source.SourceId, manual ? "manual" : "auto", state.ExpiresAt, media);
+        var preparation = new Preparation(id, track, track.DefaultSourceId, manual ? "manual" : "auto", state.ExpiresAt, media);
 
         return new Reservation(owner, ticket, preparation, state, prepared);
     }

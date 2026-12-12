@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using NUnit.Framework;
@@ -23,9 +24,12 @@ public abstract class PlaybackFixture
 
     protected HttpClient Client { get; private set; } = null!;
     protected ConcurrencyLimiter Limiter => application.Services.GetRequiredService<ConcurrencyLimiter>();
+    protected ConcurrencyLimiter SearchLimiter =>
+        application.Services.GetRequiredKeyedService<ConcurrencyLimiter>(SearchService.LimiterKey);
     protected PlaybackClock Clock { get; private set; } = null!;
     protected FakeCdnHandler Cdn { get; private set; } = null!;
     protected FakeYouTubeResolver Resolver { get; private set; } = null!;
+    protected FakeYouTubeSearch Search { get; private set; } = null!;
 
     [SetUp]
     public void Start()
@@ -33,6 +37,7 @@ public abstract class PlaybackFixture
         Clock = new PlaybackClock();
         Cdn = new FakeCdnHandler();
         Resolver = new FakeYouTubeResolver(Clock, Cdn);
+        Search = new FakeYouTubeSearch();
 
         application = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder.ConfigureServices(ConfigureServices));
@@ -94,6 +99,7 @@ public abstract class PlaybackFixture
     {
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IYouTubeResolver>(Resolver);
+        services.AddSingleton<IYouTubeSearch>(Search);
         services.AddHttpClient(YouTubeAudioClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Cdn);
     }
 }

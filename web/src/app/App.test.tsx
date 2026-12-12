@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
-import { catalog, findTracks, trackCount } from './catalog'
+import { catalog, findDemoTracks, trackCount } from './catalog'
 import { usePlayer } from './usePlayer'
 
 beforeEach(() => {
@@ -41,19 +41,21 @@ test('первый вход, запуск, пауза и общая позици
   expect(slider().value).toBe('3973')
 })
 
-test('выбор исполнителя и запуск конкретной песни без обращения к сервисам', () => {
+test('при недоступном сервере можно выбрать исполнителя и запустить демотрек', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('NetworkError')))
   render(<App />)
   click('Начать с песни')
   const input = screen.getByRole('searchbox')
-  fireEvent.change(input, { target: { value: 'Ничего' } })
-  expect(within(screen.getByRole('main')).getByRole('status').textContent).toContain('нет совпадений')
   fireEvent.change(input, { target: { value: '  mira ' } })
+  await act(async () => vi.advanceTimersByTimeAsync(350))
+  expect(screen.getByRole('alert').textContent).toContain('Нет связи')
+  expect(screen.getByText('Демотреки без звука')).toBeTruthy()
   click(/Включить Afterglow/)
   const mini = screen.getByRole('group', { name: 'Мини-плеер' })
   expect(mini.textContent).toContain('Afterglow')
   expect(mini.textContent).toContain('YouTube')
   expect(within(mini).getByRole('button', { name: 'Пауза' })).toBeTruthy()
-  expect(findTracks('daybreak').map(t => t.title)).toEqual(['Apricot Sun', 'Amber Loop'])
+  expect(findDemoTracks('daybreak').map(t => t.title)).toEqual(['Apricot Sun', 'Amber Loop'])
 })
 
 test('вперёд, назад, автоматическое переключение и завершение очереди', () => {

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { findTracks, youtube } from './catalog'
+import { fromLink, youtube } from './catalog'
 import { usePlayer } from './usePlayer'
 
 const players: HTMLAudioElement[] = []
@@ -45,16 +45,39 @@ afterEach(() => {
 })
 
 test('ссылки YouTube сохраняют регистр ID и не запускают сторонние адреса', () => {
-  expect(findTracks('https://youtu.be/11aucq-07hU?si=x')).toEqual([youtube[0]])
-  expect(findTracks('https://m.youtube.com/watch?v=jPQ2TD7DK1w&t=7')).toEqual([youtube[1]])
-  expect(findTracks('https://www.youtube.com/watch?v=Abcde_Fg-hi')[0].videoId).toBe('Abcde_Fg-hi')
-  expect(findTracks('https://example.org/watch?v=jPQ2TD7DK1w')).toEqual([])
-  expect(findTracks('https://youtu.be/invalid')).toEqual([])
+  expect(fromLink('https://youtu.be/11aucq-07hU?si=x')).toEqual(youtube[0])
+  expect(fromLink('https://m.youtube.com/watch?v=jPQ2TD7DK1w&t=7')).toEqual(youtube[1])
+  expect(fromLink('https://www.youtube.com/watch?v=Abcde_Fg-hi')?.videoId).toBe('Abcde_Fg-hi')
+  expect(fromLink('music.youtube.com/watch?v=Abcde_Fg-hi')?.videoId).toBe('Abcde_Fg-hi')
+  expect(fromLink('https://example.org/watch?v=jPQ2TD7DK1w')).toBeUndefined()
+  expect(fromLink('https://youtu.be/invalid')).toBeUndefined()
+  expect(fromLink('https://user@youtu.be/jPQ2TD7DK1w')).toBeUndefined()
+  expect(fromLink('https://youtu.be:123/jPQ2TD7DK1w')).toBeUndefined()
+  expect(fromLink('https://www.youtube.com.example.org/watch?v=jPQ2TD7DK1w')).toBeUndefined()
+  expect(fromLink('https://youtube.com/watch?v=Abcde_Fg-hi&v=jPQ2TD7DK1w')).toBeUndefined()
+  expect(fromLink('//youtu.be/Abcde_Fg-hi')).toBeUndefined()
+})
+
+test('выбор трека вручную сохраняет только добавленные слушателем записи, в том числе повторы', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.play(youtube[3]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(result.current.queue).toHaveLength(0)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.queue).toHaveLength(5)
+  act(() => result.current.enqueue(youtube[2], false))
+  await act(async () => result.current.play(youtube[2]))
+  expect(result.current.queue).toHaveLength(6)
+  act(() => result.current.enqueue(youtube[0], true))
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(result.current.queue.map(item => item.song)).toEqual([youtube[0], youtube[2]])
+  expect(result.current.queue.every(item => item.manual)).toBe(true)
 })
 
 test('буферизация, подтверждение, перемотка, переключение и освобождение аудио', async () => {
   const { result, unmount } = renderHook(usePlayer)
-  await act(async () => result.current.play(youtube[5]))
+  await act(async () => result.current.startWave(youtube[5]))
   const first = players[0]
   expect(first.src).toContain('ticket=one')
   expect(calls).toEqual(['GET /api/queue', 'POST /api/preparations'])
@@ -119,7 +142,7 @@ test('отмена и конфликт версий сохраняют очер�
 
 test('если браузер требует касание, история начинается с первого звука', async () => {
   const { result } = renderHook(usePlayer)
-  await act(async () => result.current.play(youtube[0]))
+  await act(async () => result.current.startWave(youtube[0]))
   vi.mocked(players[0].play).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
   await act(async () => { fireEvent.canPlay(players[0]) })
   expect(result.current.needsTap).toBe(true)
