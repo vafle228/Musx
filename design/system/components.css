@@ -148,7 +148,10 @@
   padding: 0 0 2%;
   border: 0;
   color: var(--mx-wave-label);
-  background: url('../assets/wave.svg') center / 100% 100% no-repeat;
+  /* В компактной иллюстрации свет под надписью уже есть в SVG. */
+  background:
+    radial-gradient(ellipse var(--wave-light-width, 5.6em) 1.4em, light-dark(transparent, #e8ceff) 48%, transparent) content-box,
+    url('../assets/wave.svg') center / 100% 100% no-repeat;
   font: 710 clamp(28px, 4.4vw, var(--mx-type-wave)) / 1 var(--mx-font-ui);
   letter-spacing: -.04em;
   cursor: pointer;
@@ -156,7 +159,10 @@
 .mx-wave .mx-icon { width: 1em; height: 1em; }
 .mx-wave:hover:enabled .mx-icon { transform: scale(1.08); }
 .mx-wave:active:enabled .mx-icon { transform: scale(.94); }
-.mx-wave[aria-busy="true"] { font-size: clamp(21px, 4vw, var(--mx-type-title)); }
+.mx-wave[aria-busy="true"] {
+  --wave-light-width: 8em;
+  font-size: clamp(21px, 4vw, var(--mx-type-title));
+}
 .mx-wave:disabled { cursor: default; }
 .mx-wave:disabled:not([aria-busy="true"]) { filter: grayscale(1); }
 .mx-wave:focus-visible { outline-offset: -4px; }
@@ -417,7 +423,7 @@
   .mx-content { width: calc(100% - 2 * var(--mx-space-4)); }
   .mx-type-display { font-size: clamp(43px, 13.1vw, var(--mx-type-display)); }
   .mx-wave {
-    background-image: url('../assets/wave-compact.svg');
+    background: url('../assets/wave-compact.svg') center / 100% 100% no-repeat;
     aspect-ratio: 390 / 194;
     max-height: 260px;
     font-size: clamp(28px, 8.72vw, var(--mx-type-wave-compact));

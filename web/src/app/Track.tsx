@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Icon, TrackRow, type SourceName } from '@musx/design'
-import type { Song } from './catalog'
+import { songKey, type Song } from './catalog'
 import { useMusic } from './music'
 
 export function Actions({ label, children, close }: {
@@ -50,6 +50,10 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
       {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}
+    {!active && player.feedback && songKey(player.feedback.entry.song) === songKey(song) &&
+      <Button variant="quiet" disabled={player.sendingFeedback} onClick={player.undoFeedback}>
+        Отменить «Меньше такого»
+      </Button>}
     {player.library.signedIn && song.trackId && <>
       <Button variant="quiet" onClick={() => player.library.pick(song)}>＋ Добавить в альбомы</Button>
       {playlistId && <Button variant="quiet" className="remove" disabled={player.library.busy}

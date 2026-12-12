@@ -59,6 +59,7 @@
 .full {
   min-height: calc(100dvh - env(safe-area-inset-top));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
 }
 .now {
@@ -160,11 +161,27 @@
   z-index: 2;
   bottom: calc(var(--bottom) + 120px);
 }
-.wave-feedback > div { min-width: 0; }
-.wave-feedback strong { display: none; }
-.wave-feedback div > span { display: flex; gap: 5px; }
-.wave-feedback span > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.wave-feedback .mx-button { flex: none; }
+.now .cover, .now .wave-feedback { grid-area: 1 / 1; }
+.now .wave-feedback {
+  place-self: start center;
+  margin: 0;
+  z-index: 1;
+}
+.wave-feedback > div { display: flex; align-items: center; gap: var(--mx-space-2); min-width: 0; }
+.wave-feedback strong { flex: none; font-weight: inherit; }
+.wave-feedback div > span { display: block; color: var(--mx-muted); }
+.wave-feedback div > .replacement { display: flex; gap: var(--mx-space-1); }
+.wave-feedback span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.wave-feedback .mx-button { flex: none; color: var(--mx-player); background: var(--mx-selected); }
+@media (min-width: 1100px) {
+  .wave-feedback strong:has(+ .replacement) { display: none; }
+}
+@media (max-width: 1099px) {
+  .wave-feedback { border-radius: var(--mx-radius-field); padding: 8px 8px 8px 12px; font-size: 14px; }
+  .wave-feedback > div { display: block; }
+  .wave-feedback strong { display: block; font-size: 15px; margin-bottom: 4px; }
+  .wave-feedback .mx-button { padding-inline: 10px; }
+}
 .queue-row:last-child { border: 0; }
 .handle {
   display: block;
@@ -222,10 +239,6 @@
   .toolbar .volume, .full .back span, .up-next .mx-button span { display: none; }
   .app .queue .toolbar { gap: 6px; }
   .queue .wave-feedback { bottom: calc(max(var(--bottom), 24px) + 76px); }
-  .wave-feedback { width: 100%; border-radius: var(--mx-radius-field); padding: 8px 8px 8px 12px; font-size: 14px; }
-  .wave-feedback strong { display: block; font-size: 15px; margin-bottom: 4px; }
-  .wave-feedback div > span { color: var(--mx-muted); }
-  .wave-feedback .mx-button { padding-inline: 10px; }
   .app .toolbar { min-height: 66px; gap: 12px; }
   .full .back .mx-icon { transform: none; }
   .full .back { min-width: 44px; }

@@ -675,6 +675,33 @@ test('«Меньше такого» и отмена обновляют толь�
   expect(players).toHaveLength(1)
 })
 
+test('плашка исчезает через шесть секунд даже при смене экрана, оценку можно снять позже', async () => {
+  vi.stubGlobal('scrollTo', vi.fn())
+  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+  render(<App />)
+  await click('Своя волна')
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await click('Очередь')
+  vi.useFakeTimers()
+  try {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'id', queue: server }))
+    await click('Меньше такого')
+    await act(async () => vi.advanceTimersByTimeAsync(4000))
+    await click('К плееру')
+    expect(screen.getByRole('button', { name: 'Отменить' })).toBeTruthy()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
+    await click('Очередь')
+    expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
+    await click('Отменить оценку')
+    expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback/id?revision=8', expect.objectContaining({ method: 'DELETE' }))
+    expect(screen.getByRole('button', { name: 'Меньше такого' })).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('после автоперехода можно отменить прошлую реакцию и оценить новый трек отдельно', async () => {
   vi.stubGlobal('scrollTo', vi.fn())
   const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })

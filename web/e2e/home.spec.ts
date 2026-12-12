@@ -19,6 +19,24 @@ test('запуск с выбранной песни и возврат на гл�
   await expect(page.getByRole('group', { name: 'Мини-плеер' })).toHaveCount(0)
 })
 
+test('фотография заполняет кнопку профиля на телефоне и компьютере', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('musx.session', JSON.stringify({
+    accessToken: 'test', expiresAt: new Date(Date.now() + 120000).toISOString(),
+  })))
+  const avatar = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"/>')
+  await page.route('**/api/me', route => route.fulfill({ json: { userId: 'test', name: 'Мира', avatar } }))
+  await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
+  await page.route('**/api/history**', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/')
+  const profile = page.getByRole('button', { name: 'Профиль' })
+  const photo = profile.locator('img')
+  await expect(photo).toHaveJSProperty('naturalWidth', 120)
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await photo.boundingBox()).toEqual(await profile.boundingBox())
+  }
+})
+
 test('reaches the API through the web container', async ({ request }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, 'Requires the Compose stack')
   const response = await request.get('/api/health')
