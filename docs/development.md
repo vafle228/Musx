@@ -34,7 +34,9 @@ npm --prefix web test
 npm --prefix web run build
 ```
 
-**Браузерные тесты.** В каталоге `web/` выполните `npx playwright install chromium`, затем `npm run test:e2e`. Чтобы проверить уже запущенный Compose вместе с API, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080` в окружении перед запуском тестов.
+Пакет `@musx/design` устанавливается из соседнего каталога `design/`. После правок компонентов или ассетов повторите `npm ci --prefix web`, чтобы обновить копию в клиенте. Для отдельной проверки контейнера собирайте веб-образ из корня командой `docker build -f web/Dockerfile .`.
+
+**Браузерные тесты.** В каталоге `web/` выполните `npx playwright install chromium webkit`, затем `npm run test:e2e` и `npm run test:e2e -- --browser=webkit`. Для установленного Chrome можно задать `PLAYWRIGHT_CHANNEL=chrome` перед первым запуском и убрать перед проверкой WebKit. Чтобы проверить уже запущенный Compose вместе с API, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080` в окружении перед запуском тестов.
 
 **Настольное приложение.** Установите Rust и зависимости вашей ОС, затем выполните команды ниже. Tauri запускает общий Vite в режиме разработки. Для сборки установщика используйте `npm --prefix desktop run build -- --bundles nsis` на Windows или `--bundles deb` на Linux. [Системные зависимости Tauri](https://v2.tauri.app/start/prerequisites/)
 

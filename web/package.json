@@ -14,6 +14,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@musx/design": "file:../design",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

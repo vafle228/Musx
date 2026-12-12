@@ -7,17 +7,19 @@ import { Icon } from './Icon'
 type PlaybackControlsProps = {
   playing: boolean
   onToggle: () => void
-  onPrevious?: () => void
-  onNext?: () => void
+  onPrevious?: (() => void) | null
+  onNext?: (() => void) | null
   disabled?: boolean
 }
 
 export function PlaybackControls({ playing, onToggle, onPrevious, onNext, disabled }: PlaybackControlsProps) {
   return <div className="mx-controls" role="group" aria-label="Управление воспроизведением">
-    {onPrevious && <IconButton icon="previous" label="Предыдущий трек" onClick={onPrevious} disabled={disabled} />}
+    {onPrevious !== undefined && <IconButton icon="previous" label="Предыдущий трек"
+      onClick={onPrevious ?? undefined} disabled={disabled || !onPrevious} />}
     <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Пауза' : 'Воспроизвести'}
       onClick={onToggle} disabled={disabled} emphasized />
-    {onNext && <IconButton icon="next" label="Следующий трек" onClick={onNext} disabled={disabled} />}
+    {onNext !== undefined && <IconButton icon="next" label="Следующий трек"
+      onClick={onNext ?? undefined} disabled={disabled || !onNext} />}
   </div>
 }
 

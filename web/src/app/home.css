@@ -1,0 +1,169 @@
+.home {
+  --wave-height: clamp(330px, min(31vw, 47dvh), 500px);
+  --columns: 6;
+}
+.wave { position: relative; height: var(--wave-height); }
+.wave .mx-wave {
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  line-height: 1;
+  gap: .04em;
+  text-shadow: 0 2px 16px #faf0ff;
+}
+.wave .mx-wave .mx-icon { width: 1.2em; height: 1.2em; }
+.wave .choose {
+  position: absolute;
+  top: calc(50% + clamp(42px, 4vw, 58px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--mx-panel);
+  border: 1px solid var(--mx-panel-line);
+  -webkit-backdrop-filter: var(--mx-panel-blur);
+  backdrop-filter: var(--mx-panel-blur);
+  padding-inline: 26px;
+  gap: 16px;
+  min-height: 46px;
+  white-space: nowrap;
+  font-size: clamp(16px, 1.4vw, 20px);
+}
+.restart {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 14px;
+  background: radial-gradient(ellipse closest-side, var(--mx-canvas) 33%, transparent 150%),
+    url('@musx/design/assets/wave.svg') center / 100% 100% no-repeat;
+}
+.restart p { color: var(--mx-text); font-size: clamp(15px, 1.4vw, 20px); }
+.restart > div { display: flex; gap: var(--mx-space-3); }
+.restart .mx-button { min-height: 48px; padding-inline: 26px; font-size: 16px; }
+.restart .mx-button[data-variant="quiet"] { background: var(--mx-surface); }
+
+.home h2 { font-size: clamp(32px, 2.8vw, 40px); }
+.moods h2 { margin: 6px 0 22px; }
+.shelf {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% + var(--gap)) / var(--columns) - var(--gap));
+  gap: var(--gap);
+  scroll-snap-type: x mandatory;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mx-line) transparent;
+  margin: -6px;
+  padding: 6px;
+  scroll-padding-inline: 6px;
+}
+.shelf > button {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+  border-radius: var(--mx-radius-field);
+  text-align: left;
+  font-size: clamp(18px, 1.55vw, 22px);
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  scroll-snap-align: start;
+}
+.shelf .mx-artwork { width: 100%; margin-bottom: 8px; }
+.shelf .mx-artwork img { border-radius: clamp(12px, 1.25vw, 18px); }
+.shelf strong { font-weight: var(--mx-weight-medium); }
+.shelf > button:hover { color: var(--mx-accent); }
+.shelf > button:hover img { filter: brightness(1.07); }
+.populated {
+  --wave-height: clamp(205px, min(20vw, 31dvh), 330px);
+  --columns: 4;
+  --tile: clamp(68px, 6.1vw, 88px);
+}
+.populated h2 { font-size: clamp(28px, 2.5vw, 36px); }
+.populated .shelf > button {
+  flex-direction: row;
+  align-items: center;
+  gap: clamp(10px, 1vw, 16px);
+  background: var(--mx-raised);
+  font-size: clamp(16px, 1.5vw, 21px);
+}
+.populated .shelf > button:hover { background: var(--mx-hover); }
+.populated .shelf small { display: none; }
+.populated .shelf .mx-artwork { width: var(--tile); margin: 0; }
+.populated .shelf img { border-radius: var(--mx-radius-field); }
+.recent { margin-top: clamp(32px, 4.5dvh, 44px); }
+.recent .heading { margin-bottom: 14px; }
+.recent .link { font-size: clamp(14px, 1.35vw, 19px); }
+
+@media (min-width: 1100px) {
+  .recent-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  .recent .mx-track {
+    --mx-track-art: var(--tile);
+    --mx-type-meta: clamp(13px, 1.1vw, 16px);
+    --mx-type-track: clamp(18px, 1.55vw, 22px);
+    border: 0;
+    grid-template-rows: 1fr auto auto;
+    grid-template-columns: var(--tile) minmax(0, 1fr) auto 44px;
+    border-radius: var(--mx-radius-field);
+  }
+  .recent .mx-track-hit { grid-row: 1 / 4; align-self: center; }
+  .recent .mx-artwork img { border-radius: var(--mx-radius-field); }
+  .recent .mx-track strong { grid-column: 2 / 4; align-self: center; }
+  .recent .mx-track-meta { display: contents; }
+  .recent .mx-track-artist { grid-area: 2 / 2 / 3 / 3; padding-left: 12px; }
+  .recent .mx-track-time { grid-area: 2 / 3; line-height: inherit; padding: 0; }
+  .recent .mx-track-source {
+    grid-area: 3 / 2 / 4 / 5;
+    padding: 6px 0 0 12px;
+    height: 28px;
+    white-space: nowrap;
+    color: var(--mx-accent);
+  }
+  .recent .mx-track-source::before { content: none; }
+  .recent .mx-picker > button { margin-block: -10px -14px; }
+  .recent .mx-track > .mx-icon-button { grid-area: 1 / 4; margin-block: -4px; }
+  .recent .mx-track > .mx-icon { display: none; }
+}
+@media (max-width: 1099px) {
+  .home { --columns: 4; --wave-height: clamp(310px, 44vw, 362px); }
+  .wave .mx-wave { font-size: clamp(42px, 6.2vw, 54px); }
+  .populated { --columns: 3; --wave-height: clamp(218px, 29vw, 266px); }
+  .recent .mx-track { --mx-track-height: 78px; --mx-track-art: 54px; }
+}
+@media (max-width: 700px) {
+  .home { --columns: 2; --wave-height: clamp(225px, 34dvh, 300px); }
+  .wave .mx-wave {
+    font-size: clamp(28px, 8.72vw, var(--mx-type-wave-compact));
+    padding-bottom: 16px;
+    background-image: radial-gradient(ellipse 43% 18% at 50% 47%, #f3ddff 40%, transparent),
+      url('@musx/design/assets/wave-compact.svg');
+  }
+  .wave .choose { top: calc(50% + 24px); min-height: var(--mx-target); padding-inline: 18px; gap: 10px; }
+  .moods h2 { margin: 18px 0 24px; }
+  .home h2 { font-size: clamp(24px, 7vw, 28px); }
+  .shelf { scrollbar-width: none; }
+  .shelf > button { font-size: 17px; }
+  .shelf small { font-size: 15px; }
+  .shelf .mx-artwork img { border-radius: var(--mx-radius-field); }
+  .populated { --wave-height: clamp(152px, 21dvh, 200px); --tile: clamp(46px, 14.9vw, 58px); }
+  .populated h2 { font-size: clamp(20px, 6vw, 24px); }
+  .populated .moods h2 { margin-block: 16px; }
+  .populated .shelf > button { font-size: clamp(13px, 3.6vw, 15px); border-radius: 10px; gap: 8px; }
+  .populated .shelf .mx-artwork img { border-radius: 10px; }
+  .recent { margin-top: 22px; }
+  .recent .heading { margin-bottom: 2px; gap: 4px; }
+  .recent .link { font-size: 13px; }
+  .recent .link span { display: none; }
+  .recent .mx-track { --mx-track-height: 65px; --mx-track-art: 46px; }
+  .recent .track:nth-child(n+4) { display: none; }
+  .restart {
+    gap: 10px;
+    background-image: radial-gradient(ellipse 51% 61%, var(--mx-canvas) 60%, transparent),
+      url('@musx/design/assets/wave-compact.svg');
+  }
+  .restart .mx-button { padding-inline: 18px; min-height: 44px; font-size: 14px; }
+}
+@media (max-width: 359px) {
+  .recent .heading h2, .populated h2 { font-size: 18px; }
+  .recent .link { font-size: 12px; }
+}
