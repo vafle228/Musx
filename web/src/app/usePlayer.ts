@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { catalog, type Song } from './catalog'
 
-export type Entry = { id: number; song: Song; manual: boolean }
+type Selection = { song: Song; source: SourceName }
+export type Entry = Selection & { id: number; manual: boolean }
 type Session = {
   current?: Entry
   queue: Entry[]
   past: Entry[]
-  history: { song: Song; time: number }[]
+  history: (Selection & { time: number })[]
   position: number
   playing: boolean
 }
@@ -16,7 +17,7 @@ const initial: Session = { queue: [], past: [], history: [], position: 0, playin
 
 function begin(state: Session, current: Entry, queue: Entry[], time: number, past = state.past): Session {
   return { current, queue, past, position: 0, playing: true, history: [
-    { song: current.song, time }, ...state.history,
+    { song: current.song, source: current.source, time }, ...state.history,
   ] }
 }
 
@@ -30,7 +31,7 @@ function advance(state: Session, time: number, index = 0) {
 export function usePlayer() {
   const [session, setSession] = useState<Session>(initial)
   const [likes, setLikes] = useState<Song[]>([])
-  const [sources, setSources] = useState<Record<string, SourceName>>({})
+  const [sources, setSources] = useState(() => new Map<Song, SourceName>())
   const [volume, setVolume] = useState(70)
   const { current, queue, playing, past } = session
 
@@ -49,13 +50,21 @@ export function usePlayer() {
     return () => window.clearInterval(id)
   }, [current, playing])
 
-  function select(song: Song) {
-    const name = sources[song.title] ?? song.source.name
+  function sourceFor(song: Song) {
+    return current?.song === song ? current.source : sources.get(song) ?? song.source.name
+  }
+
+  function select(song: Song, name = sourceFor(song)) {
     return { ...song, source: { name } }
   }
 
-  function setSource(song: Song, name: SourceName) {
-    setSources(prev => ({ ...prev, [song.title]: name }))
+  function setSource(song: Song, source: SourceName) {
+    setSources(prev => new Map(prev).set(song, source))
+    setSession(s => {
+      if (s.current?.song !== song || s.current.source === source) return s
+      const [latest, ...older] = s.history
+      return { ...s, current: { ...s.current, source }, history: [{ ...latest, source }, ...older] }
+    })
   }
 
   function like(song: Song) {
@@ -64,12 +73,12 @@ export function usePlayer() {
 
   // Каждая позиция имеет собственный ключ, даже если песню добавили дважды.
   const nextId = useRef(0)
-  function entry(song: Song, manual: boolean): Entry {
-    return { id: nextId.current++, song, manual }
+  function entry(song: Song, manual: boolean, source = sourceFor(song)): Entry {
+    return { id: nextId.current++, song, source, manual }
   }
 
-  function enqueue(song: Song, first: boolean) {
-    const item = entry(song, true)
+  function enqueue(song: Song, first: boolean, source?: SourceName) {
+    const item = entry(song, true, source)
     setSession(s => ({ ...s, queue: first ? [item, ...s.queue] : [...s.queue, item] }))
   }
 
@@ -85,10 +94,10 @@ export function usePlayer() {
       s.current ? [...s.past, s.current] : s.past))
   }
 
-  function play(song: Song) {
+  function play(song: Song, source?: SourceName) {
     if (!current) return startWave(song)
     const time = Date.now()
-    const item = entry(song, true)
+    const item = entry(song, true, source)
     setSession(s => begin(s, item, s.queue.filter(e => e.manual || e.song !== song), time, [...s.past, current]))
   }
 

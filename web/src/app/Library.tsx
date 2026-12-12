@@ -72,9 +72,9 @@ export function History({ back }: { back: () => void }) {
     <h1>История</h1>
     {player.history.length ? <>
       <h2>За этот сеанс</h2>
-      {player.history.map(({ song, time }, index) => <div className="history-row" key={player.history.length - index}>
+      {player.history.map(({ song, source, time }, index) => <div className="history-row" key={player.history.length - index}>
         <time dateTime={new Date(time).toISOString()}>{clock.format(time)}</time>
-        <Track song={song} />
+        <Track song={song} source={source} active={index === 0} />
       </div>)}
     </> : <>
       <p>Здесь появятся треки, которые ты слушал</p>

@@ -98,3 +98,23 @@ test('добавление до старта, дубли и порядок по�
   expect(result.current.queue[0]).toEqual(added[0])
   expect([1, 2, 5, 11, 22].map(trackCount)).toEqual(['1 трек', '2 трека', '5 треков', '11 треков', '22 трека'])
 })
+
+test('каждая позиция и каждое прослушивание сохраняют свою площадку', () => {
+  const { result } = renderHook(usePlayer)
+  const song = catalog[0]
+  act(() => result.current.enqueue(song, false))
+  act(() => result.current.setSource(song, 'YouTube'))
+  act(() => result.current.enqueue(song, false))
+  act(() => result.current.startWave(catalog[1]))
+  expect(result.current.queue.slice(0, 2).map(item => item.source)).toEqual(['Spotify', 'YouTube'])
+  act(() => result.current.skip())
+  act(() => result.current.skip())
+  act(() => result.current.controls.onToggle())
+  act(() => result.current.seek(42))
+  act(() => result.current.setSource(song, 'SoundCloud'))
+  expect(result.current).toMatchObject({ position: 42, playing: false, current: { source: 'SoundCloud' } })
+  expect(result.current.history.slice(0, 2).map(item => item.source)).toEqual(['SoundCloud', 'Spotify'])
+  act(() => result.current.controls.onPrevious!())
+  expect(result.current.current?.source).toBe('Spotify')
+  expect(result.current.queue[0].source).toBe('SoundCloud')
+})

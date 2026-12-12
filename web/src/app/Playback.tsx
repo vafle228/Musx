@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Artwork, Button, Icon, IconButton, MiniPlayer, PlaybackControls, SeekBar, SourceMark, TrackRow,
 } from '@musx/design'
@@ -41,9 +41,10 @@ function Volume() {
 export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => void; from: string }) {
   const { player } = useMusic()
   const [menu, setMenu] = useState<'more' | 'sources'>()
-  const song = player.current!.song
-  const source = player.select(song).source.name
+  const { id, song, source } = player.current!
   const next = player.queue[0]?.song
+
+  useLayoutEffect(() => setMenu(undefined), [id])
 
   return <div className="content full">
     <div className="toolbar">
@@ -103,7 +104,7 @@ function QueueRow({ entry, index }: { entry: Entry; index: number }) {
     <span className="handle" aria-hidden="true" draggable onDragStart={e => {
       e.dataTransfer.setData('application/musx-entry', String(entry.id))
     }} />
-    <TrackRow track={player.select(entry.song)} onClick={() => player.skip(index)} onMore={() => setOpen(true)} />
+    <TrackRow track={player.select(entry.song, entry.source)} onClick={() => player.skip(index)} onMore={() => setOpen(true)} />
     <span className="added" data-manual={entry.manual}>{entry.manual ? 'Добавили вы' : 'Моя волна'}</span>
     {open && <Actions label={entry.song.title} close={() => setOpen(false)}>
       <Button variant="quiet" onClick={() => player.skip(index)}>Включить сейчас</Button>
