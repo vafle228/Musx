@@ -10,15 +10,14 @@ namespace Musx.Api.Services;
 // Подтверждённая очередь общая для устройств одного аккаунта в пределах процесса API.
 public sealed class PlaybackStore
 {
-    private static readonly PlaybackQueue Empty = new(0, null, null, []);
     private static readonly TimeSpan QueueLifetime = TimeSpan.FromDays(1);
 
     private readonly IMemoryCache cache;
     private readonly TimeProvider clock;
 
-    // Проверка версии и обновление записей кэша должны быть неделимы для подтверждения
-    // и отмены. Внутри секции нет сетевых операций. Читатели получают неизменяемые снимки.
-    private readonly Lock gate = new();
+    // Сериализуем изменения одной очереди, включая запись реакции в PostgreSQL.
+    // Число семафоров ограничено независимо от числа гостевых сеансов. YouTube вызываем до входа.
+    private readonly SemaphoreSlim[] gates = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public PlaybackStore(IMemoryCache cache, TimeProvider clock)
     {
@@ -26,7 +25,9 @@ public sealed class PlaybackStore
         this.clock = clock;
     }
 
-    public PlaybackQueue GetQueue(PlaybackOwner owner) => cache.Get<PlaybackQueue>(owner) ?? Empty;
+    internal PlaybackSession GetSession(PlaybackOwner owner) => cache.Get<PlaybackSession>(owner) ?? PlaybackSession.Empty;
+
+    public PlaybackQueue GetQueue(PlaybackOwner owner) => GetSession(owner).Queue;
 
     public Track? GetActivatedTrack(Guid userId, string trackId) => cache.Get<Track>((userId, trackId));
 
@@ -36,37 +37,76 @@ public sealed class PlaybackStore
         cache.Set(item.Preparation.PreparationId, item, item.State.ExpiresAt.AddMinutes(1));
     }
 
-    public void Cancel(PlaybackOwner owner, string id)
+    public async Task CancelAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
     {
-        lock (gate)
+        var gate = Gate(owner);
+        await gate.WaitAsync(cancellationToken);
+        try
         {
             var item = GetReservation(owner, id);
             item.State.EnsurePending(clock.GetUtcNow());
 
             cache.Remove(id);
         }
+        finally
+        {
+            gate.Release();
+        }
     }
 
-    public PlaybackQueue Activate(PlaybackOwner owner, string id, long revision)
+    public Task<PlaybackQueue> ActivateAsync(
+        PlaybackOwner owner, string id, long revision, CancellationToken cancellationToken) =>
+        UpdateAsync(owner, revision, session => Task.FromResult(Activate(owner, id, session)), cancellationToken);
+
+    internal async Task<PlaybackQueue> UpdateAsync(
+        PlaybackOwner owner,
+        long revision,
+        Func<PlaybackSession, Task<PlaybackSession>> update,
+        CancellationToken cancellationToken)
     {
-        lock (gate)
+        if (revision < 0)
+            throw new ApiException(ApiErrors.InvalidRequest);
+
+        var gate = Gate(owner);
+        await gate.WaitAsync(cancellationToken);
+        try
         {
-            var item = GetReservation(owner, id);
-            var queue = GetQueue(owner);
-            var active = item.State.Activate(clock.GetUtcNow(), revision, queue.Revision);
+            var session = GetSession(owner);
+            if (session.Queue.Revision != revision)
+                throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
-            var ready = item.Preparation;
-            var entry = new Entry(id, ready.Track, ready.SourceId, ready.SelectionMode);
-            var next = new PlaybackQueue(queue.Revision + 1, entry, queue.Current, []);
+            var next = await update(session);
+            var queue = next.Queue with { Revision = revision + 1 };
+            cache.Set(owner, next with { Queue = queue }, QueueLifetime);
 
-            cache.Set(id, item with { State = active }, active.MediaExpiresAt);
-            if (!owner.Guest)
-                cache.Set((owner.Id, ready.Track.TrackId), ready.Track, QueueLifetime);
-
-            cache.Set(owner, next, QueueLifetime);
-
-            return next;
+            return queue;
         }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private SemaphoreSlim Gate(PlaybackOwner owner) => gates[(uint)owner.GetHashCode() % gates.Length];
+
+    private PlaybackSession Activate(PlaybackOwner owner, string id, PlaybackSession session)
+    {
+        var item = GetReservation(owner, id);
+        var now = clock.GetUtcNow();
+        item.State.EnsurePending(now);
+        var next = item.Next!;
+        var active = item.State.Activate(now, next.Queue.Revision, session.Queue.Revision);
+        var ready = item.Preparation;
+        var selected = next.Queue.Current!;
+        var resume = selected.EntryId == session.Queue.Current?.EntryId;
+        var entry = selected with { Track = ready.Track, EntryId = resume ? selected.EntryId : id };
+        var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
+
+        cache.Set(id, item with { State = active, Next = null }, active.MediaExpiresAt);
+        if (!owner.Guest)
+            cache.Set((owner.Id, ready.Track.TrackId), ready.Track, QueueLifetime);
+
+        return next with { Queue = next.Queue with { Current = entry }, Recent = recent };
     }
 
     public PreparedAudio Open(string id, string? ticket)

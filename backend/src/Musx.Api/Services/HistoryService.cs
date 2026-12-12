@@ -106,6 +106,7 @@ public sealed class HistoryService
             SourceId = sample.SourceId,
             Title = track.Title,
             Artist = track.Artist,
+            Kind = track.Kind,
             DurationMs = track.Sources[0].DurationMs,
             StartedAt = startedAt
         };
@@ -118,7 +119,7 @@ public sealed class HistoryService
     private static HistoryItem ToItem(Listening row)
     {
         var source = new Source(row.SourceId, row.DurationMs);
-        var track = new Track(row.TrackId, row.Title, row.Artist, row.SourceId, [source]);
+        var track = new Track(row.TrackId, row.Title, row.Artist, row.SourceId, [source], row.Kind);
 
         return new HistoryItem(row.PlayId, track, row.SourceId, row.StartedAt, row.PositionMs, row.ListenedMs);
     }

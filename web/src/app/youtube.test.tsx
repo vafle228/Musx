@@ -1,15 +1,33 @@
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { fromLink, youtube } from './catalog'
+import { catalog, fromLink, youtube } from './catalog'
+import type { PlaybackQueue, QueueEntry } from './queue'
 import { usePlayer } from './usePlayer'
 
 const players: HTMLAudioElement[] = []
 const calls: string[] = []
 let conflict = false
+let server: PlaybackQueue
+
+function entry(index: number, origin: QueueEntry['origin'] = 'wave'): QueueEntry {
+  const { videoId, sourceId, artist, title, seconds } = youtube[index]
+  return {
+    entryId: `${origin}-${index}`, origin, sourceId: sourceId!,
+    track: { trackId: videoId!, defaultSourceId: sourceId!, title, artist, kind: 'music',
+      sources: [{ durationMs: seconds * 1000 }] },
+  }
+}
+
+function lastPreparation() {
+  const call = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/preparations').at(-1)
+  return JSON.parse(String(call![1]!.body))
+}
 
 beforeEach(() => {
   conflict = false
   players.length = calls.length = 0
+  server = { revision: 7, upcoming: [], waveActive: false }
+  let ready: QueueEntry
   vi.stubGlobal('Audio', function () {
     const audio = document.createElement('audio')
     players.push(audio)
@@ -28,16 +46,43 @@ beforeEach(() => {
     calls.push(`${options.method} ${url}`)
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url.startsWith('/api/history/')) return new Response(null, { status: 204 })
-    if (options.method === 'GET') return Response.json({ revision: 7 })
+    if (options.method === 'GET') return Response.json(server)
+    if (url.startsWith('/api/queue/entries')) {
+      if (options.method === 'POST') {
+        const { trackId, placement } = JSON.parse(String(options.body))
+        const addition = entry(youtube.findIndex(s => s.videoId === trackId), 'manual')
+        if (placement === 'next') server.upcoming.unshift(addition)
+        else server.upcoming.push(addition)
+      } else if (options.method === 'DELETE') {
+        server.upcoming = server.upcoming.filter(e => !url.includes(e.entryId))
+      }
+      server.revision++
+      return Response.json(server)
+    }
     if (options.method === 'POST') {
       const { target } = JSON.parse(String(options.body))
+      if (target.type === 'entry') ready = server.upcoming.find(e => e.entryId === target.entryId)!
+      else if (target.type === 'current') ready = server.current!
+      else if (target.type === 'previous') ready = server.previous!
+      else ready = entry(target.trackId ? youtube.findIndex(s => s.videoId === target.trackId) : 0,
+        target.type === 'wave' ? 'wave' : 'manual')
       return Response.json({
-        preparationId: target.trackId, media: { url: 'https://musx.test/media/test?ticket=one' },
-        track: { title: `Видео ${target.trackId}`, artist: 'Канал', sources: [{ durationMs: 9660000 }] },
+        preparationId: ready.track.trackId, media: { url: 'https://musx.test/media/test?ticket=one' }, track: ready.track,
       }, { status: 201 })
     }
-    if (options.method === 'PUT' && conflict) return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
-    return Response.json({ revision: 8 })
+    if (options.method === 'DELETE') return new Response(null, { status: 204 })
+    if (conflict) return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
+    const { target } = lastPreparation()
+    if (target.type === 'wave') {
+      server.waveActive = true
+      server.upcoming = youtube.map((_, i) => entry(i)).filter(e => e.entryId !== ready.entryId)
+    }
+    if (target.type === 'entry') server.upcoming = server.upcoming.filter(e => e.entryId !== target.entryId)
+    if (target.type === 'previous') server.upcoming.unshift(server.current!)
+    if (target.type !== 'current') server.previous = server.current
+    server.current = { ...ready, track: { ...ready.track, title: `Видео ${ready.track.trackId}` } }
+    server.revision++
+    return Response.json(server)
   }))
 })
 
@@ -62,7 +107,7 @@ test('ссылки YouTube сохраняют регистр ID и не запу
   expect(fromLink('//youtu.be/Abcde_Fg-hi')).toBeUndefined()
 })
 
-test('выбор трека вручную сохраняет только добавленные слушателем записи, в том числе повторы', async () => {
+test('очередь после ручного выбора полностью задаётся сервером, повторное добавление остаётся в ней', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.play(youtube[3]))
   await act(async () => { fireEvent.canPlay(players[0]) })
@@ -70,13 +115,105 @@ test('выбор трека вручную сохраняет только до�
   await act(async () => result.current.startWave())
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(result.current.queue).toHaveLength(5)
-  act(() => result.current.enqueue(youtube[2], false))
+  await act(async () => result.current.enqueue(youtube[2], false))
   await act(async () => result.current.play(youtube[2]))
   expect(result.current.queue).toHaveLength(6)
   act(() => result.current.enqueue(youtube[0], true))
   await act(async () => { fireEvent.canPlay(players[2]) })
-  expect(result.current.queue.map(item => item.song)).toEqual([youtube[0], youtube[2]])
-  expect(result.current.queue.every(item => item.manual)).toBe(true)
+  expect(result.current.queue.map(item => item.id)).toEqual(server.upcoming.map(e => e.entryId))
+  expect(result.current.queue.filter(item => item.manual).map(item => item.song)).toEqual([youtube[0], youtube[2]])
+})
+
+test('волна учитывает лайки YouTube и ранний пропуск по звучанию, а не по позиции после перемотки', async () => {
+  const { result } = renderHook(usePlayer)
+  act(() => {
+    result.current.like(catalog[1])
+    result.current.like(youtube[3])
+  })
+  await act(async () => result.current.startWave(undefined, 'focus'))
+  expect(lastPreparation()).toEqual({ target: { type: 'wave', moodId: 'focus' }, likedTrackIds: [youtube[3].videoId] })
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 8
+  act(() => result.current.seek(90))
+  fireEvent.seeked(players[0])
+  players[0].currentTime = 95
+  await act(async () => result.current.skip(2))
+  expect(lastPreparation()).toMatchObject({ target: { type: 'entry', entryId: 'wave-3' }, skippedEntryId: 'wave-0' })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  players[1].currentTime = 30
+  await act(async () => result.current.skip())
+  expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
+})
+
+test('вперёд берёт первую позицию после изменений очереди на другом устройстве', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  expect(lastPreparation()).toEqual({ target: { type: 'wave' } })
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  server.current = entry(2)
+  server.upcoming.unshift(entry(3, 'manual'))
+  server.revision++
+  await act(async () => result.current.skip())
+  expect(lastPreparation().target).toEqual({ type: 'entry', entryId: 'manual-3' })
+  expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.current?.id).toBe('manual-3')
+  expect(result.current.queue[0].id).toBe('wave-1')
+})
+
+test('при пустой локальной очереди автопереход замечает добавление с другого устройства', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(result.current.controls.onNext).toBeNull()
+  server.upcoming = [entry(2, 'manual')]
+  server.revision++
+  await act(async () => { fireEvent.ended(players[0]) })
+  expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'manual-2' } })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.current?.id).toBe('manual-2')
+  await act(async () => { fireEvent.ended(players[1]) })
+  expect(result.current.request).toBeUndefined()
+  expect(result.current.playing).toBe(false)
+  expect(players).toHaveLength(2)
+})
+
+test('запоздалое добавление на сервере не меняет локальную демоочередь', async () => {
+  const { result } = renderHook(usePlayer)
+  let respond!: (response: Response) => void
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
+    .mockImplementationOnce(() => new Promise(resolve => { respond = resolve }))
+  await act(async () => result.current.enqueue(youtube[0], true))
+  act(() => result.current.startDemo(catalog[1]))
+  const queue = result.current.queue
+  await act(async () => respond(Response.json({ ...server, upcoming: [entry(0)], waveActive: true })))
+  expect(result.current.queue).toBe(queue)
+  expect(result.current.waveActive).toBeFalsy()
+})
+
+test('«Меньше такого» и отмена обновляют только очередь, звук не переключается', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const before = result.current.queue
+  const inserted = { ...entry(4), entryId: 'replacement' }
+  const replacement = { removed: server.upcoming[0], inserted }
+  const queue = { ...server, upcoming: [inserted, ...server.upcoming.slice(1)], revision: 9 }
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'id', replacement, queue }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ ...server, revision: 10 }))
+
+  await act(async () => result.current.lessLikeThis())
+  expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback?revision=8', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ entryId: 'wave-0', action: 'less_like_this' }),
+  }))
+  expect(result.current.feedback?.replacement).toEqual(replacement)
+  expect(result.current.queue[0].id).toBe('replacement')
+  await act(async () => result.current.lessLikeThis())
+  expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback/id?revision=9', expect.objectContaining({ method: 'DELETE' }))
+  expect(result.current.feedback).toBeUndefined()
+  expect(result.current.queue).toEqual(before)
+  expect(players[0].paused).toBe(false)
+  expect(players).toHaveLength(1)
 })
 
 test('буферизация, подтверждение, перемотка, переключение и освобождение аудио', async () => {
@@ -134,7 +271,8 @@ test('отмена и конфликт версий сохраняют очер�
   await act(async () => result.current.skip())
   await act(async () => { fireEvent.canPlay(players[2]) })
   expect(result.current.request?.failure?.message).toBe('Очередь изменилась')
-  expect(result.current.queue).toBe(queue)
+  expect(calls.at(-1)).toBe('GET /api/queue')
+  expect(result.current.queue).toEqual(queue)
   expect(result.current.history).toHaveLength(1)
   expect(players[0].paused).toBe(false)
   conflict = false
@@ -155,7 +293,8 @@ test('если браузер требует касание, история на
   expect(result.current.needsTap).toBe(false)
   expect(result.current.history).toHaveLength(1)
   await act(async () => { fireEvent.ended(players[0]) })
-  expect(result.current.request?.song).toBe(youtube[1])
+  expect(result.current.request?.song).toEqual(youtube[1])
+  expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(result.current.current?.song.videoId).toBe(youtube[1].videoId)
 })
@@ -233,7 +372,7 @@ test('восстановление звука продолжает запуск,
 
   await act(async () => result.current.controls.onPrevious!())
   await act(async () => { fireEvent.canPlay(players[3]) })
-  act(() => result.current.remove(result.current.queue[0]))
+  await act(async () => result.current.remove(result.current.queue[0]))
   await act(async () => {
     players[3].pause()
     fireEvent.ended(players[3])

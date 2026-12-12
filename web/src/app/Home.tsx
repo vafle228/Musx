@@ -9,7 +9,7 @@ import { TrackSearch } from './TrackSearch'
 
 export function Home() {
   const { player, go } = useMusic()
-  const [restart, setRestart] = useState<{ seed?: Song }>()
+  const [restart, setRestart] = useState<{ moodId?: string }>()
   const trigger = useRef<HTMLElement | null>(null)
   const recent = new Map<string, Song>()
   for (const { song } of player.history) {
@@ -18,10 +18,10 @@ export function Home() {
     if (recent.size === 4) break
   }
 
-  function start(seed?: Song) {
-    if (!player.current) return player.startWave(seed)
+  function start(moodId?: string) {
+    if (!player.current) return player.startWave(undefined, moodId)
     trigger.current = document.activeElement as HTMLElement
-    setRestart({ seed })
+    setRestart({ moodId })
     document.querySelector('.wave')?.scrollIntoView({ block: 'nearest' })
   }
 
@@ -40,12 +40,14 @@ export function Home() {
         if (event.key === 'Escape') dismiss()
       }}>
         <h2>Запустить новую волну?</h2>
-        <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>
+        {player.current?.song.videoId
+          ? <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>
+          : <p>Зазвучит музыка с YouTube.<br />Демотреки исчезнут из очереди.</p>}
         <div>
           <Button variant="quiet" autoFocus onClick={dismiss}>Отмена</Button>
-          <Button onClick={() => { player.startWave(restart.seed); dismiss() }}>Запустить волну</Button>
+          <Button onClick={() => { player.startWave(undefined, restart.moodId); dismiss() }}>Запустить волну</Button>
         </div>
-      </section> : <WaveButton onClick={() => start()} />}
+      </section> : <WaveButton loading={player.request?.wave} onClick={() => start()} />}
       {!player.current && <Button className="choose" variant="quiet" onClick={() => go('seed')}>
         Начать с песни <span aria-hidden="true">→</span>
       </Button>}
@@ -54,7 +56,7 @@ export function Home() {
     <section className="content moods">
       <h2>Под настроение</h2>
       <div className="shelf">
-        {moods.map(mood => <button type="button" key={mood.title} onClick={() => start(mood.first)}>
+        {moods.map(mood => <button type="button" key={mood.title} onClick={() => start(mood.id)}>
           <Artwork src={mood.cover} loading="eager" />
           <strong>{mood.title}</strong>
           <small>{mood.genre}</small>
@@ -78,8 +80,7 @@ export function ChooseFirst() {
   const { go, player } = useMusic()
 
   function start(song?: Song) {
-    if (song) player.play(song)
-    else player.startWave()
+    player.startWave(song)
     go('home')
   }
 

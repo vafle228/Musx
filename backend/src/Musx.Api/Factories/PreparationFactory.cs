@@ -11,8 +11,7 @@ internal static class PreparationFactory
     public static Reservation Create(
         PlaybackOwner owner,
         string baseUrl,
-        string videoId,
-        bool manual,
+        PlaybackSession next,
         PreparedAudio prepared,
         DateTimeOffset now)
     {
@@ -21,11 +20,12 @@ internal static class PreparationFactory
 
         var audio = prepared.Audio;
         var state = new PreparationState(now, audio.ExpiresAt);
-        var track = TrackFactory.Create(videoId, audio);
+        var selected = next.Queue.Current!;
+        var track = TrackFactory.Create(selected.Track.TrackId, audio) with { Kind = selected.Track.Kind };
 
         var media = new Media($"{baseUrl}/media/{id}?ticket={ticket}", state.MediaExpiresAt, prepared.SizeBytes);
-        var preparation = new Preparation(id, track, track.DefaultSourceId, manual ? "manual" : "auto", state.ExpiresAt, media);
+        var preparation = new Preparation(id, track, selected.SourceId, selected.SelectionMode, state.ExpiresAt, media);
 
-        return new Reservation(owner, ticket, preparation, state, prepared);
+        return new Reservation(owner, ticket, preparation, state, prepared, next);
     }
 }

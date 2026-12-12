@@ -20,15 +20,17 @@ public sealed class QueueController : ControllerBase
 {
     private readonly PlayerSession session;
     private readonly PlaybackStore store;
+    private readonly QueueService queue;
 
-    public QueueController(PlayerSession session, PlaybackStore store)
+    public QueueController(PlayerSession session, PlaybackStore store, QueueService queue)
     {
         this.session = session;
         this.store = store;
+        this.queue = queue;
     }
 
     [HttpGet(Name = "GetQueue")]
-    [EndpointSummary("Прочитать подтверждённую запись и версию очереди")]
+    [EndpointSummary("Прочитать очередь слушателя и её версию")]
     [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
     public PlaybackQueue GetQueue() => store.GetQueue(session.Owner);
 
@@ -40,11 +42,68 @@ public sealed class QueueController : ControllerBase
     [ProducesProblem(Status404NotFound)]
     [ProducesProblem(Status409Conflict)]
     [ProducesProblem(Status410Gone)]
-    public PlaybackQueue ActivatePreparation([FromQuery, BindRequired] long revision, [FromBody] Activation request)
+    public Task<PlaybackQueue> ActivatePreparationAsync(
+        [FromQuery, BindRequired] long revision, [FromBody] Activation request, CancellationToken cancellationToken)
     {
         if (revision < 0 || string.IsNullOrWhiteSpace(request.PreparationId))
             throw new ApiException(ApiErrors.InvalidActivation);
 
-        return store.Activate(session.Owner, request.PreparationId, revision);
+        return store.ActivateAsync(session.Owner, request.PreparationId, revision, cancellationToken);
     }
+
+    [HttpPost("entries", Name = "Enqueue")]
+    [EndpointSummary("Поставить трек следующим или в конец очереди")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status409Conflict)]
+    [ProducesProblem(Status422UnprocessableEntity)]
+    [ProducesProblem(Status429TooManyRequests)]
+    [ProducesProblem(Status503ServiceUnavailable)]
+    public Task<PlaybackQueue> EnqueueAsync(
+        [FromQuery, BindRequired] long revision, [FromBody] EnqueueRequest request, CancellationToken cancellationToken) =>
+        queue.EnqueueAsync(session.Owner, revision, request, cancellationToken);
+
+    [HttpPatch("entries/{entryId}", Name = "MoveEntry")]
+    [EndpointSummary("Переместить запись перед другой записью или в конец")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status404NotFound)]
+    [ProducesProblem(Status409Conflict)]
+    public Task<PlaybackQueue> MoveEntryAsync(
+        string entryId, [FromQuery, BindRequired] long revision, [FromBody] MoveRequest request,
+        CancellationToken cancellationToken) =>
+        queue.EditAsync(session.Owner, revision, entryId, request, cancellationToken);
+
+    [HttpDelete("entries/{entryId}", Name = "RemoveEntry")]
+    [EndpointSummary("Убрать одну будущую позицию")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status404NotFound)]
+    [ProducesProblem(Status409Conflict)]
+    public Task<PlaybackQueue> RemoveEntryAsync(
+        string entryId, [FromQuery, BindRequired] long revision, CancellationToken cancellationToken) =>
+        queue.EditAsync(session.Owner, revision, entryId, null, cancellationToken);
+
+    [HttpPost("feedback", Name = "ReduceSimilar")]
+    [EndpointSummary("Применить «Меньше такого» к текущей записи")]
+    [ProducesResponseType<Feedback>(Status201Created, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status409Conflict)]
+    public async Task<ActionResult<Feedback>> ReduceSimilarAsync(
+        [FromQuery, BindRequired] long revision, [FromBody] FeedbackRequest request, CancellationToken cancellationToken)
+    {
+        var feedback = await queue.ReduceSimilarAsync(session.Owner, revision, request, cancellationToken);
+
+        return StatusCode(Status201Created, feedback);
+    }
+
+    [HttpDelete("feedback/{feedbackId}", Name = "UndoFeedback")]
+    [EndpointSummary("Отменить реакцию, сохранив последующие правки очереди")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status404NotFound)]
+    [ProducesProblem(Status409Conflict)]
+    public Task<PlaybackQueue> UndoFeedbackAsync(
+        Guid feedbackId, [FromQuery, BindRequired] long revision, CancellationToken cancellationToken) =>
+        queue.UndoAsync(session.Owner, revision, feedbackId, cancellationToken);
 }

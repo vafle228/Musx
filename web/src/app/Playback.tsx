@@ -48,6 +48,23 @@ function PlayerCover({ song }: { song: Song }) {
     }} />
 }
 
+function WaveFeedback() {
+  const { player } = useMusic()
+  if (!player.feedback) return null
+  const { replacement } = player.feedback
+  return <div className="wave-feedback">
+    <div role="status">
+      {replacement ? <>
+        <strong>Рекомендация заменена</strong>
+        <span title={`${replacement.removed.track.title} → ${replacement.inserted.track.title}`}>
+          <span>{replacement.removed.track.title}</span> → <span>{replacement.inserted.track.title}</span>
+        </span>
+      </> : 'Будем реже предлагать похожее'}
+    </div>
+    <Button variant="secondary" disabled={player.sendingFeedback} onClick={player.lessLikeThis}>Отменить</Button>
+  </div>
+}
+
 export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => void; from: string }) {
   const { player } = useMusic()
   const [menu, setMenu] = useState<'more' | 'sources'>()
@@ -93,6 +110,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
         <PlaybackControls {...player.controls} />
       </section>
     </div>
+    <WaveFeedback />
     <div className="up-next">
       {next && <button type="button" onClick={() => player.skip()}>
         <Artwork src={next.cover} />
@@ -106,7 +124,8 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
 function QueueRow({ entry, index }: { entry: Entry; index: number }) {
   const { player } = useMusic()
   const [open, setOpen] = useState(false)
-  return <div className="queue-row" onDragOver={e => e.preventDefault()} onDrop={e => {
+  return <div className="queue-row" data-replacement={player.feedback?.replacement?.inserted.entryId === entry.id}
+    onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault()
     const from = player.queue.findIndex(item => String(item.id) === e.dataTransfer.getData('application/musx-entry'))
     if (from >= 0) player.move(from, index)
@@ -130,6 +149,8 @@ export function Queue({ back }: { back: () => void }) {
   return <div className="content queue">
     <div className="toolbar">
       <Button variant="quiet" className="back" onClick={back}><Icon name="down" />К плееру</Button>
+      {player.waveActive && !player.feedback && <Button variant="secondary"
+        disabled={player.sendingFeedback} onClick={player.lessLikeThis}>Меньше такого</Button>}
       <Volume />
     </div>
     <div className="queue-title">
@@ -145,5 +166,6 @@ export function Queue({ back }: { back: () => void }) {
       <h2>Пока в очереди пусто</h2>
       <p>Добавляй песни из поиска или запусти свою волну.</p>
     </div>}
+    <WaveFeedback />
   </div>
 }

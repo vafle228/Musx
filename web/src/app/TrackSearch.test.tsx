@@ -78,8 +78,9 @@ test('карточка открывает треки демоальбома, а 
 test('повтор после ошибки сохраняет запрос и звучащий трек, пустая выдача не подменяется демо', async () => {
   api.mockResolvedValueOnce(Response.json({ title: 'YouTube не отвечает' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [] }))
-  click('Своя волна')
   click('Поиск')
+  click(/Resonance/)
+  click(/Включить Signal Bend/)
   type('Afterglow')
   await wait()
   expect(screen.getByRole('alert').textContent).toBe('YouTube не отвечает')
@@ -106,7 +107,7 @@ test('«Начать с песни» передаёт выбранный ID в �
   await act(async () => { click(/Включить Ночной сет/) })
   expect(api.mock.calls[2][0]).toBe('/api/preparations')
   expect(JSON.parse(String(api.mock.calls[2][1]!.body))).toEqual({
-    target: { type: 'track', trackId: mix.trackId }, sourceId: mix.defaultSourceId,
+    target: { type: 'wave', trackId: mix.trackId }, sourceId: mix.defaultSourceId,
   })
 })
 

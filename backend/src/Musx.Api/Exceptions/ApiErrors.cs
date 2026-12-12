@@ -35,6 +35,12 @@ internal static class ApiErrors
     public static readonly ApiError InvalidActivation =
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте версию очереди и идентификатор подготовки.");
 
+    public static readonly ApiError MissingEntry =
+        new(Status404NotFound, ApiErrorCodes.NotFound, "Позиция или реакция не найдена.");
+
+    public static readonly ApiError EmptyWave =
+        new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "Не удалось подобрать трек. Попробуйте начать с песни.");
+
     public static readonly ApiError InvalidSource =
         new(Status422UnprocessableEntity, ApiErrorCodes.InvalidSource, "Источник не соответствует записи.");
 

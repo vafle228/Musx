@@ -31,7 +31,7 @@ for (const screen of ['Поиск', 'Начать с песни']) {
     const preparation = page.waitForRequest('**/api/preparations')
     await hit.click()
     expect((await preparation).postDataJSON()).toEqual({
-      target: { type: 'track', trackId: track.trackId }, sourceId: track.defaultSourceId,
+      target: { type: screen === 'Поиск' ? 'track' : 'wave', trackId: track.trackId }, sourceId: track.defaultSourceId,
     })
     await expect(page.getByText('Запись недоступна')).toBeVisible()
   })
@@ -76,7 +76,7 @@ test('YouTube — найти и включить песню, сет и подк�
     await expect(page.locator('.mx-mini img')).toHaveAttribute('src', new RegExp('/' + id + '/'))
     await expect(position).toHaveAttribute('max', String(Math.round(track.sources[0].durationMs / 1000)))
     await expect.poll(async () => Number(await position.inputValue()), { timeout: 15_000 }).toBeGreaterThan(0)
-    await expect(button('Следующий трек')).toBeDisabled()
+    await expect(button('Следующий трек')).toBeEnabled()
     console.log(id, 'search', found - start, 'ms, playing', Date.now() - found, 'ms')
     if (id === '11aucq-07hU') await button('Поиск').click()
     if (id === 'vqz8c4ZP3Wg') {

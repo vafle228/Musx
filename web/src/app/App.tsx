@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Appearance, Button, Icon, MusXLogo, PlaybackNotice, type AppearanceValue } from '@musx/design'
+import waveCover from '@musx/design/assets/wave-sleeve.webp'
 import { AccountForm, AccountPanel, initial, RestoreAccount, type AccessMode } from './Account'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
@@ -23,12 +24,12 @@ export function App() {
 }
 
 function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
-  const player = usePlayer(account.token)
+  const [notice, setNotice] = useState(account.expired ? 'Сеанс завершён. Войди снова через профиль.' : '')
+  const player = usePlayer(account.token, setNotice)
   const [access, setAccess] = useState<AccessMode>()
   const [page, setPage] = useState<Page>('home')
   const [view, setView] = useState<View>('catalog')
   const [appearance, setAppearance] = useState<AppearanceValue>({ theme: 'system', material: 'auto', accent: 'wave' })
-  const [notice, setNotice] = useState(account.expired ? 'Сеанс завершён. Войди снова через профиль.' : '')
   const historyParent = useRef<Page>('home')
   const profileParent = useRef<Page>('home')
   const lastPage = useRef(page)
@@ -53,7 +54,10 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
       lastFocus.current = document.activeElement as HTMLElement
       lastScroll.current = window.scrollY
     }
-    if (next === 'queue') queueParent.current = view
+    if (next === 'queue') {
+      queueParent.current = view
+      player.refreshQueue()
+    }
     setView(next)
   }
 
@@ -92,11 +96,12 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const queueOpen = view === 'queue'
   const cover = player.current?.song.cover
   const { request } = player
+  const requested = request?.song ?? { title: 'Своя волна', artist: 'YouTube', cover: waveCover, duration: '—' }
 
   if (access) return <AccountForm mode={access} appearance={appearance}
     onClose={() => setAccess(undefined)} onSession={account.change} />
 
-  return <MusicContext.Provider value={{ player, go, openPlayer, notify: setNotice }}>
+  return <MusicContext.Provider value={{ player, go, openPlayer }}>
     <div className="mx-theme app" data-musx-theme={inCatalog ? appearance.theme : 'dark'}
       data-musx-platform={platform} data-musx-material={appearance.material} data-musx-accent={appearance.accent}
       data-view={view} data-playing={!!player.current} data-page={page}
@@ -153,9 +158,9 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
         <Mini queueOpen={queueOpen} onQueue={queueOpen ? back : () => open('queue')} />
       </div>}
       {request ? <div className="preparation">
-        {request.failure ? <PlaybackNotice state="error" track={{ ...request.song, kind: request.failure.message }}
+        {request.failure ? <PlaybackNotice state="error" track={{ ...requested, kind: request.failure.message }}
           onRetry={request.failure.retry} onDismiss={player.cancel} /> :
-          <PlaybackNotice state="loading" track={request.song} onDismiss={player.cancel} />}
+          <PlaybackNotice state="loading" track={requested} onDismiss={player.cancel} />}
       </div> : <div role="status" className="notice">
         {notice || (player.needsTap && 'Чтобы включить звук, нажми «Воспроизвести» в плеере')}
       </div>}

@@ -17,15 +17,18 @@ public sealed class SearchService
     private readonly ConcurrencyLimiter limiter;
     private readonly IYouTubeSearch search;
     private readonly IYouTubeResolver resolver;
+    private readonly WaveCatalog catalog;
 
     public SearchService(
         [FromKeyedServices(LimiterKey)] ConcurrencyLimiter limiter,
         IYouTubeSearch search,
-        IYouTubeResolver resolver)
+        IYouTubeResolver resolver,
+        WaveCatalog catalog)
     {
         this.limiter = limiter;
         this.search = search;
         this.resolver = resolver;
+        this.catalog = catalog;
     }
 
     public async Task<SearchPage> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
@@ -54,7 +57,10 @@ public sealed class SearchService
 
             var results = await search.SearchAsync(query, request.Limit, timeout.Token);
 
-            return new SearchPage(results.Select(TrackFactory.Create).ToArray());
+            var tracks = results.Select(TrackFactory.Create).ToArray();
+            catalog.Remember(tracks);
+
+            return new SearchPage(tracks);
         }
         catch (YouTubeException exception) when (videoId is not null &&
             exception.Code is YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream)

@@ -72,6 +72,10 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
 
   return {
     id: entry.id, resume, update, stop,
+    earlySkip(audio: HTMLAudioElement) {
+      count(audio)
+      return !!play && listened < 30
+    },
     playing(audio: HTMLAudioElement) {
       if (!play) {
         play = record(entry)
@@ -174,6 +178,7 @@ export function useHistory(token?: string) {
 
   return {
     rows, forAudio, demo, changeSource,
+    earlySkip: (audio: HTMLAudioElement) => active.current?.earlySkip(audio),
     pause: (audio: HTMLAudioElement) => active.current?.pause(audio),
     beforeSeek: (audio: HTMLAudioElement) => active.current?.stop(audio),
     status: {

@@ -52,7 +52,7 @@ export function fromLink(query: string) {
   return youtube.find(song => song.videoId === ids[0]) ?? video(ids[0])
 }
 
-// Демо-каталог. Порядок записей задаёт стартовую волну без истории.
+// Демо-каталог без звука. В рекомендации сервера эти записи не попадают.
 const signalBend = song('Signal Bend', 'Mira Vela', 'Resonance', signal, 258, 'Spotify', 'YouTube', 'Яндекс Музыка', 'SoundCloud')
 const tidalForms = song('Tidal Forms', 'Neri', 'Undercurrent', tidal, 4722, 'SoundCloud', 'YouTube')
 const apricotSun = song('Apricot Sun', 'Lio Vale', 'Daybreak', apricot, 252, 'Spotify')
@@ -70,12 +70,12 @@ export const albums = [tidalForms, apricotSun, signalBend, backToBlue, slowDance
 export const today = [afterglow, apricotSun, lowTide]
 export const chart = [backToBlue, slowDance, nacre]
 export const moods = [
-  { title: 'Для фокуса', genre: 'Электроника', cover: tidal, first: tidalForms },
-  { title: 'На подъёме', genre: 'Инди-поп', cover: apricot, first: apricotSun },
-  { title: 'Вечерний сет', genre: 'DJ-сеты', cover: signal, first: signalBend },
-  { title: 'Помедленнее', genre: 'Эмбиент', cover: sleeve, first: lowTide },
-  { title: 'Ночной город', genre: 'Синтвейв', cover: night, first: slowDance },
-  { title: 'В дорогу', genre: 'Поп и рок', cover: road, first: backToBlue },
+  { id: 'focus', title: 'Для фокуса', genre: 'Электроника', cover: tidal },
+  { id: 'upbeat', title: 'На подъёме', genre: 'Инди-поп', cover: apricot },
+  { id: 'evening', title: 'Вечерний сет', genre: 'DJ-сеты', cover: signal },
+  { id: 'slow', title: 'Помедленнее', genre: 'Эмбиент', cover: sleeve },
+  { id: 'night', title: 'Ночной город', genre: 'Синтвейв', cover: night },
+  { id: 'road', title: 'В дорогу', genre: 'Поп и рок', cover: road },
 ]
 
 export function findDemoTracks(query: string): Song[] {

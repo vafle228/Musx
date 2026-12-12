@@ -1,19 +1,30 @@
-import { formatMediaTime } from '@musx/design'
-import { getToken, request } from './api'
-import { video } from './catalog'
+import { ApiError, request } from './api'
+import { video, type Song } from './catalog'
+import { readQueue, type PlaybackQueue, type QueueEntry } from './queue'
 
 export { ApiError } from './api'
 
-type Ready = {
-  preparationId: string
-  media: { url: string }
-  track: { title: string; artist: string; sources: { durationMs: number }[] }
-}
-
-export type TrackData = Ready['track'] & {
+export type TrackData = {
+  title: string
+  artist: string
+  sources: { durationMs: number }[]
   trackId: string
   defaultSourceId: string
   kind: 'music' | 'mix' | 'uncertain'
+}
+
+export type Target =
+  | { type: 'wave'; trackId?: string; moodId?: string }
+  | { type: 'list'; listId: 'youtube' }
+  | { type: 'track'; trackId: string }
+  | { type: 'entry'; entryId?: string }
+  | { type: 'current' | 'previous' }
+
+type PrepareRequest = {
+  target: Target
+  sourceId?: string
+  likedTrackIds?: string[]
+  skippedEntryId?: string
 }
 
 export function trackSong({ trackId, title, artist, kind, sources, defaultSourceId }: TrackData) {
@@ -52,33 +63,34 @@ function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
   })
 }
 
-export async function prepareAudio(trackId: string, cancel: AbortSignal, sourceId?: string) {
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  cancel.addEventListener('abort', abort, { once: true })
-  const timeout = setTimeout(() => controller.abort(new DOMException('', 'TimeoutError')), 90_000)
-  try {
-    return await prepare(trackId, controller.signal, sourceId)
-  } finally {
-    clearTimeout(timeout)
-    cancel.removeEventListener('abort', abort)
+export async function prepareAudio(input: PrepareRequest, cancel: AbortSignal, token: string,
+  local?: { id: string; song: Song }) {
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(90_000)])
+  const { revision, upcoming, current, previous } = await readQueue(signal, token)
+  let { target, skippedEntryId, sourceId } = input
+  // «Дальше» учитывает изменения с других устройств. Явный выбор относится к конкретной позиции.
+  if (target.type === 'entry' && !target.entryId) {
+    if (!upcoming[0]) throw new ApiError('Очередь изменилась', 409, 'queue_changed')
+    target = { type: 'entry', entryId: upcoming[0].entryId }
   }
-}
+  if (target.type === 'previous' && !previous)
+    throw new ApiError('Очередь изменилась', 409, 'queue_changed')
+  // На другом устройстве уже звучит другая песня. Не относим к ней реакцию на локальный трек.
+  if (skippedEntryId !== current?.entryId) skippedEntryId = undefined
+  if (target.type === 'current' && current?.entryId !== local?.id && local?.song.videoId) {
+    target = { type: 'track', trackId: local.song.videoId }
+    sourceId = local.song.sourceId
+  }
 
-async function prepare(trackId: string, signal: AbortSignal, sourceId?: string) {
-  const token = getToken()
-  // В том числе после конфликта заново читаем версию перед каждой попыткой.
-  const { revision } = await (await request('/queue', signal, 'GET', undefined, token)).json()
-  const response = await request('/preparations', signal, 'POST', { target: { type: 'track', trackId }, sourceId }, token)
-  const { preparationId, media, track }: Ready = await response.json()
+  const response = await request('/preparations', signal, 'POST', { ...input, target, sourceId, skippedEntryId }, token)
+  const { preparationId, media } = await response.json()
   const audio = new Audio()
   try {
     await buffer(audio, media.url, signal)
-    await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId }, token)
+    const activation = await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId }, token)
+    const queue: PlaybackQueue & { current: QueueEntry } = await activation.json()
     if (signal.aborted) throw signal.reason
-    // Для фрагментированного MP4 часть декодеров сообщает время начала последнего фрагмента.
-    const seconds = Math.round(track.sources[0].durationMs / 1000)
-    return { audio, details: { title: track.title, artist: track.artist, seconds, duration: formatMediaTime(seconds) } }
+    return { audio, queue }
   } catch (error) {
     release(audio)
     void request(`/preparations/${preparationId}`, undefined, 'DELETE', undefined, token).catch(() => {})

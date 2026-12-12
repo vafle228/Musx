@@ -4,16 +4,23 @@ function button(page: Page, name: string | RegExp) {
   return page.getByRole('button', { name, exact: typeof name === 'string' })
 }
 
+async function openDemo(page: Page, longMix = false) {
+  await button(page, 'Поиск').click()
+  await button(page, longMix ? /Undercurrent/ : /Resonance/).click()
+  return button(page, longMix ? /Включить Tidal Forms/ : /Включить Signal Bend/)
+}
+
 for (const [width, height] of [[320, 640], [390, 844], [701, 620], [768, 1000], [1120, 760], [1440, 900], [1920, 1080]]) {
   test(`общий плеер и очередь при ширине ${width} px`, async ({ page }) => {
     const mobile = width <= 700
     await page.setViewportSize({ width, height })
     await page.emulateMedia({ colorScheme: mobile ? 'dark' : 'light' })
     await page.goto('/')
-    const wave = button(page, 'Своя волна')
-    await wave.focus()
-    await expect(wave).toBeFocused()
+    const demo = await openDemo(page)
+    await demo.focus()
+    await expect(demo).toBeFocused()
     await page.keyboard.press('Enter')
+    await button(page, 'Моя волна').click()
     await expect(button(page, 'Предыдущий трек')).toBeDisabled()
     await button(page, 'Следующий трек').click()
     await button(page, 'Пауза').click()
@@ -57,14 +64,12 @@ test('ручные добавления, отмена перезапуска, п
   await click('Поиск')
   await click('Ещё о треке Afterglow')
   await click('В конец очереди')
+  await (await openDemo(page)).click()
   await click('Моя волна')
-  await click('Своя волна')
   await click('Пауза')
   await click('Своя волна')
   await click('Отмена')
   await expect(button(page, 'Воспроизвести')).toBeVisible()
-  await click('Своя волна')
-  await click('Запустить волну')
   await click('Очередь')
   const rows = page.locator('.queue-row')
   await expect(rows.first()).toContainText('Afterglow')
@@ -118,8 +123,10 @@ test('две площадки одного трека в очереди и ис�
   await click('YouTube')
   await click('Ещё о треке Signal Bend')
   await click('В конец очереди')
+  await click('Очистить поиск')
+  await click(/Undercurrent/)
+  await click(/Включить Tidal Forms/)
   await click('Моя волна')
-  await click(/Для фокуса/)
   await click('Очередь')
   const rows = page.locator('.queue-row').filter({ hasText: 'Signal Bend' })
   await expect(rows).toHaveCount(2)
@@ -142,7 +149,7 @@ test('при автоматической смене трека меню пре�
   await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'))
   await page.goto('/')
-  await button(page, 'Своя волна').click()
+  await (await openDemo(page)).click()
   await button(page, /Открыть плеер/).click()
   const seek = page.getByRole('slider', { name: 'Позиция воспроизведения' })
   await seek.press('End')
@@ -160,7 +167,7 @@ test.describe('телефон', () => {
 
   test('от касания до очереди и обратно', async ({ page }) => {
     await page.goto('/')
-    await button(page, 'Своя волна').tap()
+    await (await openDemo(page)).tap()
     await button(page, /Открыть плеер/).tap()
     await button(page, 'Пауза').tap()
     await button(page, 'Очередь').tap()

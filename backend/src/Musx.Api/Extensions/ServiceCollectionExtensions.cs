@@ -44,7 +44,7 @@ public static class ServiceCollectionExtensions
     private static IServiceCollection AddDesktopCors(this IServiceCollection services) =>
         services.AddCors(options => options.AddDefaultPolicy(policy => policy
             .WithOrigins("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
-            .WithMethods("GET", "HEAD", "POST", "PUT", "DELETE")
+            .WithMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
             .WithHeaders("Authorization", "Content-Type", "Range")));
 
     private static IServiceCollection AddAccounts(this IServiceCollection services) =>
@@ -82,6 +82,9 @@ public static class ServiceCollectionExtensions
                 QueueLimit = 0
             }))
             .AddScoped<PlayerSession>()
+            .AddScoped<WaveCatalog>()
+            .AddScoped<WaveService>()
+            .AddScoped<QueueService>()
             .AddScoped<PreparationService>();
 
     private static IServiceCollection AddSearch(this IServiceCollection services) =>
