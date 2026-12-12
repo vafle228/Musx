@@ -32,6 +32,13 @@ services:
     environment:
       <<: *database-connection
       Playback__PublicBaseUrl: ${MUSX_PUBLIC_API_URL:-}
+      PasswordReset__PublicUrl: ${MUSX_WEB_URL:-}
+      PasswordReset__Host: ${SMTP_HOST:-}
+      PasswordReset__Port: ${SMTP_PORT:-587}
+      PasswordReset__EnableSsl: ${SMTP_STARTTLS:-true}
+      PasswordReset__From: ${SMTP_FROM:-no-reply@musx.local}
+      PasswordReset__Username: ${SMTP_USERNAME:-}
+      PasswordReset__Password: ${SMTP_PASSWORD:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

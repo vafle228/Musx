@@ -24,10 +24,14 @@ public abstract class PlaybackFixture
 
     protected HttpClient Client { get; private set; } = null!;
     protected ConcurrencyLimiter Limiter => application.Services.GetRequiredService<ConcurrencyLimiter>();
+    protected ConcurrencyLimiter PreloadLimiter =>
+        application.Services.GetRequiredKeyedService<ConcurrencyLimiter>(PreparationService.PreloadLimiterKey);
     protected ConcurrencyLimiter SearchLimiter =>
         application.Services.GetRequiredKeyedService<ConcurrencyLimiter>(SearchService.LimiterKey);
     protected PartitionedRateLimiter<string> AccountLimiter =>
         application.Services.GetRequiredService<PartitionedRateLimiter<string>>();
+    protected PartitionedRateLimiter<string> ResetMailLimiter =>
+        application.Services.GetRequiredKeyedService<PartitionedRateLimiter<string>>(PasswordResetQueue.LimiterKey);
     protected PlaybackClock Clock { get; private set; } = null!;
     protected FakeCdnHandler Cdn { get; private set; } = null!;
     protected FakeYouTubeResolver Resolver { get; private set; } = null!;

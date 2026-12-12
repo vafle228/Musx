@@ -21,12 +21,14 @@ public sealed class QueueController : ControllerBase
     private readonly PlayerSession session;
     private readonly PlaybackStore store;
     private readonly QueueService queue;
+    private readonly PreparationService preparations;
 
-    public QueueController(PlayerSession session, PlaybackStore store, QueueService queue)
+    public QueueController(PlayerSession session, PlaybackStore store, QueueService queue, PreparationService preparations)
     {
         this.session = session;
         this.store = store;
         this.queue = queue;
+        this.preparations = preparations;
     }
 
     [HttpGet(Name = "GetQueue")]
@@ -48,7 +50,7 @@ public sealed class QueueController : ControllerBase
         if (revision < 0 || string.IsNullOrWhiteSpace(request.PreparationId))
             throw new ApiException(ApiErrors.InvalidActivation);
 
-        return store.ActivateAsync(session.Owner, request.PreparationId, revision, cancellationToken);
+        return preparations.ActivateAsync(session.Owner, revision, request, cancellationToken);
     }
 
     [HttpPost("entries", Name = "Enqueue")]

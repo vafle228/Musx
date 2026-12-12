@@ -1,58 +1,7 @@
 import { expect, test } from '@playwright/test'
+import { mockYouTube } from './youtube-mock'
 
-test.beforeEach(async ({ page }) => {
-  await page.route('https://*.ytimg.com/**', route => {
-    const url = route.request().url()
-    const large = url.endsWith('/maxresdefault.jpg')
-    if (large && url.includes('/OWDcn7hl16A/')) return route.abort()
-    const [width, height] = !large ? [320, 180] : url.includes('/e1xCOsgWG0M/') ? [120, 90] : [1280, 720]
-    return route.fulfill({ contentType: 'image/svg+xml',
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>` })
-  })
-  await page.addInitScript(() => {
-    // WebKit иначе пытается декодировать пустой MP4 и присылает error уже после тестового playing.
-    Object.defineProperty(HTMLAudioElement.prototype, 'src', { writable: true, value: '' })
-    HTMLMediaElement.prototype.load = function () { this.dispatchEvent(new Event('canplay')) }
-    HTMLMediaElement.prototype.play = async function () { this.dispatchEvent(new Event('playing')) }
-  })
-
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Поиск' }).click()
-  const ids = await page.locator('.youtube .mx-track-hit img')
-    .evaluateAll(images => images.map(image => image.getAttribute('src')!.split('/')[4]))
-  const entries = ids.map((trackId, i) => ({
-    entryId: trackId, sourceId: 'yt_' + trackId, origin: 'wave',
-    track: { trackId, title: 'Undress Rehearsal ' + i, artist: 'Timeflies', sources: [{ durationMs: 215000 }] },
-  }))
-  let upcoming: typeof entries = []
-  let current: typeof entries[number]
-  let revision = 0
-  let waveActive = false
-  const snapshot = () => ({ revision, current, upcoming, waveActive })
-  await page.route('**/api/queue**', route => {
-    if (route.request().method() !== 'GET') revision++
-    if (route.request().url().includes('/feedback')) {
-      const [removed, inserted] = [entries[1], entries[5]]
-      upcoming[0] = route.request().method() === 'POST' ? inserted : removed
-      if (route.request().method() === 'POST') return route.fulfill({
-        status: 201, json: { queue: snapshot(), feedbackId: 'undo', replacement: { removed, inserted } },
-      })
-    }
-    return route.fulfill({ json: snapshot() })
-  })
-  await page.route('**/api/preparations', route => {
-    const { target } = route.request().postDataJSON()
-    if (target.type === 'wave' || target.type === 'list') {
-      waveActive = true
-      current = target.moodId === 'focus' ? entries[5] : entries[0]
-      upcoming = entries.slice(1, 5)
-    } else {
-      current = entries.find(item => item.entryId === (target.entryId ?? target.trackId))!
-      upcoming = upcoming.filter(item => item !== current)
-    }
-    return route.fulfill({ json: { preparationId: 'test', media: { url: 'data:audio/mp4,' }, track: current.track } })
-  })
-})
+test.beforeEach(async ({ page }) => { await mockYouTube(page) })
 
 test('волна на телефоне и компьютере — отмена замены и перезапуск под настроение', async ({ page }) => {
   const click = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()

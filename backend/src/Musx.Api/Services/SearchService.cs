@@ -6,6 +6,7 @@ using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
+using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Services;
 
@@ -70,6 +71,36 @@ public sealed class SearchService
         catch (YouTubeException exception)
         {
             throw new ApiException(ApiErrors.ProviderUnavailable, exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ApiException(ApiErrors.ProviderUnavailable, exception);
+        }
+    }
+
+    public async Task<YouTubeAlbum> GetAlbumAsync(string id, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lease = limiter.AttemptAcquire();
+        if (!lease.IsAcquired)
+            throw new ApiException(ApiErrors.RateLimited);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SearchTimeout);
+        try
+        {
+            return await search.GetAlbumAsync(id, timeout.Token);
+        }
+        catch (YouTubeException exception)
+        {
+            var error = exception.Code switch
+            {
+                YouTubeErrorCode.AlbumTooLong => ApiErrors.AlbumTooLong,
+                YouTubeErrorCode.AudioUnavailable => ApiErrors.AlbumUnavailable,
+                _ => ApiErrors.ProviderUnavailable
+            };
+
+            throw new ApiException(error, exception);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {

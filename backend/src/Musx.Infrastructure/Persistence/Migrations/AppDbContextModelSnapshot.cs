@@ -27,20 +27,48 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Accent")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("wave");
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(254)
                         .HasColumnType("character varying(254)");
 
+                    b.Property<string>("Material")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("auto");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ResetExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ResetHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Theme")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("system");
 
                     b.HasKey("UserId");
 
                     b.HasIndex("Email")
                         .IsUnique()
                         .HasDatabaseName("IX_Accounts_Email");
+
+                    b.HasIndex("ResetHash")
+                        .IsUnique();
 
                     b.ToTable("Accounts");
                 });
@@ -68,6 +96,49 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.HasIndex("OwnerId");
 
                     b.ToTable("Albums");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.CollectionTrack", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
+
+                    b.Property<string>("Artist")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("DurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("PlaylistId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TrackId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Sequence");
+
+                    b.HasIndex("UserId", "PlaylistId", "TrackId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("UserId", "PlaylistId", "TrackId"), false);
+
+                    b.ToTable("CollectionTracks");
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.DeviceSession", b =>
@@ -156,6 +227,53 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("FavouriteAlbums");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.Playlist", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
+
+                    b.HasKey("UserId", "Id");
+
+                    b.ToTable("Playlists");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.SavedAlbum", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AlbumKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Metadata")
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Sequence"));
+
+                    b.HasKey("UserId", "AlbumKey");
+
+                    b.ToTable("SavedAlbums");
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.Track", b =>
@@ -247,6 +365,20 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Navigation("Owner");
                 });
 
+            modelBuilder.Entity("Musx.Core.Entities.CollectionTrack", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Musx.Core.Entities.Playlist", null)
+                        .WithMany()
+                        .HasForeignKey("UserId", "PlaylistId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
             modelBuilder.Entity("Musx.Core.Entities.DeviceSession", b =>
                 {
                     b.HasOne("Musx.Core.Entities.Account", "Account")
@@ -284,6 +416,24 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Navigation("Album");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.Playlist", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.SavedAlbum", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.Track", b =>

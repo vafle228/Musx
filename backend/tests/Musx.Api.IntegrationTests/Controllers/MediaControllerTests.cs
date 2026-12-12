@@ -11,6 +11,55 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class MediaControllerTests : PlaybackFixture
 {
+    [TestCase(null, 512)]
+    [TestCase(160, 160)]
+    [TestCase(256, 256)]
+    [TestCase(512, 512)]
+    [TestCase(8192, 512)]
+    public async Task GetMedia_ContinuesAfterActivation_WhenPreloadingAnOpenRange(int? requestedKiB, int expectedKiB)
+    {
+        var prefixSize = expectedKiB * 1024;
+        var ready = await PrepareAsync();
+        var suffix = requestedKiB.HasValue ? $"&prefixKiB={requestedKiB}" : "";
+        using var request = new HttpRequestMessage(HttpMethod.Get, ready.Media.Url + "&preload=true" + suffix);
+        request.Headers.Range = new RangeHeaderValue(0, null);
+
+        using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        var bytes = new byte[SongSize];
+        await stream.ReadExactlyAsync(bytes.AsMemory(0, prefixSize));
+        var rest = stream.ReadExactlyAsync(bytes.AsMemory(prefixSize)).AsTask();
+
+        response.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        response.Content.Headers.ContentLength.Should().Be(SongSize);
+        Cdn.RequestCount.Should().Be(1);
+        rest.IsCompleted.Should().BeFalse();
+
+        using var activation = await ActivateAsync(ready, 0);
+        activation.EnsureSuccessStatusCode();
+        await rest.WaitAsync(TimeSpan.FromSeconds(5));
+        Cdn.RequestCount.Should().Be(2);
+        bytes[prefixSize - 1].Should().Be(255);
+        bytes[prefixSize].Should().Be(0);
+        bytes[^1].Should().Be((byte)((SongSize - 1) % 256));
+    }
+
+    [Test]
+    public async Task GetMedia_StopsWaitingWithoutReadingCdn_WhenPreloadIsCancelled()
+    {
+        var ready = await PrepareAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ready.Media.Url + "&preload=true");
+        request.Headers.Range = new RangeHeaderValue(600_000, null);
+        var waiting = Client.SendAsync(request);
+
+        using var cancelled = await Client.DeleteAsync($"/preparations/{ready.PreparationId}");
+        using var response = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+
+        cancelled.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "invalid_ticket");
+        Cdn.RequestCount.Should().Be(0);
+    }
+
     [Test]
     public async Task HeadMedia_ReturnsMetadataWithoutReadingCdn_ForValidTicket()
     {

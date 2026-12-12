@@ -12,6 +12,7 @@ internal sealed record PlaybackSession
     public Track[] Recent { get; init; } = [];
     public Track[] Skipped { get; init; } = [];
     public Track[] Pool { get; init; } = [];
+    public WaveDiscovery? Discovery { get; init; }
     public Track[] Alternatives { get; init; } = [];
     public WaveFeedback[] GuestFeedback { get; init; } = [];
     public string[] Omitted { get; init; } = [];

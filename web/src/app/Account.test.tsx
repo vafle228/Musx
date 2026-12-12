@@ -7,17 +7,23 @@ const profile = { userId: 'user-1', name: 'Алиса', email: 'alisa@example.te
 const password = 'music-12'
 const api = vi.fn<typeof fetch>()
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const access = () => ({ accessToken: 'token-1', expiresAt: new Date(Date.now() + 60_000).toISOString() })
 
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
-  vi.stubGlobal('fetch', api.mockReset())
+  api.mockReset()
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) => path === '/api/collection'
+    ? Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
+    : api(path, init))
 })
 
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
+  localStorage.clear()
+  history.replaceState(null, '', '/')
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -124,4 +130,184 @@ test('запоздалый ответ 401 старого сеанса не за�
   await act(async () => { await expect(request('/me')).rejects.toThrow() })
   expect(sessionStorage.length).toBe(0)
   expect(getToken()).not.toBe('token-1')
+})
+
+test('имя и фото сохраняются вместе, почту изменить нельзя', async () => {
+  const avatar = 'data:image/jpeg;base64,/9j/2Q=='
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json({ ...profile, avatar }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(Response.json({ ...profile, name: 'Лена' }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  expect(screen.queryByLabelText('Электронная почта')).toBeNull()
+  click('Удалить фото')
+  fill('Имя', ' Лена ')
+  await act(async () => { click('Сохранить') })
+  expect(screen.getByRole('alert').textContent).toContain('Не удалось сохранить профиль')
+  expect(document.querySelector('.avatar img')?.getAttribute('src')).toBe(avatar)
+
+  await act(async () => { click('Сохранить') })
+  expect(api).toHaveBeenLastCalledWith('/api/me', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: 'Лена', avatar: null }),
+    headers: expect.objectContaining({ Authorization: 'Bearer token-1' }),
+  }))
+  expect(screen.getByText('Профиль сохранён')).toBeTruthy()
+  expect(screen.getByLabelText('Профиль').textContent).toBe('Л')
+  click('К профилю')
+  expect(screen.getByText('Лена')).toBeTruthy()
+})
+
+test('смена имени сохраняет удаление фото с другого устройства и обновляет редактор', async () => {
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json({ ...profile, avatar: 'data:image/jpeg;base64,/9j/2Q==' }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ ...profile, name: 'Анна' }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  fill('Имя', 'Анна')
+
+  await act(async () => { click('Сохранить') })
+
+  expect(api).toHaveBeenLastCalledWith('/api/me', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: 'Анна' }),
+  }))
+  expect(screen.queryByRole('button', { name: 'Удалить фото' })).toBeNull()
+  await act(async () => { click('Сохранить') })
+  expect(api.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+})
+
+test('после ухода из редактора настройки открываются только с сохранённым профилем', async () => {
+  let finish!: (response: Response) => void
+  const patch = new Promise<Response>(resolve => { finish = resolve })
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json({ ...profile, avatar: 'data:image/jpeg;base64,/9j/2Q==' }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockReturnValueOnce(patch)
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  click('Удалить фото')
+  fill('Имя', 'Лена')
+  click('Сохранить')
+  click('К профилю')
+  click('Поиск')
+  click('Профиль')
+  click('Настройки')
+  expect(screen.queryByLabelText('Имя')).toBeNull()
+  expect(screen.getByText('Сохраняем профиль…')).toBeTruthy()
+
+  await act(async () => finish(Response.json({ ...profile, name: 'Лена' })))
+  click('Настройки')
+  expect(screen.getByDisplayValue('Лена')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Удалить фото' })).toBeNull()
+  expect(api.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+})
+
+test('оформление гостя переживает перезагрузку и не меняется при настройке аккаунта', async () => {
+  const guest = render(<App />)
+  click('Профиль')
+  pick('Тёмная')
+  pick('Розовый')
+  guest.unmount()
+  const reload = render(<App />)
+  expect(document.querySelector('.app')?.getAttribute('data-musx-accent')).toBe('pink')
+  expect(document.querySelector('.app')?.getAttribute('data-musx-theme')).toBe('dark')
+  reload.unmount()
+  expect(api).not.toHaveBeenCalled()
+
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  const appearance = { theme: 'light', material: 'solid', accent: 'blue' }
+  api.mockResolvedValueOnce(Response.json({ ...profile, appearance }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  click('Оформление')
+  expect(document.querySelector('.app')?.getAttribute('data-musx-accent')).toBe('blue')
+  await act(async () => { pick('Стекло') })
+  expect(screen.getByRole('alert').textContent).toContain('Не удалось сохранить оформление')
+  await act(async () => { click('Повторить') })
+  expect(api).toHaveBeenLastCalledWith('/api/me/appearance', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ ...appearance, material: 'glass' }),
+  }))
+  click('К профилю')
+  await act(async () => { click('Выйти') })
+  expect(document.querySelector('.app')?.getAttribute('data-musx-accent')).toBe('pink')
+})
+
+test('быстрые изменения сохраняются по порядку с последним выбором темы и акцента', async () => {
+  let finish!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { finish = resolve })
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json(profile)).mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  click('Настройки')
+  click('Оформление')
+  await act(async () => { pick('Тёмная') })
+  await act(async () => { pick('Мятный') })
+  await act(async () => { pick('Розовый') })
+  expect(api.mock.calls.filter(([path]) => path === '/api/me/appearance')).toHaveLength(1)
+
+  await act(async () => finish(new Response(null, { status: 204 })))
+  expect(JSON.parse(String(api.mock.calls.at(-1)?.[1]?.body))).toEqual({ theme: 'dark', material: 'auto', accent: 'pink' })
+  expect(screen.getByText('Оформление сохранено')).toBeTruthy()
+})
+
+test('восстановление сообщает срок действия письма без проверки наличия адреса', async () => {
+  api.mockResolvedValueOnce(new Response(null, { status: 202 }))
+  render(<App />)
+  click('Профиль')
+  click('Войти')
+  click('Забыли пароль?')
+  fill('Электронная почта', profile.email)
+  await act(async () => { click('Отправить письмо') })
+
+  expect(api.mock.calls[0][0]).toBe('/api/password-resets')
+  expect(api.mock.calls[0][1]?.headers).not.toHaveProperty('Authorization')
+  expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toEqual({ email: profile.email })
+  expect(screen.getByText(/Если аккаунт.*один час/)).toBeTruthy()
+  click('Вернуться ко входу')
+  expect(screen.getByLabelText('Пароль')).toBeTruthy()
+})
+
+test('ссылка очищается из адресной строки, пароль меняется только после подтверждения', async () => {
+  const token = 'a'.repeat(64)
+  history.replaceState(null, '', '/#reset=' + token)
+  api.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  render(<App />)
+  expect(location.hash).toBe('')
+  fill('Новый пароль', password)
+  fill('Повтори пароль', 'другой-пароль')
+  click('Сохранить пароль')
+  expect(api).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert').textContent).toBe('Пароли не совпадают.')
+  fill('Повтори пароль', password)
+  await act(async () => { click('Сохранить пароль') })
+
+  expect(api.mock.calls[0][0]).toBe('/api/password-resets/confirm')
+  expect(api.mock.calls[0][1]?.headers).not.toHaveProperty('Authorization')
+  expect(JSON.parse(String(api.mock.calls[0][1]?.body))).toEqual({ token, newPassword: password })
+  expect(screen.getByText('Пароль изменён')).toBeTruthy()
+  expect(sessionStorage.length + localStorage.length).toBe(0)
+})
+
+test('вместо просроченной ссылки можно запросить новое письмо', async () => {
+  history.replaceState(null, '', '/#reset=' + 'b'.repeat(64))
+  api.mockResolvedValueOnce(Response.json({ title: 'Ссылка недействительна.', code: 'invalid_reset_link' }, { status: 410 }))
+  render(<App />)
+  fill('Новый пароль', password)
+  fill('Повтори пароль', password)
+  await act(async () => { click('Сохранить пароль') })
+  click('Запросить новую ссылку')
+  expect(screen.getByLabelText('Электронная почта')).toBeTruthy()
 })

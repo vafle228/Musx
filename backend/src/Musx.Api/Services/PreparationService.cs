@@ -13,9 +13,12 @@ namespace Musx.Api.Services;
 
 public sealed class PreparationService
 {
+    public const string PreloadLimiterKey = "preload";
+
     private static readonly TimeSpan PreparationTimeout = TimeSpan.FromSeconds(45);
 
     private readonly ConcurrencyLimiter limiter;
+    private readonly ConcurrencyLimiter preloadLimiter;
     private readonly IYouTubeResolver resolver;
     private readonly YouTubeAudioClient audioClient;
     private readonly PlaybackStore store;
@@ -24,6 +27,7 @@ public sealed class PreparationService
 
     public PreparationService(
         ConcurrencyLimiter limiter,
+        [FromKeyedServices(PreloadLimiterKey)] ConcurrencyLimiter preloadLimiter,
         IYouTubeResolver resolver,
         YouTubeAudioClient audioClient,
         PlaybackStore store,
@@ -31,6 +35,7 @@ public sealed class PreparationService
         TimeProvider clock)
     {
         this.limiter = limiter;
+        this.preloadLimiter = preloadLimiter;
         this.resolver = resolver;
         this.audioClient = audioClient;
         this.store = store;
@@ -45,6 +50,12 @@ public sealed class PreparationService
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        // Фон занимает не больше трёх общих мест. Последнее оставляем для явного выбора слушателя.
+        using var background = request.Preload ? preloadLimiter.AttemptAcquire() : null;
+        if (background is { IsAcquired: false })
+            throw new ApiException(ApiErrors.Busy);
+
         using var lease = limiter.AttemptAcquire();
         if (!lease.IsAcquired)
             throw new ApiException(ApiErrors.Busy);
@@ -55,15 +66,34 @@ public sealed class PreparationService
             timeout.CancelAfter(PreparationTimeout);
 
             var session = store.GetSession(owner);
-            var next = await wave.PlanAsync(owner, session, request, timeout.Token);
-            var (plan, prepared) = await PrepareSelectionAsync(next, request.Target, timeout.Token);
+            Entry selected;
+            PreparedAudio prepared;
+            PreloadedEntry? preload = null;
+            PlaybackSession? next = null;
+            if (request.Preload)
+            {
+                selected = wave.SelectPreload(session, request);
+                prepared = await PrepareTrackAsync(selected.Track.TrackId, timeout.Token);
+                preload = new PreloadedEntry(selected.EntryId, request.LikedTrackIds);
+            }
+            else
+            {
+                var plan = await wave.PlanAsync(owner, session, request, timeout.Token);
+                (next, prepared) = await PrepareSelectionAsync(plan, request.Target, timeout.Token);
+                selected = next.Queue.Current!;
+            }
+
             timeout.Token.ThrowIfCancellationRequested();
 
             var now = clock.GetUtcNow();
             if (prepared.Audio.ExpiresAt <= now)
                 throw new YouTubeException(YouTubeErrorCode.InvalidLink);
 
-            var item = PreparationFactory.Create(owner, baseUrl, plan, prepared, now);
+            var item = PreparationFactory.Create(owner, baseUrl, selected, prepared, now) with
+            {
+                Next = next,
+                Preload = preload
+            };
             store.Save(item);
 
             return item.Preparation;
@@ -72,6 +102,26 @@ public sealed class PreparationService
         {
             throw new ApiException(ApiErrors.Timeout, exception);
         }
+    }
+
+    public async Task<PlaybackQueue> ActivateAsync(
+        PlaybackOwner owner, long revision, Activation request, CancellationToken cancellationToken)
+    {
+        var session = store.GetSession(owner, revision);
+        var item = store.GetPending(owner, request.PreparationId);
+        var next = item.Next;
+        if (item.Preload is { } preload)
+        {
+            var target = new Target("entry", EntryId: preload.EntryId);
+            var selection = new PrepareRequest(target, LikedTrackIds: preload.LikedTrackIds,
+                SkippedEntryId: request.SkippedEntryId, AdvanceCount: request.AdvanceCount);
+            next = await wave.PlanAsync(owner, session, selection, cancellationToken, preloaded: true);
+        }
+        else if (request.SkippedEntryId is not null || request.AdvanceCount is not null)
+            throw new ApiException(ApiErrors.InvalidRequest);
+
+        // Чтение профиля было вне блокировки. Повторно проверим версию и билет при записи.
+        return await store.ActivateAsync(owner, request.PreparationId, revision, next!, cancellationToken);
     }
 
     private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(

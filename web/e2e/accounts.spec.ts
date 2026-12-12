@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
 }
 
-async function enter(page: Page, email: string, name?: string) {
+async function enter(page: Page, email: string, name?: string, password = 'Test-musx-2026') {
   const action = name ? 'Создать аккаунт' : 'Войти'
   await button(page, 'Профиль').click()
   await button(page, action).click()
   if (name) await page.getByLabel('Имя', { exact: true }).fill(name)
   await page.getByLabel('Электронная почта').fill(email)
-  await page.getByLabel('Пароль').fill('Test-musx-2026')
+  await page.getByLabel('Пароль').fill(password)
   await button(page, action).click()
   await expect(page.getByRole('heading', { name: 'Моя волна' })).toBeAttached()
 }
@@ -70,6 +71,97 @@ test.describe('Аккаунты в Compose', () => {
     await separate.reload()
     await button(separate, 'Профиль').click()
     await expect(separate.getByText(email)).toBeVisible()
+  })
+
+  test('имя, фото и оформление доступны после входа на другом устройстве', async ({ page, browser }) => {
+    const email = randomUUID() + '@example.com'
+    await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/')
+    await enter(page, email, 'Алиса')
+    await button(page, 'Профиль').click()
+    await button(page, 'Настройки').click()
+    await page.getByLabel('Имя', { exact: true }).fill('Вера')
+    await page.locator('input[type="file"]').setInputFiles(fileURLToPath(new URL('../../design/assets/apricot-sun.webp', import.meta.url)))
+    await expect(page.locator('.profile-editor img')).toBeVisible()
+    await button(page, 'Сохранить').click()
+    await expect(page.getByText('Профиль сохранён')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+
+    await button(page, 'Оформление').click()
+    for (const name of ['Тёмная', 'Стекло', 'Голубой']) await page.getByRole('radio', { name }).check()
+    await expect(page.getByText('Оформление сохранено')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+
+    const other = await browser.newPage()
+    try {
+      await other.goto(page.url())
+      await enter(other, email)
+      await expect(other.locator('.app')).toHaveAttribute('data-musx-theme', 'dark')
+      await expect(other.locator('.app')).toHaveAttribute('data-musx-material', 'glass')
+      await expect(other.locator('.app')).toHaveAttribute('data-musx-accent', 'blue')
+      await expect(other.locator('.avatar img')).toBeVisible()
+      await button(other, 'Профиль').click()
+      await expect(other.getByText('Вера')).toBeVisible()
+      await button(other, 'Настройки').click()
+      await button(other, 'Удалить фото').click()
+      await button(other, 'Сохранить').click()
+      await expect(other.getByText('Профиль сохранён')).toBeVisible()
+      // В редакторе на первом устройстве осталось старое фото.
+      await page.getByRole('group', { name: 'Разделы настроек' }).getByText('Профиль').click()
+      await page.getByLabel('Имя', { exact: true }).fill('Анна')
+      await button(page, 'Сохранить').click()
+      await expect(page.getByText('Профиль сохранён')).toBeVisible()
+      await expect(page.locator('.profile-editor img')).toHaveCount(0)
+      await page.reload()
+      await expect(button(page, 'Профиль')).toHaveText('А')
+    } finally {
+      await other.close()
+    }
+  })
+
+  test('одноразовая ссылка из Mailpit меняет пароль и закрывает старый сеанс', async ({ page, context, request }) => {
+    const mailpit = process.env.MUSX_MAILPIT_URL
+    test.skip(!mailpit, 'Нужна тестовая почта Mailpit')
+    const email = randomUUID() + '@example.com'
+    const password = 'New-musx-2026'
+    await page.goto('/')
+    await enter(page, email, 'Алиса')
+    await button(page, 'Профиль').click()
+    await expect(page.getByText(email)).toBeVisible()
+
+    const reset = await context.newPage()
+    await reset.setViewportSize({ width: 390, height: 844 })
+    await reset.goto('/')
+    await button(reset, 'Профиль').click()
+    await button(reset, 'Войти').click()
+    await button(reset, 'Забыли пароль?').click()
+    await reset.getByLabel('Электронная почта').fill(email)
+    await button(reset, 'Отправить письмо').click()
+    await expect(reset.getByText(/Если аккаунт.*один час/)).toBeVisible()
+
+    let id: string | undefined
+    await expect.poll(async () => {
+      const inbox = await request.get(mailpit + '/api/v1/search', { params: { query: 'to:' + email } })
+      id = (await inbox.json()).messages[0]?.ID
+      return id
+    }).toBeTruthy()
+    const message = await request.get(mailpit + '/api/v1/message/' + id)
+    const link = (await message.json()).Text.match(/https?:\/\/\S+#reset=[\da-f]{64}/i)?.[0]
+    expect(new URL(link).origin).toBe(new URL(page.url()).origin)
+    await reset.goto(link)
+    await reset.getByLabel('Новый пароль').fill(password)
+    await expect(reset).not.toHaveURL(/#reset=/)
+    await reset.getByLabel('Повтори пароль').fill(password)
+    await button(reset, 'Сохранить пароль').click()
+    await expect(reset.getByText('Пароль изменён')).toBeVisible()
+    await expect(page.getByText(email)).toHaveCount(0)
+    await enter(page, email, undefined, password)
+
+    await reset.goto(link)
+    await reset.getByLabel('Новый пароль').fill(password)
+    await reset.getByLabel('Повтори пароль').fill(password)
+    await button(reset, 'Сохранить пароль').click()
+    await expect(button(reset, 'Запросить новую ссылку')).toBeVisible()
   })
 
   test('прослушивание YouTube сохраняется только у первого слушателя', async ({ page }) => {

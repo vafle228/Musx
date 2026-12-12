@@ -38,14 +38,27 @@ export const youtube = [
   video('uhC9fC6YXfk', 'Energized Gaming Music 2026', 'Freeme Music', 9660),
 ]
 
-export function fromLink(query: string) {
+function readLink(query: string) {
   const address = query.includes('://') ? query : 'https://' + query
   if (!/^https?:\/\/[^/]/i.test(address) || /[\s\\]/.test(address)) return
   let url: URL
   try { url = new URL(address) } catch { return }
   if (url.port || url.username || url.password) return
-  const isWatch = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)
-    && url.pathname === '/watch'
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(url.hostname))
+    return url
+}
+
+export function albumKey(query: string) {
+  const url = readLink(query.trim())
+  if (!url || url.hostname === 'youtu.be' || url.pathname !== '/playlist') return
+  const ids = url.searchParams.getAll('list')
+  if (ids.length === 1 && /^(PL|OLAK5uy_)[\w-]{16,64}$/.test(ids[0])) return 'yt_' + ids[0]
+}
+
+export function fromLink(query: string) {
+  const url = readLink(query)
+  if (!url) return
+  const isWatch = url.pathname === '/watch'
   const ids = url.hostname === 'youtu.be' ? [url.pathname.slice(1)]
     : isWatch ? [...url.searchParams.getAll('v'), ...url.searchParams.getAll('V')] : []
   if (ids.length !== 1 || !/^[\w-]{11}$/.test(ids[0])) return

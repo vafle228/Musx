@@ -11,6 +11,12 @@ internal static class ApiErrors
     public static readonly ApiError InvalidCredentials =
         new(Status401Unauthorized, ApiErrorCodes.InvalidCredentials, "Неверная почта или пароль.");
 
+    public static readonly ApiError InvalidResetLink =
+        new(Status410Gone, ApiErrorCodes.InvalidResetLink, "Ссылка недействительна. Запросите новое письмо.");
+
+    public static readonly ApiError ResetUnavailable =
+        new(Status503ServiceUnavailable, ApiErrorCodes.Unavailable, "Сейчас не удаётся отправить письмо. Попробуйте позже.");
+
     public static readonly ApiError AccountExists =
         new(Status409Conflict, ApiErrorCodes.AccountExists, "Аккаунт с этой почтой уже есть.");
 
@@ -37,6 +43,15 @@ internal static class ApiErrors
 
     public static readonly ApiError MissingEntry =
         new(Status404NotFound, ApiErrorCodes.NotFound, "Позиция или реакция не найдена.");
+
+    public static readonly ApiError MissingPlaylist =
+        new(Status404NotFound, ApiErrorCodes.NotFound, "Плейлист не найден.");
+
+    public static readonly ApiError AlbumUnavailable =
+        new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "В альбоме нет доступных записей YouTube.");
+
+    public static readonly ApiError AlbumTooLong =
+        new(Status422UnprocessableEntity, ApiErrorCodes.AlbumTooLong, "В альбоме больше 100 треков.");
 
     public static readonly ApiError EmptyWave =
         new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "Не удалось подобрать трек. Попробуйте начать с песни.");

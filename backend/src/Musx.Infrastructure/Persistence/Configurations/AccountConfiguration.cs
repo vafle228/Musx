@@ -14,5 +14,10 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.HasOne(account => account.User).WithOne().HasForeignKey<Account>(account => account.UserId);
         builder.Property(account => account.Email).HasMaxLength(254);
         builder.HasIndex(account => account.Email).IsUnique().HasDatabaseName(EmailIndex);
+        builder.Property(account => account.ResetHash).HasMaxLength(64);
+        builder.HasIndex(account => account.ResetHash).IsUnique();
+        builder.Property(account => account.Theme).HasDefaultValue(Account.DefaultTheme);
+        builder.Property(account => account.Material).HasDefaultValue(Account.DefaultMaterial);
+        builder.Property(account => account.Accent).HasDefaultValue(Account.DefaultAccent);
     }
 }

@@ -20,7 +20,8 @@ internal static class YtDlp
         string executable,
         string[] arguments,
         string target,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? outputLimit = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -29,7 +30,9 @@ internal static class YtDlp
         var output = new StringBuilder();
         var command = Cli.Wrap(executable)
             .WithArguments(CommonArguments.Concat(arguments).Append("--").Append(target))
-            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output, Encoding.UTF8))
+            .WithStandardOutputPipe(outputLimit is int limit
+                ? PipeTarget.Create((stream, token) => ReadLimitedAsync(stream, output, limit, token))
+                : PipeTarget.ToStringBuilder(output, Encoding.UTF8))
             .WithStandardErrorPipe(PipeTarget.ToDelegate(
                 line => unavailable |= YouTubeAudioParser.IsAudioUnavailable(line), Encoding.UTF8))
             .WithValidation(CommandResultValidation.None);
@@ -50,5 +53,19 @@ internal static class YtDlp
         {
             throw new YouTubeException(YouTubeErrorCode.InvalidResponse, exception);
         }
+    }
+
+    private static async Task ReadLimitedAsync(Stream stream, StringBuilder output, int limit, CancellationToken cancellationToken)
+    {
+        // Один лишний байт позволяет отличить полный ответ от обрезанного JSON.
+        var bytes = new byte[limit + 1];
+        var count = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, cancellationToken);
+        if (count > limit)
+        {
+            await stream.CopyToAsync(Stream.Null, cancellationToken);
+            throw new YouTubeException(YouTubeErrorCode.InvalidResponse);
+        }
+
+        output.Append(Encoding.UTF8.GetString(bytes, 0, count));
     }
 }

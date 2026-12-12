@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
 using Musx.Api.IntegrationTests.Fixtures;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using NUnit.Framework;
 
@@ -42,6 +43,7 @@ public sealed class AccessValidationTests : PlaybackFixture
 
     [TestCase("/me")]
     [TestCase("/history")]
+    [TestCase("/collection")]
     public async Task ReadAccount_RejectsGuest_WithoutDatabaseAccess(string path)
     {
         StartNewSession();
@@ -49,6 +51,36 @@ public sealed class AccessValidationTests : PlaybackFixture
         using var response = await Client.GetAsync(path);
 
         await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "unauthorized");
+    }
+
+    [Test]
+    public async Task UpdateAppearance_RejectsGuest_WithoutDatabaseAccess()
+    {
+        var settings = new Appearance("system", "auto", "wave");
+
+        using var response = await Client.PutAsJsonAsync("/me/appearance", settings);
+
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "unauthorized");
+    }
+
+    [Test]
+    public async Task UpdateProfile_RejectsGuest_WithoutDatabaseAccess()
+    {
+        var request = new ProfileChange { Name = "Анна", Avatar = null };
+
+        using var response = await Client.PatchAsJsonAsync("/me", request);
+
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "unauthorized");
+    }
+
+    [Test]
+    public async Task ResetPassword_RejectsMalformedToken_WithoutDatabaseAccess()
+    {
+        var request = new ResetConfirmation { Token = "incorrect", NewPassword = "new-password" };
+
+        using var response = await Client.PostAsJsonAsync("/password-resets/confirm", request);
+
+        await AssertProblemAsync(response, HttpStatusCode.Gone, "invalid_reset_link");
     }
 
     [Test]

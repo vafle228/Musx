@@ -64,7 +64,8 @@ test('YouTube — найти и включить песню, сет и подк�
     await expect(hit).toBeVisible({ timeout: 35_000 })
     const found = Date.now()
     const [preparation, activation] = await Promise.all([
-      page.waitForResponse('**/api/preparations', { timeout: 55_000 }),
+      page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/preparations')
+        && !r.request().postDataJSON().preload, { timeout: 55_000 }),
       page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/queue/current'), { timeout: 95_000 }),
       hit.click(),
     ])

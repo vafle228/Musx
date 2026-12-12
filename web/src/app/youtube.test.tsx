@@ -8,6 +8,8 @@ import { usePlayer } from './usePlayer'
 const players: HTMLAudioElement[] = []
 const calls: string[] = []
 let conflict = false
+let clockSkew = 0
+let ticketLifetime = 300_000
 let server: PlaybackQueue
 
 function entry(index: number, origin: QueueEntry['origin'] = 'wave'): QueueEntry {
@@ -26,9 +28,12 @@ function lastPreparation() {
 
 beforeEach(() => {
   conflict = false
+  clockSkew = 0
+  ticketLifetime = 300_000
   players.length = calls.length = 0
   server = { revision: 7, upcoming: [], waveActive: false }
-  let ready: QueueEntry
+  const tickets = new Map<string, { ready: QueueEntry; target: { type: string; entryId?: string }; steps?: number }>()
+  let serial = 0
   vi.stubGlobal('Audio', function () {
     const audio = document.createElement('audio')
     players.push(audio)
@@ -45,6 +50,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
     calls.push(`${options.method} ${url}`)
+    if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url.startsWith('/api/history/')) return new Response(null, { status: 204 })
     if (options.method === 'GET') return Response.json(server)
@@ -60,25 +66,35 @@ beforeEach(() => {
       server.revision++
       return Response.json(server)
     }
+    if (url.endsWith('/prefix')) return new Response(null, { status: 204 })
     if (options.method === 'POST') {
-      const { target } = JSON.parse(String(options.body))
+      const { target, advanceCount, preload } = JSON.parse(String(options.body))
+      let ready: QueueEntry
       if (target.type === 'entry') ready = server.upcoming.find(e => e.entryId === target.entryId)!
       else if (target.type === 'current') ready = server.current!
       else if (target.type === 'previous') ready = server.previous!
       else ready = entry(target.trackId ? youtube.findIndex(s => s.videoId === target.trackId) : 0,
         target.type === 'wave' ? 'wave' : 'manual')
+      const preparationId = preload ? 'buffer-' + ++serial : ready.track.trackId
+      tickets.set(preparationId, { ready, target, steps: advanceCount })
+      const now = Date.now() - clockSkew
       return Response.json({
-        preparationId: ready.track.trackId, media: { url: 'https://musx.test/media/test?ticket=one' }, track: ready.track,
-      }, { status: 201 })
+        preparationId, expiresAt: new Date(now + ticketLifetime),
+        media: { url: 'https://musx.test/media/' + preparationId + '?ticket=one' }, track: ready.track,
+      }, { status: 201, headers: { Date: new Date(now).toUTCString() } })
     }
     if (options.method === 'DELETE') return new Response(null, { status: 204 })
-    if (conflict) return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
-    const { target } = lastPreparation()
+    if (conflict || !url.endsWith('revision=' + server.revision))
+      return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
+    const { preparationId, advanceCount } = JSON.parse(String(options.body))
+    const { target, ready, steps } = tickets.get(preparationId)!
+    const count = advanceCount ?? steps
     if (target.type === 'wave') {
       server.waveActive = true
       server.upcoming = youtube.map((_, i) => entry(i)).filter(e => e.entryId !== ready.entryId)
     }
-    if (target.type === 'entry') server.upcoming = server.upcoming.filter(e => e.entryId !== target.entryId)
+    if (target.type === 'entry') server.upcoming = count
+      ? server.upcoming.slice(count) : server.upcoming.filter(e => e.entryId !== target.entryId)
     if (target.type === 'previous') server.upcoming.unshift(server.current!)
     if (target.type !== 'current') server.previous = server.current
     server.current = { ...ready, track: { ...ready.track, title: `Видео ${ready.track.trackId}` } }
@@ -148,6 +164,365 @@ test('волна учитывает лайки YouTube и ранний проп�
   players[1].currentTime = 30
   await act(async () => result.current.skip())
   expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
+})
+
+function latestActivation() {
+  const call = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/queue/current')).at(-1)
+  return JSON.parse(String(call![1]!.body))
+}
+
+function available(audio: HTMLAudioElement) {
+  Object.defineProperty(audio, 'readyState', { value: 3, configurable: true })
+}
+
+async function startBuffered(index = 0) {
+  const hook = renderHook(usePlayer)
+  await act(async () => hook.result.current.startWave(youtube[index]))
+  available(players[0])
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  return hook
+}
+
+test('заранее выбирает пять ссылок и три аудиобуфера, подтверждает один по ended', async () => {
+  const { result } = await startBuffered()
+  expect(players).toHaveLength(4)
+  expect(players.slice(1).map(p => new URL(p.src).searchParams.get('prefixKiB'))).toEqual(['512', '256', '256'])
+  expect(lastPreparation()).toMatchObject({ preload: true, target: { entryId: 'wave-5' } })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(result.current.history).toHaveLength(1)
+  const before = calls.length
+
+  await act(async () => { fireEvent.ended(players[0]) })
+
+  expect(calls.slice(before)).toEqual(['PUT /api/queue/current?revision=8'])
+  expect(latestActivation()).toEqual({ preparationId: 'buffer-1', advanceCount: 1 })
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+  expect(result.current.history).toHaveLength(2)
+  expect(result.current.request).toBeUndefined()
+})
+
+test('ранние пропуски подтверждают готовые билеты со свежей версией без повторных POST', async () => {
+  const { result } = await startBuffered()
+  const before = calls.length
+  for (const [i, player] of players.slice(1).entries()) {
+    await act(async () => { fireEvent.canPlay(player) })
+    await act(async () => result.current.controls.onNext!())
+    expect(latestActivation()).toEqual({
+      preparationId: 'buffer-' + (i + 1), skippedEntryId: 'wave-' + i, advanceCount: 1,
+    })
+  }
+  expect(calls.slice(before)).toEqual([8, 9, 10].map(v => 'PUT /api/queue/current?revision=' + v))
+  expect(result.current.current?.id).toBe('wave-3')
+})
+
+test('при третьем нажатии во время загрузки забирает третий буфер и отмечает только исходный пропуск', async () => {
+  const { result } = await startBuffered()
+  const before = calls.length
+  await act(async () => result.current.skip())
+  await act(async () => result.current.skip())
+  await act(async () => result.current.skip())
+  await act(async () => { fireEvent.canPlay(players[3]) })
+
+  expect(calls.slice(before).filter(c => c.startsWith('PUT'))).toHaveLength(1)
+  expect(latestActivation()).toEqual({ preparationId: 'buffer-3', skippedEntryId: 'wave-0', advanceCount: 3 })
+  expect(result.current.queue.map(i => i.id)).toEqual(['wave-4', 'wave-5'])
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
+})
+
+function delayNextResponse() {
+  const original = vi.mocked(fetch).getMockImplementation()!
+  let finish!: () => void
+  const delay = new Promise<void>(resolve => { finish = resolve })
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    const response = await original(...args)
+    await delay
+    return response
+  })
+  return finish
+}
+
+test.each(['пауза', 'отмена'])('%s после отправки PUT принимает новый трек без звука и записи в историю', async action => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  expect(server.current?.entryId).toBe('wave-1')
+  await act(async () => action === 'пауза' ? result.current.controls.onToggle() : result.current.cancel())
+  expect(players[0].paused).toBe(true)
+  await act(async () => finish())
+
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(result.current.queue[0].id).toBe('wave-2')
+  expect(result.current.playing).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(result.current.history).toHaveLength(1)
+  await act(async () => result.current.controls.onToggle())
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+  expect(result.current.history).toHaveLength(2)
+})
+
+test('нажатия во время PUT продолжают серию ранних пропусков без запуска промежуточного аудио', async () => {
+  const { result } = await startBuffered()
+  server.upcoming.push(entry(1, 'manual'), entry(2, 'manual'), entry(3, 'manual'))
+  available(players[3])
+  await act(async () => { fireEvent.canPlay(players[1]); fireEvent.canPlay(players[3]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  await act(async () => { result.current.skip(); result.current.skip() })
+  await act(async () => finish())
+
+  expect(result.current.current?.id).toBe('wave-3')
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(latestActivation()).toEqual({ preparationId: 'buffer-3', advanceCount: 2 })
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
+  expect(result.current.earlySkips).toBe(3)
+  expect(calls.filter(c => c.endsWith('/prefix'))).toHaveLength(2)
+})
+
+test('после конфликта учитывает нажатия до, во время и после PUT в новом порядке очереди', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]); fireEvent.canPlay(players[2]) })
+  server.upcoming.unshift(entry(5, 'manual'))
+  server.revision++
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  await act(async () => result.current.skip())
+  await act(async () => finish())
+
+  expect(lastPreparation()).toMatchObject({ target: { entryId: 'wave-1' }, advanceCount: 2 })
+  await act(async () => result.current.skip())
+  expect(latestActivation()).toEqual({ preparationId: 'buffer-2', advanceCount: 3, skippedEntryId: 'wave-0' })
+  expect(result.current.current?.id).toBe('wave-2')
+  expect(result.current.queue.map(e => e.id)).toEqual(['wave-3', 'wave-4', 'wave-5'])
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[2].videoId, youtube[0].videoId])
+})
+
+test('при конфликте ограничивает шаги остатком очереди и не помечает пропуск на другом устройстве', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  server.current = entry(4)
+  server.upcoming = [entry(5)]
+  server.revision++
+  const finish = delayNextResponse()
+  await act(async () => result.current.skip())
+  await act(async () => { result.current.skip(); result.current.skip() })
+  await act(async () => finish())
+
+  expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'wave-5' }, advanceCount: 1 })
+  await act(async () => { fireEvent.canPlay(players.at(-1)!) })
+  expect(result.current.current?.id).toBe('wave-5')
+  expect(result.current.queue).toEqual([])
+  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[5].videoId, youtube[0].videoId])
+})
+
+test('серия быстрых пропусков включает два префикса на сервере, затем режим завершается', async () => {
+  const { result } = await startBuffered()
+  // Длиннее пяти позиций, чтобы оба дальних резерва остались после двух шагов.
+  server.upcoming.push(entry(1, 'manual'), entry(2, 'manual'))
+  for (const player of players.slice(1, 3)) {
+    available(player)
+    await act(async () => { fireEvent.canPlay(player) })
+    await act(async () => result.current.skip())
+  }
+  expect(calls.filter(c => c.endsWith('/prefix'))).toHaveLength(2)
+  players[2].currentTime = 61
+  await act(async () => { fireEvent.timeUpdate(players[2]) })
+  expect(result.current.earlySkips).toBe(0)
+})
+
+test('после изменения очереди на другом устройстве отклоняет устаревший буфер и включает новую позицию', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  server.upcoming.unshift(entry(2, 'manual'))
+  server.revision++
+
+  await act(async () => { fireEvent.ended(players[0]) })
+
+  expect(players[1].hasAttribute('src')).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(lastPreparation().target.entryId).toBe('manual-2')
+  await act(async () => { fireEvent.canPlay(players.at(-1)!) })
+  expect(result.current.current?.id).toBe('manual-2')
+})
+
+test('хранит резерв при перемотке и короткой паузе, освобождает при длинной паузе и выходе', async () => {
+  vi.useFakeTimers()
+  try {
+    const { result, unmount } = await startBuffered()
+    await act(async () => { fireEvent.canPlay(players[1]) })
+    await act(async () => result.current.controls.onToggle())
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    await act(async () => result.current.controls.onToggle())
+    await act(async () => result.current.seek(5))
+    expect(players).toHaveLength(4)
+    expect(players[1].hasAttribute('src')).toBe(true)
+    await act(async () => result.current.controls.onToggle())
+    await act(async () => vi.advanceTimersByTimeAsync(20_000))
+    expect(players[1].hasAttribute('src')).toBe(false)
+    expect(calls.filter(c => c.startsWith('DELETE /api/preparations'))).toHaveLength(5)
+    await act(async () => result.current.controls.onToggle())
+    await act(async () => unmount())
+    expect(players[4].hasAttribute('src')).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('при смене первой позиции сохраняет полезный буфер другой записи', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.enqueue(youtube[4], true))
+  expect(players[1].hasAttribute('src')).toBe(true)
+  await act(async () => { fireEvent.canPlay(players[4]); fireEvent.ended(players[0]) })
+  expect(result.current.current?.id).toBe('manual-4')
+  await act(async () => result.current.skip())
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+})
+
+test('ошибка предзагрузки не прерывает текущий трек и допускает обычную загрузку после конца', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.error(players[1]) })
+  expect(result.current.playing).toBe(true)
+  expect(result.current.request).toBeUndefined()
+
+  await act(async () => { fireEvent.ended(players[0]) })
+  expect(players[4].src).not.toContain('preload')
+  await act(async () => { fireEvent.canPlay(players[4]) })
+  expect(result.current.current?.id).toBe('wave-1')
+})
+
+test('переходит к обычному потоку, если браузеру не хватило начала записи', async () => {
+  vi.useFakeTimers()
+  try {
+    const { result } = await startBuffered()
+    await act(async () => { fireEvent.ended(players[0]) })
+    await act(async () => vi.advanceTimersByTimeAsync(2500))
+    expect(players[1].hasAttribute('src')).toBe(false)
+    expect(players[4].src).not.toContain('preload')
+    await act(async () => { fireEvent.canPlay(players[4]) })
+    expect(result.current.current?.id).toBe('wave-1')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('в режиме экономии трафика есть один короткий резерв', async () => {
+  vi.stubGlobal('navigator', { connection: { saveData: true } })
+  await startBuffered()
+  expect(players).toHaveLength(2)
+  expect(players[1].src).toContain('prefixKiB=160')
+  expect(calls.filter(c => c === 'POST /api/preparations')).toHaveLength(2)
+})
+
+test('при нехватке звука ждёт буфер текущей песни, затем использует свободное место для третьего запроса', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  const [first] = players
+  let end = 2
+  Object.defineProperty(first, 'buffered', { value: { length: 1, start: () => 0, end: () => end } })
+  await act(async () => { fireEvent.canPlay(first) })
+  const posts = () => calls.filter(c => c.startsWith('POST /api/preparations')).length
+  expect(posts()).toBe(1)
+  const original = vi.mocked(fetch).getMockImplementation()!
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(fetch).mockImplementation(async (...args) => { await gate; return original(...args) })
+  const before = vi.mocked(fetch).mock.calls.length
+  end = 8
+  first.currentTime = 1
+  await act(async () => { fireEvent.timeUpdate(first) })
+  expect(vi.mocked(fetch).mock.calls.length - before).toBe(2)
+  end = 30
+  first.currentTime = 2
+  await act(async () => { fireEvent.timeUpdate(first) })
+  expect(vi.mocked(fetch).mock.calls.length - before).toBe(3)
+  await act(async () => release())
+  expect(posts()).toBe(6)
+})
+
+test('дальние загрузки делят одно соединение и не задерживают подтверждение ближайшего трека', async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const started: string[] = []
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (url === '/api/preparations') {
+      const { target, preload } = JSON.parse(String(options?.body))
+      if (preload) started.push(target.entryId)
+      if (target.entryId === 'wave-4') await gate
+    }
+    return original(url, options)
+  })
+  const { result } = await startBuffered()
+  expect(started).toEqual(['wave-1', 'wave-2', 'wave-3', 'wave-4'])
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.skip())
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(started).not.toContain('wave-5')
+  available(players[1])
+  await act(async () => finish())
+  await act(async () => result.current.seek(2))
+  expect(started.at(-1)).toBe('wave-5')
+})
+
+test('тройной пропуск с пустым буфером идёт сразу к третьей позиции и не запускает промежуточные', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => { result.current.skip(); result.current.skip(); result.current.skip() })
+  expect(lastPreparation()).toMatchObject({
+    target: { type: 'entry', entryId: 'wave-3' }, advanceCount: 3, skippedEntryId: 'wave-0',
+  })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.queue.map(e => e.id)).toEqual(['wave-4', 'wave-5'])
+  expect(result.current.history).toHaveLength(2)
+})
+
+test('часы устройства спешат на десять минут, готовый резерв остаётся действительным', async () => {
+  clockSkew = 600_000
+  const { result } = await startBuffered(5)
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.seek(2))
+  await act(async () => result.current.skip())
+
+  expect(latestActivation().preparationId).toBe('buffer-1')
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+})
+
+test('истекающие при выдаче билеты не запрашиваются каждую секунду', async () => {
+  vi.useFakeTimers()
+  try {
+    ticketLifetime = 5_000
+    const { result } = await startBuffered(5)
+    for (const second of [1, 2, 12, 13, 25]) {
+      await act(async () => vi.advanceTimersByTimeAsync(1000 * (second - result.current.position)))
+      await act(async () => result.current.seek(second))
+    }
+
+    // Первый запуск и две фоновые попытки для единственной следующей записи.
+    expect(calls.filter(call => call === 'POST /api/preparations')).toHaveLength(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('для длинного микса готовит одну песню, обновляет билет и расширяет запас в последнюю минуту', async () => {
+  vi.useFakeTimers()
+  try {
+    const { result } = await startBuffered(5)
+    expect(players).toHaveLength(2)
+    await act(async () => { fireEvent.canPlay(players[1]) })
+    await act(async () => vi.advanceTimersByTimeAsync(291_000))
+    await act(async () => result.current.seek(291))
+    expect(players[1].hasAttribute('src')).toBe(false)
+    expect(players).toHaveLength(3)
+    await act(async () => result.current.seek(youtube[5].seconds - 60))
+    expect(players).toHaveLength(5)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('вперёд берёт первую позицию после изменений очереди на другом устройстве', async () => {

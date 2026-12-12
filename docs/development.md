@@ -17,6 +17,12 @@ docker compose ps -a
 
 Сервис `migrate` завершает работу после применения миграций. Его вывод доступен через `docker compose logs migrate`. Команда `docker compose down` останавливает окружение с сохранением тома базы. Для ранее созданной базы оставьте прежние имя Compose-проекта, пользователя, пароль и имя БД, чтобы подключить тот же том.
 
+## Письма для смены пароля
+
+При локальном запуске через Compose письма остаются в [Mailpit](http://localhost:8025). Порт веб-интерфейса задаёт `MAILPIT_PORT`. По умолчанию ссылка откроет клиент на `http://localhost:${WEB_PORT}/`. Для теста на другом устройстве используйте доступный ему HTTPS-адрес в `MUSX_WEB_URL`. Веб-интерфейс Mailpit привязан к loopback, поскольку в письмах есть действующие ссылки.
+
+Для развёртывания с одним `compose.yaml` задайте `MUSX_WEB_URL` с адресом веб-клиента, `SMTP_HOST`, `SMTP_PORT` (обычно 587), `SMTP_FROM` и при необходимости пару `SMTP_USERNAME`, `SMTP_PASSWORD`. Для внешнего реле нужен STARTTLS. Если `SMTP_HOST` пуст, API продолжает работать и возвращает 503 при запросе письма. Параметры приложения без Docker перечислены в [PasswordResetSettings](../backend/src/Musx.Infrastructure/Mail/PasswordResetSettings.cs), секция `PasswordReset`.
+
 ## Разработка без пересборки контейнеров
 
 **Сервер.** Требуется .NET SDK 10. Для YouTube вне Docker установите Node.js 24 и `yt-dlp` с [компонентами для JavaScript](https://github.com/yt-dlp/yt-dlp/wiki/EJS), например `python -m pip install "yt-dlp[default]==2026.12.6"` в виртуальном окружении. Убедитесь, что `node` и `yt-dlp` доступны в PATH у процесса API. Путь к исполняемому файлу можно указать в `YouTube__Executable`. Контейнер API уже содержит эти зависимости. При работе с отдельной БД укажите `ConnectionStrings__Musx` или переменные `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` в окружении процесса. Compose читает `.env` сам.
@@ -70,6 +76,14 @@ npm --prefix desktop run dev
 Для проверки [волны](wave.md), [поиска](youtube-search.md) и [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- --workers=1 wave.spec.ts search.spec.ts youtube.spec.ts`. Понадобится браузер с поддержкой AAC. Без явного включения тесты с реальным источником пропускаются, чтобы CI не зависел от YouTube.
 
 Для проверки входа и истории на тестовом Compose задайте `PLAYWRIGHT_BASE_URL` и `MUSX_TEST_ACCOUNTS=1`, выполните `npm --prefix web run test:e2e -- accounts.spec.ts`. Проверка создаёт аккаунты в базе этого стенда. С `MUSX_LIVE_YOUTUBE=1` второй сценарий воспроизводит трек, меняет аккаунт и проверяет историю после повторного входа.
+
+Для тестов профиля и коллекции укажите `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_TEST_ACCOUNTS=1` и `MUSX_MAILPIT_URL=http://localhost:8025`. Тесты создают отдельных слушателей. Адрес клиента должен совпадать с адресом в письме. Для дополнительных проверок импорта альбома и автоперехода включите `MUSX_LIVE_YOUTUBE=1` и используйте браузер с поддержкой AAC.
+
+```sh
+npm --prefix web run test:e2e -- --workers=1 accounts.spec.ts collection.spec.ts preload.spec.ts
+```
+
+Чтобы повторить замер [MX-017](youtube.md#предзагрузка-следующего-трека), при включённом `MUSX_LIVE_YOUTUBE=1` запустите `npm --prefix web run test:e2e -- --workers=1 preload.spec.ts`. В одном сценарии тест дожидается готовых буферов. В другом нажимает «Дальше» через 5, 3 и 3 секунды воспроизведения независимо от готовности очереди. В выводе указаны время от клика до события `playing` и состояние буфера на момент клика. Сетевые задержки зависят от источника и нагрузки на стенд.
 
 ## Контракт HTTP API
 

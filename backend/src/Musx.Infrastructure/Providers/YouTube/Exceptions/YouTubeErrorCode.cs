@@ -7,6 +7,7 @@ public enum YouTubeErrorCode
     AudioUnavailable,
     ProviderUnavailable,
     InvalidResponse,
+    AlbumTooLong,
     InvalidAudioStream,
     InvalidLink
 }

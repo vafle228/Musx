@@ -1,7 +1,8 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { Artwork, Button, Icon, IconButton } from '@musx/design'
 import { albums, chart, songKey, today, trackCount, youtube } from './catalog'
 import { useMusic } from './music'
+import { Albums } from './Playlists'
 import { Track } from './Track'
 import { TrackSearch } from './TrackSearch'
 
@@ -42,7 +43,16 @@ export function Search() {
 
 export function Collection() {
   const { player, go } = useMusic()
+  const { library } = player
+  const [expanded, setExpanded] = useState(false)
+  const first = player.likes.find(song => song.videoId)
+  const preview = 4
   return <section className="content collection">
+    {library.error && <div className="history-error">
+      <p role="alert">{library.error}</p>
+      <Button variant="secondary" disabled={library.busy} onClick={library.reload}>Обновить</Button>
+    </div>}
+    <div className="collection-main">
     <div className="heading">
       <h1>Коллекция</h1>
       <Button variant="quiet" onClick={() => go('history')}>История</Button>
@@ -50,13 +60,22 @@ export function Collection() {
     <div className="favorites">
       <Icon name="heart" size={26} />
       <div><h2>Мне нравится</h2><small>{trackCount(player.likes.length)}</small></div>
+      {first && library.signedIn && <IconButton icon="play" label="Слушать понравившиеся треки YouTube"
+        emphasized onClick={() => player.playCollection('likes', first)} />}
     </div>
-    {player.likes.length > 0 ? <div className="liked-list">
-      {player.likes.map(song => <Track key={songKey(song)} song={song} />)}
-    </div> : <>
+    {player.likes.length > 0 ? <>
+      <div className="liked-list">
+        {player.likes.slice(0, expanded ? undefined : preview).map(song => <Track key={songKey(song)} song={song} />)}
+      </div>
+      {player.likes.length > preview && <Button variant="quiet" className="link" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : 'Показать все'}</Button>}
+      {library.signedIn && player.likes.some(song => !song.videoId) && <p>Лайки демотреков видны только в этой вкладке.</p>}
+    </> : library.busy ? <p role="status">Обновляем коллекцию…</p> : <>
       <p>Песни, которые ты отметишь сердечком, появятся здесь.</p>
       <Button variant="secondary" onClick={() => go('search')}><Icon name="search" />Найти трек</Button>
     </>}
+    </div>
+    <Albums />
   </section>
 }
 
