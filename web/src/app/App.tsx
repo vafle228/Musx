@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Appearance, Button, Icon, MusXLogo, type AppearanceValue } from '@musx/design'
+import { Appearance, Button, Icon, MusXLogo, PlaybackNotice, type AppearanceValue } from '@musx/design'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
 import { MusicContext, type Page } from './music'
@@ -81,6 +81,7 @@ export function App() {
   const back = () => setView(view === 'queue' ? queueParent.current : 'catalog')
   const queueOpen = view === 'queue'
   const cover = player.current?.song.cover
+  const { request } = player
 
   return <MusicContext.Provider value={{ player, go, openPlayer, notify: setNotice }}>
     <div className="mx-theme app" data-musx-theme={inCatalog ? appearance.theme : 'dark'}
@@ -120,7 +121,7 @@ export function App() {
           {page === 'collection' && <Collection />}
           {page === 'profile' && <section className="content profile">
             <h1>Профиль</h1>
-            <p>Демо MusX работает без звука. Очередь, история, лайки и настройки сохраняются до перезагрузки.</p>
+            <p>В поиске можно включить подборку YouTube или вставить ссылку на видео. Демотреки воспроизводятся без звука. Очередь, история, лайки и настройки сохраняются до перезагрузки.</p>
             <h2>Оформление</h2>
             <Appearance value={appearance} onChange={setAppearance} />
           </section>}
@@ -133,7 +134,13 @@ export function App() {
       {player.current && <div hidden={view === 'player'}>
         <Mini queueOpen={queueOpen} onQueue={queueOpen ? back : () => open('queue')} />
       </div>}
-      <div role="status" className="notice">{notice}</div>
+      {request ? <div className="preparation">
+        {request.failure ? <PlaybackNotice state="error" track={{ ...request.song, kind: request.failure.message }}
+          onRetry={request.failure.retry} onDismiss={player.cancel} /> :
+          <PlaybackNotice state="loading" track={request.song} onDismiss={player.cancel} />}
+      </div> : <div role="status" className="notice">
+        {notice || (player.needsTap && 'Чтобы включить звук, нажми «Воспроизвести» в плеере')}
+      </div>}
     </div>
   </MusicContext.Provider>
 }

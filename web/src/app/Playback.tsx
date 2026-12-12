@@ -15,7 +15,7 @@ export function Mini({ queueOpen, onQueue }: ToggleQueue & { queueOpen: boolean 
   return <div className="dock">
     <MiniPlayer {...player.controls} track={player.select(song)} position={player.position}
       duration={song.seconds} onSeek={player.seek} onOpen={openPlayer}
-      liked={player.likes.includes(song)} onLike={() => player.like(song)}
+      liked={player.liked(song)} onLike={() => player.like(song)}
       queueOpen={queueOpen} onQueue={onQueue} />
   </div>
 }
@@ -61,8 +61,8 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
       <Artwork className="cover" src={song.cover} loading="eager" />
       <section className="details">
         <div className="heading">
-          <h1>{song.title}</h1>
-          <IconButton className="like" icon="heart" label="Мне нравится" aria-pressed={player.likes.includes(song)}
+          <h1 title={song.title} data-long={song.title.length > 24 || undefined}>{song.title}</h1>
+          <IconButton className="like" icon="heart" label="Мне нравится" aria-pressed={player.liked(song)}
             onClick={() => player.like(song)} />
         </div>
         <p>{song.artist}</p>

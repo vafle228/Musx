@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       '/api/': {
         target: process.env.MUSX_API_URL || 'http://127.0.0.1:8081',
+        headers: { 'X-Forwarded-Prefix': '/api' },
         rewrite: (path) => path.slice('/api'.length),
       },
     },

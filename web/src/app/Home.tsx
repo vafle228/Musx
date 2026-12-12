@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Artwork, Button, Icon, SearchField, TrackRow, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
-import { findTracks, moods, type Song } from './catalog'
+import { findTracks, moods, songKey, type Song } from './catalog'
 import { useMusic } from './music'
 import { Track } from './Track'
 
@@ -9,7 +9,7 @@ export function Home() {
   const { player, go } = useMusic()
   const [restart, setRestart] = useState<{ seed?: Song }>()
   const trigger = useRef<HTMLElement | null>(null)
-  const recent = [...new Set(player.history.map(item => item.song))].slice(0, 4)
+  const recent = [...new Map(player.history.map(({ song }) => [songKey(song), song])).values()].slice(0, 4)
 
   function start(seed?: Song) {
     if (!player.current) return player.startWave(seed)
@@ -60,7 +60,7 @@ export function Home() {
         <Button className="link" variant="quiet" onClick={() => go('history')}>Вся история <span aria-hidden="true">→</span></Button>
       </div>
       <div className="recent-list">
-        {recent.map(song => <Track key={song.title} song={song} />)}
+        {recent.map(song => <Track key={songKey(song)} song={song} />)}
       </div>
     </section>}
   </div>
@@ -85,14 +85,14 @@ export function ChooseFirst() {
         <p>По ней MusX подберёт следующие треки.</p>
       </div>
       <div className="matches">
-        <SearchField label="Песня или исполнитель" placeholder="Песня или исполнитель" value={query}
+        <SearchField label="Песня, исполнитель или ссылка YouTube" placeholder="Песня, исполнитель или ссылка YouTube" value={query}
           onChange={e => setQuery(e.target.value)} onClear={() => setQuery('')}
           onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) start(matches[0]) }} />
-        {matches.map(song => <div className="match" key={song.title}>
+        {matches.map(song => <div className="match" key={songKey(song)}>
           <TrackRow track={player.select(song)} onClick={() => start(song)} />
           <Button onClick={() => start(song)}><Icon name="play" />Начать<span>с трека</span></Button>
         </div>)}
-        {query.trim() && !matches.length && <p role="status">В демо нет совпадений. Попробуй «Afterglow» или «Neri».</p>}
+        {query.trim() && !matches.length && <p role="status">В подборке нет совпадений. Попробуй ссылку на YouTube.</p>}
         <Button variant="quiet" className="link" onClick={() => start()}>Начать без выбора <span aria-hidden="true">→</span></Button>
       </div>
     </div>
