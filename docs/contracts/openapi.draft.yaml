@@ -1,0 +1,1876 @@
+openapi: 3.1.1
+info:
+  title: MusX API
+  version: v1-draft
+  description: |
+    Проект контракта MX-010. На сервере реализован только GET /health.
+    Веб-клиент использует префикс /api через Nginx, прямое подключение к API обходится без него.
+
+    В MX-010 согласованы три решения.
+    - У всех устройств одного аккаунта общая очередь и одна версия revision.
+    - Сервер выдаёт временную ссылку media.url с поддержкой Range для перемотки.
+    - Сначала POST /preparations готовит звук без изменения очереди. После буферизации
+      клиент подтверждает переход через PUT /queue/current. При отмене или сбое подготовки текущий трек сохраняется.
+
+    Сеанс определяет аккаунт, которому принадлежат очередь, история, настройки, альбомы и подготовки.
+    Чужие ресурсы возвращают 404. Время передаётся в UTC, интервалы и позиции в миллисекундах.
+    Идентификаторы непрозрачны. Не записывайте в журналы секреты, временные ссылки или адреса сброса пароля.
+    Списки продолжаются по nextCursor с теми же фильтрами. Отсутствие поля означает конец.
+    Клиент выбирает действие по code в Problem, текст сообщения может меняться.
+servers:
+  - url: /api
+    description: Веб-клиент и Nginx
+  - url: http://localhost:8081
+    description: Локальный API напрямую
+security:
+  - session: []
+tags:
+  - name: Musx.Api
+    description: Проверка доступности
+  - name: Access
+    description: Регистрация, сеанс и восстановление доступа
+  - name: Catalog
+    description: Главная, подборки и поиск
+  - name: Playback
+    description: Подготовка, переключение и загрузка звука
+  - name: Queue
+    description: Очередь слушателя, волна и обратная связь
+  - name: Library
+    description: Лайки, свои альбомы и история
+  - name: Profile
+    description: Профиль, статистика и настройки
+  - name: Providers
+    description: Возможности площадок и подключённые аккаунты
+
+paths:
+  /health:
+    get:
+      tags: [Musx.Api]
+      summary: Проверить, что API отвечает
+      operationId: GetHealth
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthResponse' }
+
+  /accounts:
+    post:
+      tags: [Access]
+      operationId: Register
+      summary: Создать аккаунт и войти
+      description: |
+        Новый аккаунт получает пустую очередь, коллекцию и историю.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Registration' }
+      responses:
+        '201':
+          description: Сеанс нового слушателя
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /session:
+    post:
+      tags: [Access]
+      operationId: Login
+      summary: Войти по почте и паролю
+      description: |
+        Одинаковая ошибка invalid_credentials для неверной почты и пароля.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '200':
+          description: Сеанс на этом устройстве
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [Access]
+      operationId: Logout
+      summary: Завершить текущий сеанс
+      description: |
+        Остальные устройства остаются в аккаунте.
+      responses:
+        '204':
+          description: Токен отозван
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /password-resets:
+    post:
+      tags: [Access]
+      operationId: RequestPasswordReset
+      summary: Запросить письмо со ссылкой
+      description: |
+        Ответ для любого синтаксически корректного адреса одинаковый. Одноразовая ссылка действует один час с момента запроса.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetRequest' }
+      responses:
+        '202':
+          description: Если аккаунт существует, письмо будет отправлено
+        '400': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /password-resets/confirm:
+    post:
+      tags: [Access]
+      operationId: ResetPassword
+      summary: Задать новый пароль
+      description: |
+        Успешный сброс отзывает прежние сеансы. Для недействительной, использованной или просроченной ссылки возвращается 410. Можно снова запросить письмо.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetConfirmation' }
+      responses:
+        '204':
+          description: Пароль изменён, можно войти
+        '400': { $ref: '#/components/responses/Invalid' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /home:
+    get:
+      tags: [Catalog]
+      operationId: GetHome
+      summary: Загрузить главную
+      description: |
+        Подборки доступны сразу. После первого старта появляются до четырёх последних разных треков.
+      responses:
+        '200':
+          description: Подборки по настроению и недавние записи
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Home' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /discover:
+    get:
+      tags: [Catalog]
+      operationId: GetDiscovery
+      summary: Показать поиск с пустым полем
+      description: |
+        Без сигналов показываем новые альбомы, открытия недели и популярных артистов. Для постоянного слушателя используем историю и лайки. Чарт общий.
+      responses:
+        '200':
+          description: Лента и недавние запросы
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Discovery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /search:
+    post:
+      tags: [Catalog]
+      operationId: Search
+      summary: Найти музыку по тексту или ссылке
+      description: |
+        Текст ищет по треку, исполнителю и названию альбома. Ссылка распознаётся только для поддерживаемых площадок.
+        Для прямой ссылки defaultSourceId указывает на найденную публикацию. Клиент передаёт её sourceId при явном выборе.
+        Разговорные видео исключаются. Если музыкальное содержание не подтверждено, запись можно включить вручную.
+        Неподтверждённые совпадения идут отдельными строками.
+        Сохраняем запрос только при remember=true на первой странице. Неверная ссылка даёт 422 invalid_link, недоступная запись — 422 track_unavailable.
+        При загрузке, ошибке и пустой выдаче клиент скрывает ленту, звучащий трек сохраняется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+            examples:
+              SearchText: { $ref: '#/components/examples/SearchText' }
+              SearchLink: { $ref: '#/components/examples/SearchLink' }
+      responses:
+        '200':
+          description: Только результаты, в том числе пустой список
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchPage' }
+              examples:
+                SearchMatch: { $ref: '#/components/examples/SearchMatch' }
+                NoMatches: { $ref: '#/components/examples/NoMatches' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /search/recent:
+    delete:
+      tags: [Catalog]
+      operationId: ClearRecentSearches
+      summary: Очистить только недавние запросы
+      description: |
+        История прослушиваний сохраняется.
+      responses:
+        '204':
+          description: Список очищен
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /tracks/{trackId}:
+    get:
+      tags: [Catalog]
+      operationId: GetTrack
+      summary: Обновить сведения о записи и доступных площадках
+      description: |
+        Выбор в меню сам по себе не меняет очередь и не запускает звук.
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+      responses:
+        '200':
+          description: Одна запись с подтверждёнными вариантами
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Track' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /preparations:
+    post:
+      tags: [Playback]
+      operationId: PrepareAudio
+      summary: Подготовить запись без смены текущего трека
+      description: |
+        Сервер выбирает первую запись и готовит звук. Для YouTube аудио получает yt-dlp на сервере.
+        Приоритет у переданного sourceId, затем у ручного выбора позиции очереди, любимой площадки и автоматического подбора.
+        Если выбранный автоматически источник недоступен, пробуем другой подтверждённый вариант. При ручном выборе ждём решения слушателя.
+        В состоянии pending клиент показывает обложку и опрашивает GET через retryAfterMs. В failed доступны повтор и выбор другой площадки из track.sources.
+        При повторе создаётся новая подготовка. Отмена и ошибка сохраняют прежнюю очередь и историю.
+        Для повторной попытки первой песни волны передайте trackId из неудачной подготовки как стартовую запись.
+        Для сохранения на устройстве используйте download по одному разу на трек, в том числе для всех треков альбома.
+        В состоянии ready можно начать буферизацию. Клиент подтверждает переключение через PUT /queue/current только для воспроизведения.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrepareRequest' }
+            examples:
+              StartWave: { $ref: '#/components/examples/StartWave' }
+              SeedWave: { $ref: '#/components/examples/SeedWave' }
+              StartMood: { $ref: '#/components/examples/StartMood' }
+              PlayNow: { $ref: '#/components/examples/PlayNow' }
+              PlayEntry: { $ref: '#/components/examples/PlayEntry' }
+              Back: { $ref: '#/components/examples/Back' }
+              PlayList: { $ref: '#/components/examples/PlayList' }
+              ChangeSource: { $ref: '#/components/examples/ChangeSource' }
+              SaveOffline: { $ref: '#/components/examples/SaveOffline' }
+      responses:
+        '201':
+          description: Подготовка создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preparation' }
+              examples:
+                Preparing: { $ref: '#/components/examples/Preparing' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /preparations/{preparationId}:
+    get:
+      tags: [Playback]
+      operationId: GetPreparation
+      summary: Проверить готовность звука
+      description: |
+        Переход из pending в ready или failed окончательный. Время жизни указано в expiresAt.
+        Для повторного открытия истёкшей ссылки текущего трека подготовьте current и восстановите позицию.
+      parameters:
+        - { $ref: '#/components/parameters/PreparationId' }
+      responses:
+        '200':
+          description: Текущее состояние
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preparation' }
+              examples:
+                Preparing: { $ref: '#/components/examples/Preparing' }
+                Ready: { $ref: '#/components/examples/Ready' }
+                Failed: { $ref: '#/components/examples/Failed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '410': { $ref: '#/components/responses/Gone' }
+    delete:
+      tags: [Playback]
+      operationId: CancelPreparation
+      summary: Отменить подготовку
+      description: |
+        Отмена до переключения освобождает ресурсы и отзывает ссылку. Уже подтверждённая подготовка даёт 409. Клиент игнорирует запоздавший ответ.
+      parameters:
+        - { $ref: '#/components/parameters/PreparationId' }
+      responses:
+        '204':
+          description: Подготовка отменена
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+
+  /media/{mediaId}:
+    get:
+      tags: [Playback]
+      operationId: GetMedia
+      summary: Прочитать звук целиком или по диапазону байтов
+      description: |
+        Готовый URL из media.url включает ограниченный по времени ticket для одного ресурса и поддерживает повторные запросы при перемотке.
+        Плеер открывает его без заголовка Authorization. Не сохраняйте URL в истории или коллекции. Сервер исключает ticket из журналов.
+        Один диапазон bytes за запрос. Позицию во времени в диапазон байтов переводит медиаплеер. Потеря сети позволяет доиграть буфер, затем клиент ставит звук на паузу.
+      security:
+        - mediaTicket: []
+      parameters:
+        - { $ref: '#/components/parameters/MediaId' }
+        - { $ref: '#/components/parameters/Range' }
+      responses:
+        '200':
+          description: Весь файл, в том числе для сохранения на устройстве
+          headers:
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            Content-Length: { $ref: '#/components/headers/ContentLength' }
+          content:
+            audio/*: {}
+        '206':
+          description: Запрошенная часть файла
+          headers:
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            Content-Length: { $ref: '#/components/headers/ContentLength' }
+            Content-Range:
+              required: true
+              schema: { type: string, examples: ['bytes 0-1023/9600000'] }
+          content:
+            audio/*: {}
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '416': { $ref: '#/components/responses/InvalidRange' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /queue:
+    get:
+      tags: [Queue]
+      operationId: GetQueue
+      summary: Прочитать общую очередь аккаунта
+      description: |
+        Новая очередь имеет revision=0, пустой upcoming и не содержит current. Без previous кнопка «Назад» недоступна, пустой upcoming отключает «Вперёд».
+        Клиент читает очередь при открытии и перед автоматическим переходом. Изменение на другом устройстве само по себе не переключает местный плеер.
+        Изменения атомарны. При каждом изменении сервер увеличивает revision. После 409 queue_changed заново прочитайте очередь, затем проверьте, применимо ли действие.
+      responses:
+        '200':
+          description: Текущая запись, предыдущая и следующие по порядку
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+              examples:
+                EmptyQueue: { $ref: '#/components/examples/EmptyQueue' }
+                WaveQueue: { $ref: '#/components/examples/WaveQueue' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /queue/current:
+    put:
+      tags: [Queue]
+      operationId: ActivatePreparation
+      summary: Переключить очередь после буферизации
+      description: |
+        Передайте revision, которую клиент прочитал до подготовки. Сервер принимает только ready этого слушателя.
+        Устаревшая версия даёт 409 без записи. Уже применённую подготовку нельзя активировать ещё раз (409 already_active).
+        Волна начинается со стартовой подборки, персональных рекомендаций, настроения или выбранной песни. При перезапуске клиент сначала спрашивает подтверждение.
+        После первой записи идут ручные добавления в прежнем порядке, затем новые рекомендации. Активная волна пополняется при переходах.
+        Прямой выбор без текущей записи запускает подбор от песни, с текущей — сохраняет очередь без рекомендованного повтора этой песни.
+        Переход к entry убирает только выбранную позицию. previous возвращает текущую в начало upcoming.
+        list запускает список по порядку. Оставшиеся треки списка идут после ручных добавлений.
+        Подборка из поиска формирует рекомендации волны. Альбом и «Мне нравится» выключают волну, их треки считаются добавленными вручную.
+        current меняет только источник или обновляет ссылку. Позиция и пауза остаются у клиента.
+        До подтверждения играет прежний трек. Событие начала звука клиент отправляет в историю отдельно.
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Activation' }
+            examples:
+              Activate: { $ref: '#/components/examples/Activate' }
+      responses:
+        '200':
+          description: Очередь после переключения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+              examples:
+                WaveQueue: { $ref: '#/components/examples/WaveQueue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /queue/entries:
+    post:
+      tags: [Queue]
+      operationId: Enqueue
+      summary: Поставить трек следующим или в конец
+      description: |
+        Можно добавлять до запуска волны. Каждое добавление получает новый entryId, даже при совпадении трека и площадки.
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnqueueRequest' }
+            examples:
+              EnqueueNext: { $ref: '#/components/examples/EnqueueNext' }
+      responses:
+        '200':
+          description: Очередь с новой ручной позицией
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /queue/entries/{entryId}:
+    patch:
+      tags: [Queue]
+      operationId: MoveEntry
+      summary: Переместить одну будущую позицию
+      description: |
+        Сервер вынимает запись и вставляет её перед beforeEntryId. Значение null отправляет запись в конец. Идентификатор и происхождение сохраняются.
+      parameters:
+        - { $ref: '#/components/parameters/EntryId' }
+        - { $ref: '#/components/parameters/Revision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MoveRequest' }
+      responses:
+        '200':
+          description: Новый порядок
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Queue]
+      operationId: RemoveEntry
+      summary: Убрать одну будущую позицию
+      description: |
+        Другие добавления того же трека остаются на месте.
+      parameters:
+        - { $ref: '#/components/parameters/EntryId' }
+        - { $ref: '#/components/parameters/Revision' }
+      responses:
+        '200':
+          description: Очередь без указанной позиции
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+
+  /queue/feedback:
+    post:
+      tags: [Queue]
+      operationId: ReduceSimilar
+      summary: Применить «Меньше такого» к текущему треку
+      description: |
+        Пожелание действует и в будущих волнах без срока давности. Сервер заменяет ближайшую рекомендацию на том же месте.
+        Если entryId больше не текущий, сервер возвращает 409 queue_changed.
+        Текущий трек и ручные добавления остаются на месте. Если замена невозможна, сохраняется только пожелание, без replacement.
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackRequest' }
+      responses:
+        '201':
+          description: Результат и идентификатор для отмены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feedback' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+
+  /queue/feedback/{feedbackId}:
+    delete:
+      tags: [Queue]
+      operationId: UndoFeedback
+      summary: Отменить «Меньше такого»
+      description: |
+        Снимает влияние реакции. Пока в текущем воспроизведении замена стоит на прежнем месте, возвращает исходную позицию.
+        После смены трека, удаления или перемещения замены сохраняет новый порядок. При конфликте ревизий сначала перечитайте очередь.
+      parameters:
+        - { $ref: '#/components/parameters/FeedbackId' }
+        - { $ref: '#/components/parameters/Revision' }
+      responses:
+        '200':
+          description: Очередь после отмены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+
+  /likes:
+    get:
+      tags: [Library]
+      operationId: GetLikes
+      summary: Показать «Мне нравится»
+      description: |
+        Сначала последние лайки. Первая страница и total дают превью коллекции. listId запускает весь список.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Понравившиеся записи
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackList' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /likes/{trackId}:
+    put:
+      tags: [Library]
+      operationId: LikeTrack
+      summary: Добавить запись в «Мне нравится»
+      description: |
+        Один лайк на trackId для всех подтверждённых источников. Повтор сохраняет исходную дату.
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+      responses:
+        '204':
+          description: Лайк установлен
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+    delete:
+      tags: [Library]
+      operationId: UnlikeTrack
+      summary: Снять лайк со всех вариантов записи
+      description: |
+        Клиент синхронно обновляет оба плеера и коллекцию по trackId.
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+      responses:
+        '204':
+          description: Лайк снят
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /albums:
+    get:
+      tags: [Library]
+      operationId: GetAlbums
+      summary: Показать мои альбомы
+      description: |
+        Возвращает только альбомы текущего слушателя, включая пустые.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Полка альбомов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Albums' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Library]
+      operationId: CreateAlbum
+      summary: Создать свой альбом
+      description: |
+        Автором становится текущий слушатель.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlbumCreation' }
+      responses:
+        '201':
+          description: Пустой альбом
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Album' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /albums/{albumId}:
+    get:
+      tags: [Library]
+      operationId: GetAlbum
+      summary: Открыть свой альбом
+      description: |
+        Треки идут в порядке добавления. listId запускает весь альбом, включая следующие страницы.
+      parameters:
+        - { $ref: '#/components/parameters/AlbumId' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Обложка, автор, суммарное время и треки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlbumPage' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /albums/tracks:
+    post:
+      tags: [Library]
+      operationId: SaveTrackToAlbums
+      summary: Сохранить трек в один или несколько своих альбомов
+      description: |
+        Сервер проверяет доступ ко всем альбомам и применяет изменения целиком. Повторное добавление не создаёт копию. Альбомы вне списка остаются без изменений.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlbumSelection' }
+            examples:
+              TwoAlbums: { $ref: '#/components/examples/TwoAlbums' }
+      responses:
+        '204':
+          description: Трек сохранён
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /albums/{albumId}/tracks/{trackId}:
+    delete:
+      tags: [Library]
+      operationId: RemoveAlbumTrack
+      summary: Убрать трек из одного своего альбома
+      description: |
+        Остальные альбомы, лайки и файлы на устройстве сохраняются.
+      parameters:
+        - { $ref: '#/components/parameters/AlbumId' }
+        - { $ref: '#/components/parameters/TrackId' }
+      responses:
+        '204':
+          description: Трек убран
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /history:
+    get:
+      tags: [Library]
+      operationId: GetHistory
+      summary: Показать историю от новых запусков к старым
+      description: |
+        Каждый запуск отдельной строкой. Группировку «Сегодня» и «Вчера» клиент строит в местном часовом поясе. Пустая история даёт items без записей.
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Прослушивания с фактическими площадками
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryPage' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /history/{playId}:
+    put:
+      tags: [Library]
+      operationId: RecordPlayback
+      summary: Записать старт или обновить время прослушивания
+      description: |
+        Клиент создаёт UUID при первом звуке каждого запуска, даже при быстром пропуске. Повторное включение, включая «Назад», получает новый UUID.
+        Пауза, продолжение, перемотка и смена источника сохраняют playId. Смена площадки обновляет sourceId.
+        Отправляйте накопленное время при паузе, переходе и периодически во время звучания. Скачивание и буферизация сами по себе ничего не записывают.
+        После офлайн-прослушивания отправьте накопленные данные с исходным временем. При новом sample растёт или сохраняется listenedMs.
+        Тот же sample с теми же данными и запоздалый меньший sample игнорируются. Смена trackId или startedAt и противоречивый повтор дают 409.
+      parameters:
+        - { $ref: '#/components/parameters/PlayId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaySample' }
+            examples:
+              Started: { $ref: '#/components/examples/Started' }
+              AfterSeek: { $ref: '#/components/examples/AfterSeek' }
+      responses:
+        '204':
+          description: Старт или обновление принято
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /me:
+    get:
+      tags: [Profile]
+      operationId: GetProfile
+      summary: Открыть профиль
+      responses:
+        '200':
+          description: Данные текущего слушателя
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Profile]
+      operationId: UpdateName
+      summary: Сохранить имя
+      description: |
+        Электронная почта доступна только для чтения.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NameChange' }
+      responses:
+        '200':
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/avatar:
+    put:
+      tags: [Profile]
+      operationId: ReplaceAvatar
+      summary: Загрузить или заменить фото
+      description: |
+        Круглое превью формирует клиент до отправки. Тело запроса содержит байты одного изображения.
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        '200':
+          description: Профиль с новым фото
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Profile]
+      operationId: RemoveAvatar
+      summary: Удалить фото
+      description: |
+        Без avatarUrl клиент выводит инициал.
+      responses:
+        '200':
+          description: Профиль без фото
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/stats:
+    get:
+      tags: [Profile]
+      operationId: GetWeeklyStats
+      summary: Показать неделю и три самых частых трека
+      description: |
+        Семь календарных дней до сегодняшнего включительно, от старых к новым, включая дни без музыки.
+        Время считается по listenedMs за день запуска. Первые три записи упорядочены по числу запусков за этот период.
+      parameters:
+        - { $ref: '#/components/parameters/TimeZone' }
+      responses:
+        '200':
+          description: Дневные итоги и обложки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WeeklyStats' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /settings:
+    get:
+      tags: [Profile]
+      operationId: GetSettings
+      summary: Прочитать параметры слушателя
+      responses:
+        '200':
+          description: Сохранённые параметры
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Profile]
+      operationId: UpdateSettings
+      summary: Сохранить выбранные разделы настроек
+      description: |
+        Переданный раздел заменяется целиком. Пропущенные разделы остаются без изменений. Материал в режиме auto определяется на устройстве. Рекомендации меняются со следующей волны.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsPatch' }
+      responses:
+        '200':
+          description: Все параметры после изменения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /settings/recommendations:
+    delete:
+      tags: [Profile]
+      operationId: ResetRecommendations
+      summary: Вернуть исходные параметры рекомендаций
+      description: |
+        Действует со следующей волны. Лайки, история, реакции и текущая очередь сохраняются.
+      responses:
+        '200':
+          description: Параметры после сброса
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /providers:
+    get:
+      tags: [Providers]
+      operationId: GetProviders
+      summary: Показать площадки и способы подключения
+      description: |
+        Возможности зависят от адаптера. Сначала доступен YouTube. Клиент не предлагает методы, которых нет в accessMethods. Подключение аккаунта и любимая площадка независимы.
+      responses:
+        '200':
+          description: Состояние и возможности сервисов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Providers' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /providers/{provider}/connection:
+    post:
+      tags: [Providers]
+      operationId: BeginConnection
+      summary: Начать подключение через страницу площадки
+      description: |
+        Только для метода redirect. Откройте временный адрес в браузере. Сервер связывает возврат с владельцем запроса.
+        После возврата обновите GET /providers. Адрес возврата и обмен кодом определит адаптер.
+      parameters:
+        - { $ref: '#/components/parameters/Provider' }
+      responses:
+        '201':
+          description: Ссылка на подключение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionLink' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      tags: [Providers]
+      operationId: DisconnectProvider
+      summary: Отключить аккаунт площадки
+      description: |
+        Удаляет доступ MusX к аккаунту на площадке. Не удаляет коллекцию и историю.
+      parameters:
+        - { $ref: '#/components/parameters/Provider' }
+      responses:
+        '204':
+          description: Подключение отключено
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+
+  /providers/{provider}/key:
+    put:
+      tags: [Providers]
+      operationId: SetProviderKey
+      summary: Проверить ключ API и сохранить подключение
+      description: |
+        Только для метода apiKey. При отказе или сбое проверки старое подключение сохраняется. Возвращаются только последние четыре символа ключа.
+      parameters:
+        - { $ref: '#/components/parameters/Provider' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderKey' }
+      responses:
+        '200':
+          description: Проверенное подключение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Provider' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: Непрозрачный токен из Session. После истечения срока войдите снова.
+    mediaTicket:
+      type: apiKey
+      in: query
+      name: ticket
+      description: Краткосрочный доступ только к конкретному mediaId. Входит в готовый URL.
+
+  parameters:
+    TrackId:
+      in: path
+      name: trackId
+      description: Музыкальная запись, общая для совпавших публикаций
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    PreparationId:
+      in: path
+      name: preparationId
+      description: Одна попытка подготовки
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    MediaId:
+      in: path
+      name: mediaId
+      description: Медиаресурс из временной ссылки
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    EntryId:
+      in: path
+      name: entryId
+      description: Позиция в очереди, включая повторные добавления
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    FeedbackId:
+      in: path
+      name: feedbackId
+      description: Реакция текущего слушателя
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    AlbumId:
+      in: path
+      name: albumId
+      description: Собственный альбом слушателя
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    PlayId:
+      in: path
+      name: playId
+      description: UUID одного фактического запуска, создаётся клиентом
+      required: true
+      schema: { type: string, format: uuid }
+    Provider:
+      in: path
+      name: provider
+      description: Код сервиса из GET /providers
+      required: true
+      schema: { $ref: '#/components/schemas/ProviderCode' }
+    Revision:
+      in: query
+      name: revision
+      description: Версия очереди перед действием. При несовпадении возвращается 409 queue_changed без записи.
+      required: true
+      schema: { $ref: '#/components/schemas/Revision' }
+    Range:
+      in: header
+      name: Range
+      description: Один байтовый диапазон, включая открытый или последние N байтов
+      schema: { type: string, pattern: '^bytes=([0-9]+-[0-9]*|-[0-9]+)$', examples: ['bytes=0-1023'] }
+    Cursor:
+      in: query
+      name: cursor
+      description: nextCursor из предыдущей страницы
+      schema: { $ref: '#/components/schemas/Cursor' }
+    Limit:
+      in: query
+      name: limit
+      description: Размер страницы
+      schema: { $ref: '#/components/schemas/Limit' }
+    TimeZone:
+      in: query
+      name: timeZone
+      description: Часовой пояс IANA для границ дней
+      schema: { type: string, default: UTC, examples: [Asia/Yekaterinburg] }
+
+  headers:
+    AcceptRanges:
+      required: true
+      schema: { type: string, const: bytes }
+    ContentLength:
+      required: true
+      description: Размер ответа в байтах
+      schema: { type: integer, format: int64, minimum: 0 }
+
+  responses:
+    Invalid:
+      description: Некорректные поля или параметры запроса (invalid_request)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Неверная пара почты и пароля, отсутствующий или недействительный токен сеанса либо медиаресурса (invalid_credentials, unauthorized)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Missing:
+      description: Ресурс не найден или принадлежит другому слушателю (not_found)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Конфликт состояния (empty_queue, already_active, sample_conflict, account_exists)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    QueueConflict:
+      description: Очередь изменилась или подготовку нельзя подтвердить (queue_changed, not_ready, already_active)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            StaleQueue: { $ref: '#/components/examples/StaleQueue' }
+    Gone:
+      description: Срок действия истёк или ссылка отозвана (expired, invalid_reset_link)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidRange:
+      description: Диапазон вне границ файла (invalid_range)
+      headers:
+        Content-Range:
+          required: true
+          schema: { type: string, examples: ['bytes */9600000'] }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Действие недоступно (invalid_link, track_unavailable, source_mismatch, not_music, download_unavailable, invalid_key, unsupported_method, empty_list, invalid_move, unsupported_image, invalid_setting)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: Слишком много запросов (rate_limited)
+      headers:
+        Retry-After:
+          description: Через сколько секунд можно повторить запрос
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: Сервис временно не отвечает (provider_unavailable)
+      headers:
+        Retry-After:
+          description: Через сколько секунд можно повторить запрос
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    HealthResponse:
+      required: [status]
+      type: object
+      properties:
+        status: { type: string }
+    Id:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]+$'
+    Instant:
+      type: string
+      format: date-time
+      examples: ['2026-12-12T13:42:00Z']
+    Milliseconds:
+      type: integer
+      format: int64
+      minimum: 0
+    Revision:
+      type: integer
+      format: int64
+      minimum: 0
+    Limit:
+      type: integer
+      minimum: 1
+      maximum: 100
+      default: 20
+    Cursor:
+      type: string
+      minLength: 1
+    Problem:
+      type: object
+      required: [status, code, title]
+      properties:
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code: { type: string, pattern: '^[a-z][a-z0-9_]*$' }
+        title: { type: string }
+        detail: { type: string }
+        errors:
+          description: Ошибки полей формы по именам свойств
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+
+    Registration:
+      type: object
+      additionalProperties: false
+      required: [name, email, password]
+      properties:
+        name: { $ref: '#/components/schemas/DisplayName' }
+        email: { type: string, format: email }
+        password: { $ref: '#/components/schemas/Secret' }
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { $ref: '#/components/schemas/Secret' }
+    Secret:
+      type: string
+      minLength: 1
+      writeOnly: true
+    ResetRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    ResetConfirmation:
+      type: object
+      additionalProperties: false
+      required: [token, newPassword]
+      properties:
+        token: { $ref: '#/components/schemas/Secret' }
+        newPassword: { $ref: '#/components/schemas/Secret' }
+    Session:
+      type: object
+      required: [accessToken, expiresAt, profile]
+      properties:
+        accessToken: { type: string, minLength: 1 }
+        expiresAt: { $ref: '#/components/schemas/Instant' }
+        profile: { $ref: '#/components/schemas/Profile' }
+
+    ProviderCode:
+      type: string
+      pattern: '^[a-z][a-z0-9_-]*$'
+      examples: [youtube, yandex_music, spotify, soundcloud]
+    Source:
+      type: object
+      description: Публикация на площадке. Длительность включает вступление клипа.
+      required: [sourceId, provider, kind, durationMs, introMs, available, downloadable]
+      properties:
+        sourceId: { $ref: '#/components/schemas/Id' }
+        provider: { $ref: '#/components/schemas/ProviderCode' }
+        kind: { type: string, enum: [audio, video] }
+        durationMs: { type: integer, format: int64, minimum: 1 }
+        introMs: { $ref: '#/components/schemas/Milliseconds' }
+        available: { type: boolean }
+        downloadable: { type: boolean }
+    Track:
+      type: object
+      description: |
+        Один trackId объединяет только подтверждённые совпадения. defaultSourceId всегда есть в sources.
+        Он нужен для отображения и сам по себе не означает ручной выбор.
+        В автоматические рекомендации входят только music и mix. uncertain можно включить вручную.
+      required: [trackId, title, artist, kind, liked, defaultSourceId, sources]
+      properties:
+        trackId: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        artist: { type: string }
+        album: { type: string }
+        coverUrl: { type: string, format: uri }
+        kind: { type: string, enum: [music, mix, uncertain] }
+        liked: { type: boolean }
+        defaultSourceId: { $ref: '#/components/schemas/Id' }
+        sources:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Source' }
+    Home:
+      type: object
+      required: [moods, recent]
+      properties:
+        moods:
+          type: array
+          items:
+            type: object
+            required: [moodId, title, genre, coverUrl]
+            properties:
+              moodId: { $ref: '#/components/schemas/Id' }
+              title: { type: string }
+              genre: { type: string }
+              coverUrl: { type: string, format: uri }
+        recent:
+          type: array
+          maxItems: 4
+          items: { $ref: '#/components/schemas/Track' }
+    Discovery:
+      type: object
+      description: Для перехода по альбому или артисту клиент подставляет его название в поиск.
+      required: [personalized, recentQueries, albums, selection, chart, artists]
+      properties:
+        personalized: { type: boolean }
+        recentQueries: { type: array, items: { type: string } }
+        albums:
+          type: array
+          items:
+            type: object
+            required: [title, artist, coverUrl]
+            properties:
+              title: { type: string }
+              artist: { type: string }
+              coverUrl: { type: string, format: uri }
+        selection: { $ref: '#/components/schemas/TrackList' }
+        chart:
+          type: array
+          items:
+            type: object
+            required: [rank, track]
+            properties:
+              rank: { type: integer, minimum: 1 }
+              track: { $ref: '#/components/schemas/Track' }
+        artists:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              avatarUrl: { type: string, format: uri }
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, pattern: '\S', maxLength: 2048 }
+        remember: { type: boolean, default: false }
+        cursor: { $ref: '#/components/schemas/Cursor' }
+        limit: { $ref: '#/components/schemas/Limit' }
+    SearchPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Track' } }
+        nextCursor: { $ref: '#/components/schemas/Cursor' }
+
+    Quality:
+      type: string
+      enum: [auto, economy, high]
+    PrepareRequest:
+      type: object
+      additionalProperties: false
+      required: [target]
+      description: |
+        Клиент передаёт quality из настроек для текущей сети или для загрузок. Если тип сети неизвестен, используется auto.
+        sourceId задаёт явный выбор для первой записи, иначе используем политику площадок.
+        Для entry, previous и current сохраняется сделанный ранее выбор. Если источник не относится к записи, возвращается 422.
+        При сбое уже звучащей записи в режиме auto передайте failedSourceId в current для поиска другой площадки.
+        Для ручного выбора укажите sourceId без failedSourceId. В волне для этого нужна стартовая запись.
+      if:
+        required: [sourceId]
+      then:
+        additionalProperties: true
+        properties:
+          target:
+            additionalProperties: true
+            not: { required: [failedSourceId] }
+            if: { properties: { type: { const: wave } }, additionalProperties: true }
+            then: { required: [trackId] }
+      properties:
+        target:
+          oneOf:
+            - $ref: '#/components/schemas/WaveTarget'
+            - $ref: '#/components/schemas/TrackTarget'
+            - $ref: '#/components/schemas/EntryTarget'
+            - $ref: '#/components/schemas/PreviousTarget'
+            - $ref: '#/components/schemas/ListTarget'
+            - $ref: '#/components/schemas/CurrentTarget'
+            - $ref: '#/components/schemas/DownloadTarget'
+          discriminator:
+            propertyName: type
+            mapping:
+              wave: '#/components/schemas/WaveTarget'
+              track: '#/components/schemas/TrackTarget'
+              entry: '#/components/schemas/EntryTarget'
+              previous: '#/components/schemas/PreviousTarget'
+              list: '#/components/schemas/ListTarget'
+              current: '#/components/schemas/CurrentTarget'
+              download: '#/components/schemas/DownloadTarget'
+        sourceId: { $ref: '#/components/schemas/Id' }
+        quality: { $ref: '#/components/schemas/Quality' }
+    WaveTarget:
+      description: Без параметров — «Своя волна». Можно задать первую запись или настроение.
+      type: object
+      additionalProperties: false
+      required: [type]
+      not: { required: [trackId, moodId] }
+      properties:
+        type: { type: string, const: wave }
+        trackId: { $ref: '#/components/schemas/Id' }
+        moodId: { $ref: '#/components/schemas/Id' }
+    TrackTarget:
+      description: «Включить сейчас» из поиска, истории или коллекции
+      type: object
+      additionalProperties: false
+      required: [type, trackId]
+      properties:
+        type: { type: string, const: track }
+        trackId: { $ref: '#/components/schemas/Id' }
+    EntryTarget:
+      description: Для «Вперёд» и по окончании записи берём entryId первой позиции upcoming.
+      type: object
+      additionalProperties: false
+      required: [type, entryId]
+      properties:
+        type: { type: string, const: entry }
+        entryId: { $ref: '#/components/schemas/Id' }
+    PreviousTarget:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { type: string, const: previous }
+    ListTarget:
+      description: Запуск всей подборки, альбома или «Мне нравится» по listId из TrackList
+      type: object
+      additionalProperties: false
+      required: [type, listId]
+      properties:
+        type: { type: string, const: list }
+        listId: { $ref: '#/components/schemas/Id' }
+    CurrentTarget:
+      description: Продолжение текущего трека. При смене версии учитываем разницу introMs и границы новой записи.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { type: string, const: current }
+        failedSourceId: { $ref: '#/components/schemas/Id' }
+    DownloadTarget:
+      description: Только если площадка допускает сохранение. Не меняет очередь и историю.
+      type: object
+      additionalProperties: false
+      required: [type, trackId]
+      properties:
+        type: { type: string, const: download }
+        trackId: { $ref: '#/components/schemas/Id' }
+    SelectionMode:
+      type: string
+      enum: [auto, manual]
+      description: Кто выбрал площадку. Предпочтение из настроек остаётся автоматическим выбором.
+    Preparation:
+      type: object
+      required: [preparationId, track, sourceId, selectionMode, expiresAt]
+      properties:
+        preparationId: { $ref: '#/components/schemas/Id' }
+        track: { $ref: '#/components/schemas/Track' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        selectionMode: { $ref: '#/components/schemas/SelectionMode' }
+        expiresAt: { $ref: '#/components/schemas/Instant' }
+      unevaluatedProperties: false
+      oneOf:
+        - type: object
+          required: [status, retryAfterMs]
+          properties:
+            status: { type: string, const: pending }
+            retryAfterMs: { type: integer, minimum: 1 }
+        - type: object
+          required: [status, media]
+          properties:
+            status: { type: string, const: ready }
+            media: { $ref: '#/components/schemas/Media' }
+        - type: object
+          required: [status, problem]
+          properties:
+            status: { type: string, const: failed }
+            problem: { $ref: '#/components/schemas/Problem' }
+    Media:
+      type: object
+      description: Срок ссылки на звук независим от срока подтверждения подготовки.
+      required: [url, expiresAt, contentType, quality, sizeBytes]
+      properties:
+        url: { type: string, format: uri, description: 'Полная ссылка GET /media/{mediaId} с ticket' }
+        expiresAt: { $ref: '#/components/schemas/Instant' }
+        contentType: { type: string, pattern: '^audio/', examples: [audio/mp4] }
+        quality: { type: string, enum: [economy, high], description: Фактическое доступное качество }
+        sizeBytes: { type: integer, format: int64, minimum: 1 }
+    Activation:
+      type: object
+      additionalProperties: false
+      required: [preparationId]
+      properties:
+        preparationId: { $ref: '#/components/schemas/Id' }
+
+    Queue:
+      type: object
+      required: [revision, waveActive, upcoming]
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        waveActive: { type: boolean }
+        previous: { $ref: '#/components/schemas/Entry' }
+        current: { $ref: '#/components/schemas/Entry' }
+        upcoming: { type: array, items: { $ref: '#/components/schemas/Entry' } }
+    Entry:
+      type: object
+      required: [entryId, track, sourceId, selectionMode, origin]
+      properties:
+        entryId: { $ref: '#/components/schemas/Id' }
+        track: { $ref: '#/components/schemas/Track' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        selectionMode: { $ref: '#/components/schemas/SelectionMode' }
+        origin:
+          type: string
+          enum: [manual, wave]
+          description: «Добавили вы» или «Моя волна». Ручной порядок сохраняется при перезапуске.
+    EnqueueRequest:
+      type: object
+      additionalProperties: false
+      required: [trackId, placement]
+      properties:
+        trackId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        placement: { type: string, enum: [next, last] }
+    MoveRequest:
+      type: object
+      additionalProperties: false
+      required: [beforeEntryId]
+      properties:
+        beforeEntryId:
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [entryId, action]
+      properties:
+        entryId: { $ref: '#/components/schemas/Id', description: Текущая позиция }
+        action: { type: string, const: less_like_this }
+    Feedback:
+      type: object
+      required: [feedbackId, queue]
+      properties:
+        feedbackId: { $ref: '#/components/schemas/Id' }
+        queue: { $ref: '#/components/schemas/Queue' }
+        replacement:
+          type: object
+          required: [removed, inserted]
+          properties:
+            removed: { $ref: '#/components/schemas/Entry' }
+            inserted: { $ref: '#/components/schemas/Entry' }
+
+    TrackList:
+      type: object
+      description: listId обозначает весь список. Короткая подборка из /discover передаётся целиком.
+      required: [listId, total, items]
+      properties:
+        listId: { $ref: '#/components/schemas/Id' }
+        total: { type: integer, minimum: 0 }
+        items: { type: array, items: { $ref: '#/components/schemas/Track' } }
+        nextCursor: { $ref: '#/components/schemas/Cursor' }
+    Album:
+      type: object
+      required: [albumId, title, ownerName, trackCount, durationMs]
+      properties:
+        albumId: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        ownerName: { type: string }
+        coverUrl: { type: string, format: uri }
+        trackCount: { type: integer, minimum: 0 }
+        durationMs: { $ref: '#/components/schemas/Milliseconds' }
+    Albums:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Album' } }
+        nextCursor: { $ref: '#/components/schemas/Cursor' }
+    AlbumPage:
+      type: object
+      required: [album, tracks]
+      properties:
+        album: { $ref: '#/components/schemas/Album' }
+        tracks: { $ref: '#/components/schemas/TrackList' }
+    AlbumCreation:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, pattern: '\S', maxLength: 200 }
+    AlbumSelection:
+      type: object
+      additionalProperties: false
+      required: [trackId, albumIds]
+      properties:
+        trackId: { $ref: '#/components/schemas/Id' }
+        albumIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    PlaySample:
+      type: object
+      additionalProperties: false
+      required: [sample, trackId, sourceId, startedAt, positionMs, listenedMs]
+      properties:
+        sample:
+          type: integer
+          minimum: 0
+          description: Порядковый номер обновления внутри playId, начиная с нуля
+        trackId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        startedAt: { $ref: '#/components/schemas/Instant' }
+        positionMs: { $ref: '#/components/schemas/Milliseconds' }
+        listenedMs:
+          $ref: '#/components/schemas/Milliseconds'
+          description: Фактически прослушанное время с начала запуска, без пауз и пропущенных при перемотке участков
+    HistoryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [playId, track, sourceId, startedAt, positionMs, listenedMs]
+            properties:
+              playId: { type: string, format: uuid }
+              track: { $ref: '#/components/schemas/Track' }
+              sourceId: { $ref: '#/components/schemas/Id' }
+              startedAt: { $ref: '#/components/schemas/Instant' }
+              positionMs: { $ref: '#/components/schemas/Milliseconds' }
+              listenedMs: { $ref: '#/components/schemas/Milliseconds' }
+        nextCursor: { $ref: '#/components/schemas/Cursor' }
+
+    DisplayName:
+      type: string
+      pattern: '\S'
+      maxLength: 100
+    Profile:
+      type: object
+      required: [userId, name, email]
+      properties:
+        userId: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/DisplayName' }
+        email: { type: string, format: email }
+        avatarUrl: { type: string, format: uri }
+    NameChange:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/DisplayName' }
+    WeeklyStats:
+      type: object
+      required: [days, top, listenedMs]
+      properties:
+        listenedMs: { $ref: '#/components/schemas/Milliseconds' }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: object
+            required: [date, listenedMs]
+            properties:
+              date: { type: string, format: date }
+              listenedMs: { $ref: '#/components/schemas/Milliseconds' }
+        top:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [track, playCount]
+            properties:
+              track: { $ref: '#/components/schemas/Track' }
+              playCount: { type: integer, minimum: 1 }
+    Settings:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/SettingsPatch'
+      required: [preferredProvider, appearance, audio, recommendations]
+    SettingsPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        preferredProvider:
+          description: При null MusX сам выбирает площадку.
+          oneOf:
+            - $ref: '#/components/schemas/ProviderCode'
+            - type: 'null'
+        appearance:
+          type: object
+          additionalProperties: false
+          required: [theme, material, accent]
+          properties:
+            theme: { type: string, enum: [system, light, dark] }
+            material: { type: string, enum: [auto, solid, glass] }
+            accent: { type: string, enum: [wave, peach, pink, mint, blue] }
+        audio:
+          type: object
+          additionalProperties: false
+          required: [wifi, cellular, downloads, normalize]
+          properties:
+            wifi: { $ref: '#/components/schemas/Quality' }
+            cellular: { $ref: '#/components/schemas/Quality' }
+            downloads: { $ref: '#/components/schemas/Quality' }
+            normalize: { type: boolean }
+        recommendations:
+          type: object
+          additionalProperties: false
+          required: [balance, allowMixes, useHistory]
+          properties:
+            balance: { type: string, enum: [familiar, balanced, discovery] }
+            allowMixes: { type: boolean }
+            useHistory:
+              type: boolean
+              description: Управляет только подбором. При false прослушивания по-прежнему записываются.
+    Providers:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Provider' } }
+    Provider:
+      type: object
+      additionalProperties: false
+      required: [code, name, enabled, accessMethods, connected]
+      properties:
+        code: { $ref: '#/components/schemas/ProviderCode' }
+        name: { type: string }
+        enabled: { type: boolean }
+        accessMethods:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [redirect, apiKey] }
+        connected: { type: boolean }
+        keyLast4: { type: string, minLength: 4, maxLength: 4 }
+    ProviderKey:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string, minLength: 5, writeOnly: true }
+    ConnectionLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { $ref: '#/components/schemas/Instant' }
+
+  examples:
+    SearchText:
+      summary: Поиск по названию
+      value: { query: Signal Bend, remember: true }
+    SearchLink:
+      summary: Пример формата ссылки с демонстрационным идентификатором
+      value: { query: 'https://www.youtube.com/watch?v=demoMusx001' }
+    SearchMatch:
+      summary: У одной песни аудио и клип со вступлением 28 секунд
+      value:
+        items:
+          - trackId: signal
+            title: Signal Bend
+            artist: Mira Vela
+            kind: music
+            liked: true
+            defaultSourceId: sp_signal
+            sources:
+              - { sourceId: sp_signal, provider: spotify, kind: audio, durationMs: 258000, introMs: 0, available: true, downloadable: false }
+              - { sourceId: yt_signal, provider: youtube, kind: video, durationMs: 286000, introMs: 28000, available: true, downloadable: false }
+    NoMatches:
+      summary: Ничего не найдено
+      value: { items: [] }
+    StartWave:
+      summary: Своя волна без выбора первой песни
+      value: { target: { type: wave } }
+    SeedWave:
+      summary: Волна с выбранного сета на YouTube
+      value: { target: { type: wave, trackId: tidal }, sourceId: yt_tidal }
+    StartMood:
+      summary: Вечерний сет
+      value: { target: { type: wave, moodId: evening } }
+    PlayNow:
+      summary: Начать сейчас с автоматическим выбором площадки
+      value: { target: { type: track, trackId: signal } }
+    PlayEntry:
+      summary: Включить именно эту позицию
+      value: { target: { type: entry, entryId: entry_12 } }
+    Back:
+      summary: Предыдущий трек
+      value: { target: { type: previous } }
+    PlayList:
+      summary: Включить подборку целиком
+      value: { target: { type: list, listId: today_12 } }
+    ChangeSource:
+      summary: Продолжить Tidal Forms на SoundCloud
+      value: { target: { type: current }, sourceId: sc_tidal }
+    SaveOffline:
+      summary: Сохранить сет на устройство
+      value: { target: { type: download, trackId: tidal }, sourceId: yt_tidal, quality: high }
+    Preparing:
+      summary: Будет готово позже
+      value:
+        preparationId: prep_42
+        track:
+          trackId: tidal
+          title: Tidal Forms
+          artist: Neri
+          kind: mix
+          liked: false
+          defaultSourceId: yt_tidal
+          sources:
+            - { sourceId: yt_tidal, provider: youtube, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: true }
+            - { sourceId: sc_tidal, provider: soundcloud, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: false }
+        sourceId: yt_tidal
+        selectionMode: manual
+        expiresAt: '2026-12-12T13:47:00Z'
+        status: pending
+        retryAfterMs: 750
+    Ready:
+      summary: Можно буферизовать звук
+      value:
+        preparationId: prep_42
+        track:
+          trackId: tidal
+          title: Tidal Forms
+          artist: Neri
+          kind: mix
+          liked: false
+          defaultSourceId: yt_tidal
+          sources:
+            - { sourceId: yt_tidal, provider: youtube, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: true }
+            - { sourceId: sc_tidal, provider: soundcloud, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: false }
+        sourceId: yt_tidal
+        selectionMode: manual
+        expiresAt: '2026-12-12T13:47:00Z'
+        status: ready
+        media:
+          url: https://musx.example/api/media/audio_42?ticket=demo
+          expiresAt: '2026-12-12T15:42:00Z'
+          contentType: audio/mp4
+          quality: high
+          sizeBytes: 94440000
+    Failed:
+      summary: Ручной выбор YouTube, можно повторить или выбрать SoundCloud
+      value:
+        preparationId: prep_42
+        track:
+          trackId: tidal
+          title: Tidal Forms
+          artist: Neri
+          kind: mix
+          liked: false
+          defaultSourceId: yt_tidal
+          sources:
+            - { sourceId: yt_tidal, provider: youtube, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: true }
+            - { sourceId: sc_tidal, provider: soundcloud, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: false }
+        sourceId: yt_tidal
+        selectionMode: manual
+        expiresAt: '2026-12-12T13:47:00Z'
+        status: failed
+        problem: { status: 503, code: provider_unavailable, title: YouTube не отвечает }
+    Activate:
+      summary: Переключиться на готовый сет
+      value: { preparationId: prep_42 }
+    EmptyQueue:
+      summary: Первый вход
+      value: { revision: 0, waveActive: false, upcoming: [] }
+    WaveQueue:
+      summary: Звучит сет, следующим играет добавленный вручную клип
+      value:
+        revision: 8
+        waveActive: true
+        current:
+          entryId: entry_11
+          origin: wave
+          selectionMode: manual
+          sourceId: yt_tidal
+          track:
+            trackId: tidal
+            title: Tidal Forms
+            artist: Neri
+            kind: mix
+            liked: false
+            defaultSourceId: yt_tidal
+            sources:
+              - { sourceId: yt_tidal, provider: youtube, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: true }
+              - { sourceId: sc_tidal, provider: soundcloud, kind: audio, durationMs: 4722000, introMs: 0, available: true, downloadable: false }
+        upcoming:
+          - entryId: entry_12
+            origin: manual
+            selectionMode: manual
+            sourceId: yt_signal
+            track:
+              trackId: signal
+              title: Signal Bend
+              artist: Mira Vela
+              kind: music
+              liked: true
+              defaultSourceId: sp_signal
+              sources:
+                - { sourceId: sp_signal, provider: spotify, kind: audio, durationMs: 258000, introMs: 0, available: true, downloadable: false }
+                - { sourceId: yt_signal, provider: youtube, kind: video, durationMs: 286000, introMs: 28000, available: true, downloadable: false }
+    EnqueueNext:
+      summary: Поставить клип следующим
+      value: { trackId: signal, sourceId: yt_signal, placement: next }
+    StaleQueue:
+      summary: Другое устройство изменило очередь
+      value: { status: 409, code: queue_changed, title: Обновите очередь }
+    TwoAlbums:
+      summary: Два альбома одним нажатием
+      value: { trackId: signal, albumIds: [road, night] }
+    Started:
+      summary: Зазвучал сет
+      value: { sample: 0, trackId: tidal, sourceId: yt_tidal, startedAt: '2026-12-12T13:42:00Z', positionMs: 0, listenedMs: 0 }
+    AfterSeek:
+      summary: Перемотали на 1 ч 06 мин 12 с, прослушали только 30 секунд
+      value: { sample: 1, trackId: tidal, sourceId: yt_tidal, startedAt: '2026-12-12T13:42:00Z', positionMs: 3972000, listenedMs: 30000 }

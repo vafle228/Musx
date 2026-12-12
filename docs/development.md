@@ -48,6 +48,8 @@ npm --prefix desktop run dev
 
 ## Контракт HTTP API
 
+Для проектирования используем [черновик OpenAPI](contracts/openapi.draft.yaml) и [блок-схемы сценариев](contracts/README.md). В [openapi.json](contracts/openapi.json) попадают только реализованные операции.
+
 После изменения API запустите его на порту 8081 и обновите снимок документа по адресу `/openapi/v1.json`. В PowerShell команда — `curl.exe -fsS http://localhost:8081/openapi/v1.json -o docs/contracts/openapi.json`. В Linux используйте `curl`. CI сравнивает содержимое JSON со снимком, который отдаёт собранный контейнер.
 
 ## Развёртывание релиза
