@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="390" height="194" viewBox="0 0 390 194">
+  <defs>
+    <clipPath id="clip0">
+      <rect width="390" height="194"/>
+    </clipPath>
+    <linearGradient id="grad1" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFC49C"/>
+      <stop offset="28%" stop-color="#FAABDC"/>
+      <stop offset="61%" stop-color="#B39BFF"/>
+      <stop offset="100%" stop-color="#61EAD1"/>
+    </linearGradient>
+    <linearGradient id="grad2" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#5FE8D9"/>
+      <stop offset="18%" stop-color="#81CBFF"/>
+      <stop offset="47%" stop-color="#FBDBFE"/>
+      <stop offset="81%" stop-color="#FCB2D7"/>
+      <stop offset="100%" stop-color="#FF9E71"/>
+    </linearGradient>
+    <linearGradient id="grad3" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFC09A"/>
+      <stop offset="23%" stop-color="#D0A1F7"/>
+      <stop offset="47%" stop-color="#E9DEFF"/>
+      <stop offset="74%" stop-color="#BCACFF"/>
+      <stop offset="100%" stop-color="#9A8AFF"/>
+    </linearGradient>
+    <linearGradient id="grad4" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#A682F7"/>
+      <stop offset="31%" stop-color="#FFF8EF"/>
+      <stop offset="55%" stop-color="#FDF1F7"/>
+      <stop offset="67%" stop-color="#FFF8EF"/>
+      <stop offset="100%" stop-color="#86E2EC"/>
+    </linearGradient>
+    <filter id="fx5" x="-17.34" y="-17.34" width="346.68" height="102.68" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="fx5_shape1"/>
+      <feGaussianBlur in="fx5_shape1" stdDeviation="8.67" result="fx5_layerBlur2"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#clip0)">
+    <g opacity="0.65">
+      <path d="M-2.71 31.04C67.71 182.36 97.5 -52.77 199.88 82.64C302.26 218.05 345.58 48.5 392.71 43.46L392.71 123.77C335.83 93.51 282.75 203.31 193.65 104.76C104.55 6.21 95.06 152.1 -2.71 75.27L-2.71 31.04Z" fill="url(#grad1)"/>
+    </g>
+    <g opacity="0.79">
+      <path d="M-2.71 117.56C61.48 190.12 96.15 48.11 188.77 79.15C257.56 108.64 304.42 203.31 392.71 45.4L392.71 110.58C329.6 180.03 267.04 125.71 178.75 105.92C113.75 90.4 88.29 187.02 -2.71 147.83L-2.71 117.56Z" fill="url(#grad2)"/>
+    </g>
+    <g opacity="0.92">
+      <path d="M-2.71 48.11C87.75 222.71 136.77 40.74 215.31 71.39C294.94 98.55 343.69 -13.97 392.71 23.67L392.71 105.54C339.63 34.53 299.54 142.01 212.87 107.48C132.44 62.47 67.44 211.85 -2.71 98.55L-2.71 48.11Z" fill="url(#grad3)"/>
+    </g>
+    <g opacity="0.63">
+      <path d="M-2.71 81.48C57.42 192.06 118.62 64.8 188.77 75.27C281.67 86.52 320.94 153.65 392.71 59.75L392.71 79.93C312.54 159.86 273.54 90.79 188.23 76.05C123.77 69.06 56.33 204.48 -2.71 128.04L-2.71 81.48Z" fill="url(#grad4)"/>
+    </g>
+    <path d="M-2.17 59.75C79.08 217.28 121.06 18.62 189.04 77.21C269.21 121.06 301.44 144.72 392.17 34.92" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 65.18C79.08 213.4 121.06 26 189.04 79.54C269.21 123.77 301.44 133.86 392.17 43.46" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 70.62C79.08 209.52 121.06 33.37 189.04 81.87C269.21 126.49 301.44 123 392.17 51.99" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 76.05C79.08 205.64 121.06 40.74 189.04 84.2C269.21 129.2 301.44 112.13 392.17 60.53" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 81.48C79.08 201.76 121.06 48.11 189.04 86.52C269.21 131.92 301.44 101.27 392.17 69.06" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 86.91C79.08 197.88 121.06 55.48 189.04 88.85C269.21 134.64 301.44 90.4 392.17 77.6" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 92.34C79.08 194 121.06 62.86 189.04 91.18C269.21 137.35 301.44 79.54 392.17 86.14" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 97.78C79.08 190.12 121.06 70.23 189.04 93.51C269.21 140.07 301.44 68.68 392.17 94.67" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 103.21C79.08 186.24 121.06 77.6 189.04 95.84C269.21 142.78 301.44 57.81 392.17 103.21" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-2.17 108.64C79.08 182.36 121.06 84.97 189.04 98.16C269.21 145.5 301.44 46.95 392.17 111.74" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <g transform="translate(39, 52.14)" filter="url(#fx5)">
+      <ellipse cx="156" cy="34" rx="156" ry="34" fill="#E8CEFF"/>
+    </g>
+  </g>
+</svg>

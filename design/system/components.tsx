@@ -1,6 +1,15 @@
 import { useRef, type ButtonHTMLAttributes, type ImgHTMLAttributes, type InputHTMLAttributes } from 'react'
 import { Icon, type IconName } from './Icon'
 
+export function WaveButton({ loading = false, disabled, className = '', ...props }:
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'type'> & { loading?: boolean }) {
+  return <button {...props} className={`mx-wave ${className}`} type="button"
+    disabled={loading || disabled} aria-busy={loading}>
+    {loading ? <span className="mx-spinner" aria-hidden="true" /> : <Icon name="play" />}
+    {loading ? 'Собираем волну…' : 'Своя волна'}
+  </button>
+}
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'quiet'
 }
@@ -41,7 +50,7 @@ export function SearchField({ className = '', label, onClear, ...props }: Search
   return <div className={`mx-search ${className}`} data-disabled={props.disabled || undefined}>
     <Icon name="search" size={16} />
     <input {...props} ref={input} type="search" aria-label={label} />
-    {onClear && props.value && <IconButton icon="close" label="Очистить поиск" disabled={props.disabled} onClick={() => {
+    {onClear && !!String(props.value ?? '') && <IconButton icon="close" label="Очистить поиск" disabled={props.disabled} onClick={() => {
       onClear()
       input.current?.focus()
     }} />}
@@ -54,54 +63,6 @@ type ArtworkProps = ImgHTMLAttributes<HTMLImageElement> & {
 
 export function Artwork({ variant = 'cover', className = '', alt = '', ...props }: ArtworkProps) {
   return <span className={`mx-artwork ${className}`} data-variant={variant}>
-    <img {...props} alt={alt} />
+    <img loading="lazy" decoding="async" {...props} alt={alt} />
   </span>
-}
-
-export type TrackSummary = {
-  title: string
-  artist: string
-  cover: string
-  duration: string
-  kind?: string
-  source?: { name: string; icon?: IconName }
-}
-
-type TrackRowProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-busy' | 'aria-current' | 'children' | 'type'> & {
-  track: TrackSummary
-  state?: 'idle' | 'playing' | 'loading' | 'error'
-  compact?: boolean
-}
-
-const trackAction = {
-  idle: 'Включить',
-  playing: 'Раскрыть обложку',
-  loading: 'Загружается',
-  error: 'Повторить загрузку',
-} as const
-
-export function TrackRow({ track, state = 'idle', compact = false, className = '', ...props }: TrackRowProps) {
-  return <button
-    aria-label={`${trackAction[state]} ${track.title}, ${track.artist}`}
-    {...props}
-    className={`mx-track ${className}`}
-    type="button"
-    data-state={state}
-    aria-current={state === 'playing' || undefined}
-    aria-busy={state === 'loading' || undefined}
-  >
-    <Artwork src={track.cover} />
-    <span className="mx-track-copy">
-      <strong>{track.title}</strong>
-      <small>{track.artist}{track.kind && <> · {track.kind}</>}</small>
-    </span>
-    {!compact && track.source && <span className="mx-track-source">
-      {track.source.icon && <Icon name={track.source.icon} size={16} />}
-      {track.source.name}
-    </span>}
-    <span className="mx-track-time">{track.duration}</span>
-    {state === 'playing' && <Icon name="levels" size={16} />}
-    {state === 'loading' && <span className="mx-spinner" aria-hidden="true" />}
-    {state === 'error' && <Icon name="warning" size={16} />}
-  </button>
 }

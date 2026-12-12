@@ -1,3 +1,6 @@
 export { Icon, type IconName } from './Icon'
-export { Artwork, Button, FilterChip, IconButton, SearchField, TrackRow, type TrackSummary } from './components'
-export { PlaybackControls, PlaybackNotice, SeekBar, formatMediaTime } from './playback'
+export { MusXLogo, SourceMark, type SourceName } from './Brand'
+export { Artwork, Button, FilterChip, IconButton, SearchField, WaveButton } from './components'
+export { TrackRow, type TrackSummary } from './TrackRow'
+export { MiniPlayer, PlaybackControls, PlaybackNotice, SeekBar, formatMediaTime } from './playback'
+export { Appearance, SegmentedControl, Switch, type AppearanceValue } from './settings'

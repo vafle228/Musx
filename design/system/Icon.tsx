@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react'
+import { SourceMark } from './Brand'
 
 const paths = {
+  heart: <path d="M12 20.5 3.6 12C-1.5 6.2 6.7-.5 12 5.8 17.3-.5 25.5 6.2 20.4 12Z" />,
+  more: <g fill="currentColor" stroke="none"><circle cx="4" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="20" cy="12" r="2" /></g>,
+  check: <path d="m4 13 5 5L20 6" />,
   less: <><circle cx="12" cy="12" r="8.5" /><path d="M8 12h8" /></>,
   undo: <><path d="m9 4-5 5 5 5M5 9h9a6 6 0 0 1 0 12h-2" /></>,
   warning: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3v.2" /></>,
@@ -15,11 +19,11 @@ const paths = {
   queue: <><path d="M3 6h17M3 12h10M3 18h7" /><path d="m16 13 5 3.5-5 3.5z" fill="currentColor" strokeWidth="1" /></>,
   radio: <><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><path d="M8.6 8.4a5 5 0 0 0 0 7.2m6.8-7.2a5 5 0 0 1 0 7.2M5.6 5.4a9.2 9.2 0 0 0 0 13.2M18.4 5.4a9.2 9.2 0 0 1 0 13.2" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
-  youtube: <><rect x="1" y="4.5" rx="4" width="22" height="15" fill="currentColor" stroke="none" /><path d="m10 8.5 6 3.5-6 3.5z" fill="var(--yt-cutout, #18191e)" stroke="none" /></>,
 } satisfies Record<string, ReactNode>
 
-export type IconName = keyof typeof paths
+export type IconName = keyof typeof paths | 'youtube'
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  if (name === 'youtube') return <SourceMark name="YouTube" size={size} />
   return <svg className="mx-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
