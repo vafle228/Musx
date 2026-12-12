@@ -1,5 +1,7 @@
 # Запуск и проверки
 
+Для серверной разработки см. [организацию C#-кода, тестов и саморевью](backend-style.md).
+
 Команды выполняются из корня репозитория, если не указан другой каталог.
 
 ## Локальный запуск через Docker
@@ -24,6 +26,14 @@ dotnet test backend/Musx.slnx
 dotnet run --project backend/src/Musx.Api -- --migrate
 dotnet run --project backend/src/Musx.Api -- --urls http://localhost:8081
 ```
+
+Для выборочной проверки запустите одну из команд.
+
+| Что проверяем | Команда |
+| --- | --- |
+| Правила предметной области | `dotnet test backend/tests/Musx.Core.Tests` |
+| Адаптер YouTube, MP4 и настройки подключения | `dotnet test backend/tests/Musx.Infrastructure.Tests` |
+| HTTP API с подменой внешнего источника | `dotnet test backend/tests/Musx.Api.IntegrationTests` |
 
 **Веб.** Требуется Node.js 24 с npm. Для разработки с Vite и запуска компонентных тестов используйте команды ниже.
 
