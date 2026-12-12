@@ -70,6 +70,7 @@
 }
 .cover {
   width: min(100%, max(250px, 61dvh));
+  background: var(--cover) center / cover;
   justify-self: center;
   box-shadow: 0 18px 52px #0005;
   border-radius: var(--mx-radius-field);

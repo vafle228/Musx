@@ -77,7 +77,13 @@ main:focus { outline: none; }
   -webkit-backdrop-filter: var(--mx-panel-blur);
   backdrop-filter: var(--mx-panel-blur);
 }
-.track { min-width: 0; position: relative; }
+.track { min-width: 0; position: relative; container: track / inline-size; }
+/* В широком списке оставляем место под часы и индикатор даже у коротких песен. */
+@container track (min-width: 541px) {
+  .track .mx-track {
+    grid-template-columns: var(--mx-track-art) minmax(0, 1fr) 11rem 8ch 24px var(--mx-target);
+  }
+}
 .app .mx-track-artist { min-width: 0; }
 .app .mx-track[data-state="playing"] { background: transparent; }
 .app .mx-track:has(.mx-track-hit:enabled:hover) { background: var(--mx-hover); }

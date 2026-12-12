@@ -15,15 +15,17 @@ function song(title: string, artist: string, album: string, cover: string, secon
     source: { name: source }, sources: [source, ...alternatives] }
 }
 
-export type Song = ReturnType<typeof song> & { videoId?: string }
+export type Song = ReturnType<typeof song> & { videoId?: string; largeCover?: string }
 
 export function songKey(song: Song) {
   return song.videoId ?? song.title
 }
 
 function video(videoId: string, title = videoId, channel = 'YouTube', seconds = 0): Song {
-  const cover = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
-  return { ...song(title, channel, '', cover, seconds, 'YouTube'), videoId,
+  // У hqdefault (4:3) полосы уже встроены в картинку. Обе версии ниже широкоформатные.
+  const base = `https://i.ytimg.com/vi/${videoId}`
+  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), videoId,
+    largeCover: `${base}/maxresdefault.jpg`,
     duration: seconds ? formatMediaTime(seconds) : '—' }
 }
 
