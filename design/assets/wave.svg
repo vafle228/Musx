@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="324" viewBox="0 0 1440 324">
+  <defs>
+    <clipPath id="clip0">
+      <rect width="1440" height="324"/>
+    </clipPath>
+    <linearGradient id="grad1" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFC49C"/>
+      <stop offset="28%" stop-color="#FAABDC"/>
+      <stop offset="61%" stop-color="#B39BFF"/>
+      <stop offset="100%" stop-color="#61EAD1"/>
+    </linearGradient>
+    <linearGradient id="grad2" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#5FE8D9"/>
+      <stop offset="18%" stop-color="#81CBFF"/>
+      <stop offset="47%" stop-color="#FBDBFE"/>
+      <stop offset="81%" stop-color="#FCB2D7"/>
+      <stop offset="100%" stop-color="#FF9E71"/>
+    </linearGradient>
+    <linearGradient id="grad3" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFC09A"/>
+      <stop offset="23%" stop-color="#D0A1F7"/>
+      <stop offset="47%" stop-color="#E9DEFF"/>
+      <stop offset="74%" stop-color="#BCACFF"/>
+      <stop offset="100%" stop-color="#9A8AFF"/>
+    </linearGradient>
+    <linearGradient id="grad4" x1="0" y1="0.5" x2="1" y2="0.5" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#A682F7"/>
+      <stop offset="31%" stop-color="#FFF8EF"/>
+      <stop offset="55%" stop-color="#FDF1F7"/>
+      <stop offset="67%" stop-color="#FFF8EF"/>
+      <stop offset="100%" stop-color="#86E2EC"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#clip0)">
+    <g opacity="0.65">
+      <path d="M-10 51.84C250 304.56 360 -88.13 738 138.02C1116 364.17 1276 81 1450 72.58L1450 206.71C1240 156.17 1044 339.55 715 174.96C386 10.37 351 254.02 -10 125.71L-10 51.84Z" fill="url(#grad1)"/>
+    </g>
+    <g opacity="0.79">
+      <path d="M-10 196.34C227 317.52 355 80.35 697 132.19C951 181.44 1124 339.55 1450 75.82L1450 184.68C1217 300.67 986 209.95 660 176.9C420 150.98 326 312.34 -10 246.89L-10 196.34Z" fill="url(#grad2)"/>
+    </g>
+    <g opacity="0.92">
+      <path d="M-10 80.35C324 371.95 505 68.04 795 119.23C1089 164.59 1269 -23.33 1450 39.53L1450 176.26C1254 57.67 1106 237.17 786 179.5C489 104.33 249 353.81 -10 164.59L-10 80.35Z" fill="url(#grad3)"/>
+    </g>
+    <g opacity="0.63">
+      <path d="M-10 136.08C212 320.76 438 108.22 697 125.71C1040 144.5 1185 256.61 1450 99.79L1450 133.49C1154 266.98 1010 151.63 695 127.01C457 115.34 208 341.5 -10 213.84L-10 136.08Z" fill="url(#grad4)"/>
+    </g>
+    <path d="M-8 99.79C292 362.88 447 31.1 698 128.95C994 202.18 1113 241.7 1448 58.32" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 108.86C292 356.4 447 43.42 698 132.84C994 206.71 1113 223.56 1448 72.58" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 117.94C292 349.92 447 55.73 698 136.73C994 211.25 1113 205.42 1448 86.83" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 127.01C292 343.44 447 68.04 698 140.62C994 215.78 1113 187.27 1448 101.09" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 136.08C292 336.96 447 80.35 698 144.5C994 220.32 1113 169.13 1448 115.34" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 145.15C292 330.48 447 92.66 698 148.39C994 224.86 1113 150.98 1448 129.6" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 154.22C292 324 447 104.98 698 152.28C994 229.39 1113 132.84 1448 143.86" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 163.3C292 317.52 447 117.29 698 156.17C994 233.93 1113 114.7 1448 158.11" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 172.37C292 311.04 447 129.6 698 160.06C994 238.46 1113 96.55 1448 172.37" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+    <path d="M-8 181.44C292 304.56 447 141.91 698 163.94C994 243 1113 78.41 1448 186.62" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-opacity="0.4"/>
+  </g>
+</svg>

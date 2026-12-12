@@ -1,27 +1,30 @@
 @import '@fontsource-variable/inter';
 
-:where(.mx-theme) {
-  color-scheme: dark;
-
-  --mx-canvas: #101014;
-  --mx-surface: #1c1c22;
-  --mx-raised: #24222e;
-  --mx-hover: #2e2a38;
-  --mx-selected: #493344;
-  --mx-text: #f4f1f3;
-  --mx-muted: #aaa8b3;
-  --mx-disabled: #85818e;
-  --mx-line: #302f38;
-  --mx-border: #6c6777;
-  --mx-wave: #ff9ac2;
-  --mx-wave-hover: #ffb2d1;
-  --mx-wave-ink: #2c1120;
-  --mx-player: #ffdab9;
-  --mx-player-hover: #ffe7d1;
-  --mx-player-ink: #241621;
-  --mx-danger: #ffadaf;
-  --mx-danger-surface: #392731;
-
+/* MusX.fig · MusX · Стекло. Светлая → Тёмная. */
+.mx-theme {
+  color-scheme: light dark;
+  --mx-canvas: light-dark(#f5f2fa, #181321);
+  --mx-surface: light-dark(#fffcff, #241d30);
+  --mx-raised: light-dark(#f0ebf7, #302639);
+  --mx-hover: light-dark(#e7dff3, #40324f);
+  --mx-selected: light-dark(#e4d9fd, #47355f);
+  --mx-text: light-dark(#251a35, #f8f3ff);
+  --mx-muted: light-dark(#65576f, #c8bcd6);
+  --mx-disabled: light-dark(#716879, #ab9eb9);
+  --mx-line: light-dark(#d9d1e2, #43354f);
+  --mx-border: light-dark(#887a96, #8e7d9f);
+  --mx-wave: light-dark(#6339ba, #c8acff);
+  --mx-wave-hover: light-dark(#502aa1, #d7c3ff);
+  --mx-wave-pressed: light-dark(#46218b, #b99bef);
+  --mx-wave-ink: light-dark(#ffffff, #2b174c);
+  --mx-player: #ffd7b4;
+  --mx-player-hover: light-dark(#ffcca0, #ffe3c9);
+  --mx-player-ink: #3c2334;
+  --mx-focus: light-dark(#5127a5, #e0cfff);
+  --mx-glass: light-dark(#faf7feb0, #211f2b9e);
+  --mx-glass-edge: light-dark(#ffffff72, #ede5fc3b);
+  --mx-danger: light-dark(#9c384d, #ffb6c3);
+  --mx-danger-surface: light-dark(#ffebef, #482531);
   --mx-space-1: 4px;
   --mx-space-2: 8px;
   --mx-space-3: 12px;
@@ -31,43 +34,108 @@
   --mx-space-8: 32px;
   --mx-space-12: 48px;
   --mx-space-16: 64px;
-
-  --mx-radius-art: 5px;
-  --mx-radius-field: 8px;
-  --mx-radius-card: 12px;
-  --mx-radius-panel: 16px;
+  --mx-radius-art: 8px;
+  --mx-radius-field: 14px;
+  --mx-radius-card: 20px;
+  --mx-radius-panel: 28px;
   --mx-radius-round: 999px;
-
   --mx-target: 44px;
   --mx-transport: 48px;
-  --mx-icon: 20px;
-  --mx-icon-small: 16px;
-  --mx-content-max: 1280px;
-
-  --mx-font-ui: "Inter Variable", Inter, "Segoe UI", Arial, sans-serif;
-  --mx-font-editorial: Georgia, "Times New Roman", serif;
-  --mx-type-display: 64px;
+  --mx-glass-blur: 7px;
+  --mx-glass-stroke: 1px;
+  --mx-type-display: 52px;
   --mx-type-title: 32px;
-  --mx-type-heading: 24px;
+  --mx-type-heading: 22px;
   --mx-type-body: 16px;
   --mx-type-label: 14px;
   --mx-type-caption: 12px;
+  --mx-glass-clear: light-dark(#fefcff5e, #211e2c70);
+  --mx-glass-ink: light-dark(#21172c, #fcfaff);
+  --mx-glass-muted: light-dark(#43334a, #dad2e5);
+  --mx-glass-wave: light-dark(#5423a6c2, #854ae5a7);
+  --mx-glass-wave-hover: light-dark(#4f20a2cd, #935bf0b2);
+  --mx-glass-wave-pressed: light-dark(#421b8acd, #713dcaa8);
+  --mx-glass-shadow: light-dark(#281a3c2c, #0d091a50);
+  --mx-glass-reflection: light-dark(#ffffffa1, #f4efff72);
+  --mx-glass-clear-blur: 2px;
+  --mx-glass-active: light-dark(#f3e5ff75, #c9adff46);
+  --mx-glass-active-ink: light-dark(#48277d, #f1e6ff);
+  --mx-player-glaze: #ffd7b4ce;
+  --mx-glass-wave-ink: light-dark(#ffffff, #fcf9ff);
+  --mx-player-progress: light-dark(#8a4c27, #ffd2a9);
+  --mx-source-spotify: light-dark(#16883f, #1ed760);
+  --mx-source-soundcloud: light-dark(#d84900, #ff7337);
+  --mx-source-youtube: #ff0033;
+  --mx-source-yandex: #ffee00;
+  --mx-brand-needle: #e76534;
+  --mx-wave-label: #291c3e;
+  --mx-accent-peach: light-dark(#a33d1c, #ffa989);
+  --mx-accent-pink: light-dark(#9d285f, #f7a4c6);
+  --mx-accent-mint: light-dark(#086761, #92ddd5);
+  --mx-accent-blue: light-dark(#3056ab, #96bfff);
+  --mx-track-art: 46px;
+  --mx-track-height: 65px;
+  --mx-mini-height: 62px;
+  --mx-mini-art: 42px;
+  --mx-type-track: 17px;
+  --mx-type-meta: 13px;
+  --mx-type-wave: 62px;
+  --mx-type-wave-compact: 34px;
+
+  --mx-icon: 20px;
+  --mx-icon-small: 16px;
+  --mx-content-max: 1296px;
+  --mx-font-ui: "Inter Variable", Inter, "Segoe UI", Arial, sans-serif;
+  --mx-font-editorial: Georgia, "Times New Roman", serif;
   --mx-line-display: 1;
   --mx-line-heading: 1.15;
   --mx-line-body: 1.4;
   --mx-weight-regular: 400;
   --mx-weight-medium: 600;
   --mx-weight-bold: 700;
-}
-
-:where(.mx-theme, .mx-theme [data-musx-accent="wave"]) {
   --mx-accent: var(--mx-wave);
   --mx-accent-hover: var(--mx-wave-hover);
+  --mx-accent-pressed: var(--mx-wave-pressed);
   --mx-on-accent: var(--mx-wave-ink);
+  --mx-panel: var(--mx-surface);
+  --mx-panel-line: var(--mx-line);
+  --mx-panel-radius: var(--mx-radius-field);
+  --mx-panel-blur: none;
+  --mx-panel-shadow: none;
 }
 
-:where(.mx-theme[data-musx-accent="player"], .mx-theme [data-musx-accent="player"]) {
+.mx-theme[data-musx-theme="light"] { color-scheme: light; }
+.mx-theme[data-musx-theme="dark"] { color-scheme: dark; }
+
+.mx-theme[data-musx-accent="peach"] { --mx-accent: var(--mx-accent-peach); }
+.mx-theme[data-musx-accent="pink"] { --mx-accent: var(--mx-accent-pink); }
+.mx-theme[data-musx-accent="mint"] { --mx-accent: var(--mx-accent-mint); }
+.mx-theme[data-musx-accent="blue"] { --mx-accent: var(--mx-accent-blue); }
+.mx-theme[data-musx-accent]:not([data-musx-accent="wave"], [data-musx-accent="player"]) {
+  --mx-accent-hover: color-mix(in srgb, var(--mx-accent) 90%, var(--mx-text));
+  --mx-accent-pressed: color-mix(in srgb, var(--mx-accent) 80%, var(--mx-text));
+}
+.mx-theme[data-musx-accent="player"], .mx-theme [data-musx-accent="player"] {
   --mx-accent: var(--mx-player);
-  --mx-accent-hover: var(--mx-player-hover);
   --mx-on-accent: var(--mx-player-ink);
+  --mx-accent-hover: var(--mx-player-hover);
+  --mx-accent-pressed: var(--mx-player);
+}
+
+/* Непрозрачные панели остаются запасным вариантом без поддержки размытия. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .mx-theme[data-musx-material="glass"],
+  .mx-theme:is([data-musx-platform="ios"], [data-musx-platform="macos"]):not([data-musx-material="solid"]) {
+    --mx-panel: color-mix(in srgb, var(--mx-glass) 50%, var(--mx-surface));
+    --mx-panel-line: var(--mx-glass-reflection);
+    --mx-panel-radius: var(--mx-radius-round);
+    --mx-panel-blur: blur(var(--mx-glass-blur));
+    --mx-panel-shadow: 0 5px 16px var(--mx-glass-shadow);
+
+    @media (prefers-reduced-transparency: reduce) {
+      --mx-panel: var(--mx-surface);
+      --mx-panel-line: var(--mx-line);
+      --mx-panel-blur: none;
+    }
+  }
 }
