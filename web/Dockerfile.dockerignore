@@ -1,0 +1,11 @@
+**
+!web/package*.json
+!web/.npmrc
+!web/nginx.conf
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src/**
+!design/package.json
+!design/assets/**
+!design/system/**

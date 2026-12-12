@@ -8,7 +8,9 @@ services:
   migrate:
     pull_policy: never
   web:
-    build: ./web
+    build:
+      context: .
+      dockerfile: web/Dockerfile
   postgres:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

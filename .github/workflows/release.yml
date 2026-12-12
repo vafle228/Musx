@@ -28,7 +28,7 @@ jobs:
             context: backend
             file: backend/src/Musx.Api/Dockerfile
           - service: web
-            context: web
+            context: .
             file: web/Dockerfile
     steps:
       - uses: actions/checkout@v4
