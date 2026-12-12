@@ -15,7 +15,38 @@ function song(title: string, artist: string, album: string, cover: string, secon
     source: { name: source }, sources: [source, ...alternatives] }
 }
 
-export type Song = ReturnType<typeof song>
+export type Song = ReturnType<typeof song> & { videoId?: string; largeCover?: string }
+
+export function songKey(song: Song) {
+  return song.videoId ?? song.title
+}
+
+function video(videoId: string, title = videoId, channel = 'YouTube', seconds = 0): Song {
+  // У hqdefault (4:3) полосы уже встроены в картинку. Обе версии ниже широкоформатные.
+  const base = `https://i.ytimg.com/vi/${videoId}`
+  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), videoId,
+    largeCover: `${base}/maxresdefault.jpg`,
+    duration: seconds ? formatMediaTime(seconds) : '—' }
+}
+
+export const youtube = [
+  video('11aucq-07hU', 'Ёлка, Династия, Хлопушки (мэшап)', 'dayblo', 159),
+  video('jPQ2TD7DK1w', 'Timeflies - Undress Rehearsal (Audio)', 'TImeflies4850', 215),
+  video('OWDcn7hl16A', "Aiobahn +81 feat. DEMONDICE - DEMON'S SHOT (Official MV) [Theme for PUKEY GODDESS SHOT TRICK]", 'Aiobahn', 262),
+  video('e1xCOsgWG0M', 'DECO*27 - ヴァンパイア feat. 初音ミク', 'DECO*27', 180),
+  video('q89Eze8hYSE', "[FMV] Mili - world.execute(me); designed and rendered by Claude's code", 'HuJK', 212),
+  video('uhC9fC6YXfk', 'Energized Gaming Music 2026', 'Freeme Music', 9660),
+]
+
+function fromLink(query: string) {
+  let url: URL
+  try { url = new URL(query) } catch { return [] }
+  const host = url.hostname.replace(/^(www|m|music)\./, '')
+  const id = host === 'youtu.be' ? url.pathname.slice(1)
+    : host === 'youtube.com' && url.pathname === '/watch' ? url.searchParams.get('v') : null
+  if (!id || !/^[\w-]{11}$/.test(id)) return []
+  return [youtube.find(song => song.videoId === id) ?? video(id)]
+}
 
 // Демо-каталог. Порядок записей задаёт стартовую волну без истории.
 const signalBend = song('Signal Bend', 'Mira Vela', 'Resonance', signal, 258, 'Spotify', 'YouTube', 'Яндекс Музыка', 'SoundCloud')
@@ -43,9 +74,10 @@ export const moods = [
   { title: 'В дорогу', genre: 'Поп и рок', cover: road, first: backToBlue },
 ]
 
-export function findTracks(query: string) {
+export function findTracks(query: string): Song[] {
   const term = query.trim().toLowerCase()
-  return catalog.filter(t => [t.title, t.artist, t.album].some(s => s.toLowerCase().includes(term)))
+  if (/^https?:/.test(term)) return fromLink(query.trim())
+  return [...youtube, ...catalog].filter(t => [t.title, t.artist, t.album].some(s => s.toLowerCase().includes(term)))
 }
 
 export function trackCount(count: number) {

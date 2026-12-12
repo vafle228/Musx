@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Musx.Api.IntegrationTests/Musx.Api.IntegrationTests.csproj" />
     <Project Path="tests/Musx.Core.Tests/Musx.Core.Tests.csproj" />
+    <Project Path="tests/Musx.Infrastructure.Tests/Musx.Infrastructure.Tests.csproj" />
   </Folder>
 </Solution>

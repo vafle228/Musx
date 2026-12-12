@@ -1,5 +1,7 @@
 # Запуск и проверки
 
+Для серверной разработки см. [организацию C#-кода, тестов и саморевью](backend-style.md).
+
 Команды выполняются из корня репозитория, если не указан другой каталог.
 
 ## Локальный запуск через Docker
@@ -17,13 +19,21 @@ docker compose ps -a
 
 ## Разработка без пересборки контейнеров
 
-**Сервер.** Требуется .NET SDK 10. При работе с отдельной БД укажите `ConnectionStrings__Musx` или переменные `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` в окружении процесса. Compose читает `.env` сам.
+**Сервер.** Требуется .NET SDK 10. Для YouTube вне Docker установите Node.js 24 и `yt-dlp` с [компонентами для JavaScript](https://github.com/yt-dlp/yt-dlp/wiki/EJS), например `python -m pip install "yt-dlp[default]==2026.12.6"` в виртуальном окружении. Убедитесь, что `node` и `yt-dlp` доступны в PATH у процесса API. Путь к исполняемому файлу можно указать в `YouTube__Executable`. Контейнер API уже содержит эти зависимости. При работе с отдельной БД укажите `ConnectionStrings__Musx` или переменные `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` в окружении процесса. Compose читает `.env` сам.
 
 ```sh
 dotnet test backend/Musx.slnx
 dotnet run --project backend/src/Musx.Api -- --migrate
 dotnet run --project backend/src/Musx.Api -- --urls http://localhost:8081
 ```
+
+Для выборочной проверки запустите одну из команд.
+
+| Что проверяем | Команда |
+| --- | --- |
+| Правила предметной области | `dotnet test backend/tests/Musx.Core.Tests` |
+| Адаптер YouTube, MP4 и настройки подключения | `dotnet test backend/tests/Musx.Infrastructure.Tests` |
+| HTTP API с подменой внешнего источника | `dotnet test backend/tests/Musx.Api.IntegrationTests` |
 
 **Веб.** Требуется Node.js 24 с npm. Для разработки с Vite и запуска компонентных тестов используйте команды ниже.
 
@@ -45,6 +55,10 @@ npm ci --prefix web
 npm ci --prefix desktop
 npm --prefix desktop run dev
 ```
+
+Собранный Tauri обращается к `http://127.0.0.1:8081`. Для другого сервера перед сборкой задайте `VITE_MUSX_API_URL`, например `https://musx.example/api`. В браузере и режиме разработки Tauri используется прокси `/api`. При внешнем HTTPS укажите в `.env` публичный адрес API с префиксом в `MUSX_PUBLIC_API_URL`, чтобы сервер возвращал правильные ссылки на аудио. Без Compose ту же настройку задаёт `Playback__PublicBaseUrl`. Прототип предназначен для доверенной сети. До появления аккаунтов идентификатор сеанса разделяет очереди, но не ограничивает доступ к сервису.
+
+Для проверки [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- youtube.spec.ts`. Понадобится Chrome с поддержкой AAC. Без явного включения тест пропускается, чтобы CI не зависел от YouTube.
 
 ## Контракт HTTP API
 

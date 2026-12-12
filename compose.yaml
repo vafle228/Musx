@@ -29,7 +29,9 @@ services:
 
   api:
     image: *api-image
-    environment: *database-connection
+    environment:
+      <<: *database-connection
+      Playback__PublicBaseUrl: ${MUSX_PUBLIC_API_URL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

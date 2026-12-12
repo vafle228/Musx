@@ -1,0 +1,99 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using AwesomeAssertions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Musx.Api.IntegrationTests.Fakes;
+using Musx.Api.Models.Requests;
+using Musx.Api.Models.Responses;
+using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers.YouTube.Interfaces;
+using NUnit.Framework;
+
+namespace Musx.Api.IntegrationTests.Fixtures;
+
+public abstract class PlaybackFixture
+{
+    protected const string VideoId = "11aucq-07hU";
+
+    private WebApplicationFactory<Program> application = null!;
+
+    protected HttpClient Client { get; private set; } = null!;
+    protected ConcurrencyLimiter Limiter => application.Services.GetRequiredService<ConcurrencyLimiter>();
+    protected PlaybackClock Clock { get; private set; } = null!;
+    protected FakeCdnHandler Cdn { get; private set; } = null!;
+    protected FakeYouTubeResolver Resolver { get; private set; } = null!;
+
+    [SetUp]
+    public void Start()
+    {
+        Clock = new PlaybackClock();
+        Cdn = new FakeCdnHandler();
+        Resolver = new FakeYouTubeResolver(Clock, Cdn);
+
+        application = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(ConfigureServices));
+        Client = application.CreateClient();
+        StartNewSession();
+    }
+
+    [TearDown]
+    public async Task StopAsync()
+    {
+        Client.Dispose();
+        await application.DisposeAsync();
+        Cdn.Dispose();
+    }
+
+    protected void StartNewSession()
+    {
+        var sessionId = Guid.NewGuid().ToString("N");
+        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", sessionId);
+    }
+
+    protected async Task<Preparation> PrepareAsync()
+    {
+        var request = new PrepareRequest(new Target("track", VideoId));
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<Preparation>())!;
+    }
+
+    protected Task<HttpResponseMessage> ActivateAsync(Preparation preparation, long revision) =>
+        Client.PutAsJsonAsync($"/queue/current?revision={revision}", new Activation(preparation.PreparationId));
+
+    protected async Task<Preparation> PrepareAndActivateAsync()
+    {
+        var preparation = await PrepareAsync();
+        using var response = await ActivateAsync(preparation, 0);
+        response.EnsureSuccessStatusCode();
+
+        return preparation;
+    }
+
+    protected static async Task<JsonElement> AssertProblemAsync(
+        HttpResponseMessage response,
+        HttpStatusCode status,
+        string code)
+    {
+        response.StatusCode.Should().Be(status);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("status").GetInt32().Should().Be((int)status);
+        problem.GetProperty("code").GetString().Should().Be(code);
+
+        return problem;
+    }
+
+    private void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<TimeProvider>(Clock);
+        services.AddSingleton<IYouTubeResolver>(Resolver);
+        services.AddHttpClient(YouTubeAudioClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Cdn);
+    }
+}

@@ -1,0 +1,77 @@
+using System.Net.Mime;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Musx.Api.Filters;
+using Musx.Api.Models.Requests;
+using Musx.Api.Models.Responses;
+using Musx.Api.OpenApi;
+using Musx.Api.Services;
+using Musx.Api.Settings;
+using static Microsoft.AspNetCore.Http.StatusCodes;
+
+namespace Musx.Api.Controllers;
+
+[ApiController]
+[Route("preparations")]
+[Tags("Playback")]
+[ServiceFilter<PlayerSession>]
+[ProducesProblem(Status401Unauthorized)]
+public sealed class PreparationsController : ControllerBase
+{
+    private readonly PlayerSession session;
+    private readonly PreparationService preparations;
+    private readonly PlaybackStore store;
+    private readonly PlaybackSettings settings;
+
+    public PreparationsController(
+        PlayerSession session,
+        PreparationService preparations,
+        PlaybackStore store,
+        IOptions<PlaybackSettings> settings)
+    {
+        this.session = session;
+        this.preparations = preparations;
+        this.store = store;
+        this.settings = settings.Value;
+    }
+
+    [HttpPost(Name = "PrepareAudio")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [EndpointSummary("Подготовить звук по идентификатору видео YouTube")]
+    [ProducesResponseType<Preparation>(Status201Created, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status422UnprocessableEntity)]
+    [ProducesProblem(Status503ServiceUnavailable)]
+    public async Task<ActionResult<Preparation>> PrepareAudioAsync(
+        [FromBody] PrepareRequest request,
+        CancellationToken cancellationToken)
+    {
+        var baseUrl = GetPublicBaseUrl();
+        var preparation = await preparations.PrepareAsync(session.Id, baseUrl, request, cancellationToken);
+
+        return Created($"{baseUrl}/preparations/{preparation.PreparationId}", preparation);
+    }
+
+    [HttpDelete("{preparationId}", Name = "CancelPreparation")]
+    [EndpointSummary("Отменить подготовку и отозвать ссылку")]
+    [ProducesResponseType(Status204NoContent)]
+    [ProducesProblem(Status404NotFound)]
+    [ProducesProblem(Status409Conflict)]
+    [ProducesProblem(Status410Gone)]
+    public IActionResult CancelPreparation([FromRoute] string preparationId)
+    {
+        store.Cancel(session.Id, preparationId);
+
+        return NoContent();
+    }
+
+    private string GetPublicBaseUrl()
+    {
+        if (!string.IsNullOrEmpty(settings.PublicBaseUrl))
+            return settings.PublicBaseUrl.TrimEnd('/');
+
+        var prefix = Request.Headers["X-Forwarded-Prefix"] == "/api" ? "/api" : "";
+
+        return $"{Request.Scheme}://{Request.Host}{Request.PathBase}{prefix}";
+    }
+}

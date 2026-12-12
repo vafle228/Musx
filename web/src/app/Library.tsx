@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Artwork, Button, Icon, IconButton, SearchField } from '@musx/design'
-import { albums, chart, findTracks, today, trackCount } from './catalog'
+import { albums, chart, findTracks, songKey, today, trackCount, youtube } from './catalog'
 import { useMusic } from './music'
 import { Track } from './Track'
 
@@ -15,11 +15,18 @@ export function Search() {
       onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) player.play(matches[0]) }} />
     {query.trim() ? <>
       <h2>Результаты поиска</h2>
-      {matches.map(song => <Track key={song.title} song={song} />)}
+      {matches.map(song => <Track key={songKey(song)} song={song} />)}
       {!matches.length && <p role="status">{/^https?:/i.test(query.trim())
-        ? 'Поиск по ссылке станет доступен после подключения YouTube.'
-        : 'В демо нет совпадений. Попробуй название песни, альбома или имя исполнителя.'}</p>}
+        ? 'Вставь ссылку на видео с youtube.com или youtu.be.'
+        : 'В подборке нет совпадений. Попробуй ссылку на YouTube.'}</p>}
     </> : <>
+      <section className="youtube">
+        <div className="heading">
+          <h2>Слушать на YouTube</h2>
+          <IconButton icon="play" label="Включить подборку YouTube" emphasized onClick={() => player.startWave(youtube[0])} />
+        </div>
+        {youtube.map(song => <Track key={song.videoId} song={song} />)}
+      </section>
       <h2>Альбомы для тебя</h2>
       <div className="shelf">
         {albums.map(song => <button type="button" key={song.album} onClick={() => setQuery(song.album)}>
@@ -55,7 +62,7 @@ export function Collection() {
       <div><h2>Мне нравится</h2><small>{trackCount(player.likes.length)}</small></div>
     </div>
     {player.likes.length > 0 ? <div className="liked-list">
-      {player.likes.map(song => <Track key={song.title} song={song} />)}
+      {player.likes.map(song => <Track key={songKey(song)} song={song} />)}
     </div> : <>
       <p>Песни, которые ты отметишь сердечком, появятся здесь.</p>
       <Button variant="secondary" onClick={() => go('search')}><Icon name="search" />Найти трек</Button>
@@ -74,7 +81,7 @@ export function History({ back }: { back: () => void }) {
       <h2>За этот сеанс</h2>
       {player.history.map(({ song, source, time }, index) => <div className="history-row" key={player.history.length - index}>
         <time dateTime={new Date(time).toISOString()}>{clock.format(time)}</time>
-        <Track song={song} source={source} active={index === 0} />
+        <Track song={song} source={source} active={index === 0 && player.isCurrent(song)} />
       </div>)}
     </> : <>
       <p>Здесь появятся треки, которые ты слушал</p>

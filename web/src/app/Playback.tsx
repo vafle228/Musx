@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Artwork, Button, Icon, IconButton, MiniPlayer, PlaybackControls, SeekBar, SourceMark, TrackRow,
 } from '@musx/design'
-import { trackCount } from './catalog'
+import { trackCount, type Song } from './catalog'
 import { useMusic } from './music'
 import { Actions, SongActions } from './Track'
 import type { Entry } from './usePlayer'
@@ -15,7 +15,7 @@ export function Mini({ queueOpen, onQueue }: ToggleQueue & { queueOpen: boolean 
   return <div className="dock">
     <MiniPlayer {...player.controls} track={player.select(song)} position={player.position}
       duration={song.seconds} onSeek={player.seek} onOpen={openPlayer}
-      liked={player.likes.includes(song)} onLike={() => player.like(song)}
+      liked={player.liked(song)} onLike={() => player.like(song)}
       queueOpen={queueOpen} onQueue={onQueue} />
   </div>
 }
@@ -38,6 +38,16 @@ function Volume() {
   </div>
 }
 
+function PlayerCover({ song }: { song: Song }) {
+  const [src, setSrc] = useState(song.largeCover ?? song.cover)
+  return <Artwork className="cover" src={src} loading="eager"
+    onError={() => setSrc(song.cover)}
+    onLoad={({ currentTarget }) => {
+      // Вместо отсутствующей HD-обложки YouTube иногда возвращает заглушку 120 × 90.
+      if (currentTarget.naturalWidth <= 120) setSrc(song.cover)
+    }} />
+}
+
 export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => void; from: string }) {
   const { player } = useMusic()
   const [menu, setMenu] = useState<'more' | 'sources'>()
@@ -58,11 +68,11 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
       </div>
     </div>
     <div className="now">
-      <Artwork className="cover" src={song.cover} loading="eager" />
+      <PlayerCover key={song.cover} song={song} />
       <section className="details">
         <div className="heading">
-          <h1>{song.title}</h1>
-          <IconButton className="like" icon="heart" label="Мне нравится" aria-pressed={player.likes.includes(song)}
+          <h1 title={song.title} data-long={song.title.length > 24 || undefined}>{song.title}</h1>
+          <IconButton className="like" icon="heart" label="Мне нравится" aria-pressed={player.liked(song)}
             onClick={() => player.like(song)} />
         </div>
         <p>{song.artist}</p>

@@ -1,0 +1,37 @@
+using Musx.Api.Models.Responses;
+using static Microsoft.AspNetCore.Http.StatusCodes;
+
+namespace Musx.Api.Exceptions;
+
+internal static class ApiErrors
+{
+    public static readonly ApiError Unauthorized =
+        new(Status401Unauthorized, ApiErrorCodes.Unauthorized, "Нужен идентификатор сеанса.");
+
+    public static readonly ApiError InvalidRequest =
+        new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте параметры запроса.");
+
+    public static readonly ApiError InvalidTrack =
+        new(Status400BadRequest, ApiErrorCodes.Invalid, "Нужен идентификатор записи YouTube.");
+
+    public static readonly ApiError InvalidActivation =
+        new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте версию очереди и идентификатор подготовки.");
+
+    public static readonly ApiError InvalidSource =
+        new(Status422UnprocessableEntity, ApiErrorCodes.InvalidSource, "Источник не соответствует записи.");
+
+    public static readonly ApiError InvalidTicket =
+        new(Status401Unauthorized, ApiErrorCodes.InvalidTicket, "Ссылка недействительна или истекла.");
+
+    public static readonly ApiError InvalidRange =
+        new(Status416RangeNotSatisfiable, ApiErrorCodes.InvalidRange, "Запрошенный диапазон недоступен.");
+
+    public static readonly ApiError Busy =
+        new(Status503ServiceUnavailable, ApiErrorCodes.Busy, "Все обработчики заняты. Попробуйте чуть позже.");
+
+    public static readonly ApiError Timeout =
+        new(Status503ServiceUnavailable, ApiErrorCodes.Timeout, "YouTube не ответил вовремя.");
+
+    public static readonly ApiError Internal =
+        new(Status500InternalServerError, ApiErrorCodes.Internal, "Не удалось обработать запрос.");
+}

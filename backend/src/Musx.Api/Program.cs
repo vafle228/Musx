@@ -1,31 +1,38 @@
 using Microsoft.EntityFrameworkCore;
+using Musx.Api.Extensions;
+using Musx.Api.Middlewares;
 using Musx.Infrastructure.Persistence;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseNpgsql(PostgresConnection.FromConfiguration(builder.Configuration)));
-builder.Services.AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
+public class Program
 {
-    document.Info.Title = "MusX API";
-    document.Info.Version = "v1";
-    document.Servers?.Clear();
-    return Task.CompletedTask;
-}));
+    public static async Task Main(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
 
-var app = builder.Build();
-if (args.Contains("--migrate", StringComparer.Ordinal))
-{
-    await using var scope = app.Services.CreateAsyncScope();
-    var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await database.Database.MigrateAsync();
-    return;
+        // В строке запроса /media передаётся временный билет.
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+        builder.Services.AddApi(builder.Configuration);
+
+        await using var app = builder.Build();
+        if (args.Contains("--migrate", StringComparer.Ordinal))
+        {
+            await MigrateAsync(app.Services);
+            return;
+        }
+
+        app.UseCors();
+        app.UseMiddleware<ErrorHandlingMiddleware>();
+        app.MapControllers();
+        app.MapOpenApi();
+
+        await app.RunAsync();
+    }
+
+    private static async Task MigrateAsync(IServiceProvider services)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        await database.Database.MigrateAsync();
+    }
 }
-
-app.MapGet("/health", () => new HealthResponse("ok"))
-    .WithName("GetHealth")
-    .WithSummary("Проверить, что API отвечает");
-app.MapOpenApi();
-await app.RunAsync();
-
-public record HealthResponse(string Status);
-public partial class Program { }

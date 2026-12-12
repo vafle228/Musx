@@ -48,7 +48,7 @@ export function SongActions({ song, source, active = true, close }: TrackProps &
     <Button variant="quiet" onClick={() => enqueue(true)}><Icon name="next" />Поставить следующим</Button>
     <Button variant="quiet" onClick={() => enqueue(false)}><Icon name="queue" />В конец очереди</Button>
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
-      {player.likes.includes(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}
+      {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}
     </Button>
   </Actions>
 }
@@ -56,7 +56,7 @@ export function SongActions({ song, source, active = true, close }: TrackProps &
 export function Track({ song, source, active }: TrackProps) {
   const { player, openPlayer } = useMusic()
   const [more, setMore] = useState(false)
-  const isCurrent = active ?? player.current?.song === song
+  const isCurrent = active ?? player.isCurrent(song)
   return <div className="track" onClickCapture={event => {
     const row = event.currentTarget
     row.toggleAttribute('data-menu-below', row.getBoundingClientRect().top < 200)
