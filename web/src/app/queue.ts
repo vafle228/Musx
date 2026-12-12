@@ -1,5 +1,5 @@
 import { request } from './api'
-import type { TrackData } from './youtube'
+import type { TrackData } from './catalog'
 
 export type QueueEntry = {
   entryId: string

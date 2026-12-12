@@ -109,7 +109,7 @@ public sealed class CollectionService
         if (playlistId.HasValue)
             await RequirePlaylistAsync(userId, playlistId.Value, cancellationToken);
 
-        // Получение метаданных может потребовать запроса к YouTube. Не держим блокировку на это время.
+        // Получение метаданных может потребовать запроса к площадке. Не держим блокировку на это время.
         var track = await ResolveTrackAsync(userId, trackId, cancellationToken);
 
         return await SnapshotAsync(userId, cancellationToken, async () =>
@@ -202,7 +202,7 @@ public sealed class CollectionService
         if (activated is { Kind: not TrackKinds.Uncertain })
             return activated;
 
-        var track = catalog.Find(trackId)
+        var track = catalog.Find(new PlaybackOwner(userId), trackId)
             ?? playback.GetQueue(new PlaybackOwner(userId)).Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
         if (track is { Kind: not TrackKinds.Uncertain })
             return track;
@@ -229,11 +229,9 @@ public sealed class CollectionService
             .OrderByDescending(row => row.StartedAt).FirstOrDefaultAsync(cancellationToken);
         if (previous is not null)
             return TrackFactory.Create(trackId, previous.Title, previous.Artist,
-                TimeSpan.FromMilliseconds(previous.DurationMs), previous.Kind);
+                TimeSpan.FromMilliseconds(previous.DurationMs), previous.Kind) with { CoverUrl = previous.CoverUrl };
 
-        var lookup = new SearchRequest { Query = $"https://youtu.be/{trackId}" };
-
-        return (await search.SearchAsync(lookup, cancellationToken)).Items.Single();
+        return await search.LookupAsync(new PlaybackOwner(userId), trackId, cancellationToken);
     }
 
     private async Task<Playlist> RequirePlaylistAsync(Guid userId, Guid id, CancellationToken cancellationToken) =>

@@ -1,5 +1,5 @@
+using Musx.Infrastructure.Providers.Models;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
-using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.IntegrationTests.Fakes;
 
@@ -19,7 +19,7 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
     public Exception? Failure { get; set; }
     public Exception? FirstFailure { get; set; }
 
-    public Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken)
+    public Task<AudioStream> ResolveAsync(string videoId, CancellationToken cancellationToken)
     {
         RequestCount++;
         VideoId = videoId;
@@ -29,7 +29,7 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
         if (Failure is not null)
             throw Failure;
 
-        var audio = new YouTubeAudio(
+        var audio = new AudioStream(
             "Song",
             "Artist",
             TimeSpan.FromMinutes(cdn.LongMix ? 90 : 3),

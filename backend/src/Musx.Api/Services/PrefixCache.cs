@@ -1,6 +1,6 @@
 using Musx.Api.Exceptions;
 using Musx.Api.Models;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
 
 namespace Musx.Api.Services;
 
@@ -47,7 +47,7 @@ public sealed class PrefixCache
     }
 
     public async Task WarmAsync(
-        PlaybackOwner owner, string id, YouTubeAudioClient client, CancellationToken cancellationToken)
+        PlaybackOwner owner, string id, AudioStreamClient client, CancellationToken cancellationToken)
     {
         var reservation = store.GetPendingPreload(owner, id);
         cancellationToken.ThrowIfCancellationRequested();
@@ -105,7 +105,7 @@ public sealed class PrefixCache
     }
 
     private async Task<byte[]> ReadAsync(
-        YouTubeAudioClient client, Reservation reservation, CancellationToken cancellationToken)
+        AudioStreamClient client, Reservation reservation, CancellationToken cancellationToken)
     {
         var remaining = reservation.State.ExpiresAt - clock.GetUtcNow();
         if (remaining <= TimeSpan.Zero || reservation.Activation.Task.IsCompleted)

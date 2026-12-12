@@ -14,9 +14,11 @@ const access = () => ({ accessToken: 'token-1', expiresAt: new Date(Date.now() +
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   api.mockReset()
-  vi.stubGlobal('fetch', (path: string, init: RequestInit) => path === '/api/collection'
-    ? Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
-    : api(path, init))
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) => {
+    if (path === '/api/collection') return Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
+    if (path === '/api/connections/yandex') return Promise.resolve(Response.json({ enabled: false, connected: false }))
+    return api(path, init)
+  })
 })
 
 afterEach(() => {

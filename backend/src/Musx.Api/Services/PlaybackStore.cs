@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Caching.Memory;
 using Musx.Api.Exceptions;
+using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Responses;
 using Musx.Core.Exceptions;
@@ -13,15 +14,17 @@ public sealed class PlaybackStore
 
     private readonly IMemoryCache cache;
     private readonly TimeProvider clock;
+    private readonly YandexConnections connections;
 
     // Сериализуем изменения одной очереди, включая запись реакции в PostgreSQL.
     // Число семафоров ограничено независимо от числа гостевых сеансов. YouTube вызываем до входа.
     private readonly SemaphoreSlim[] gates = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
-    public PlaybackStore(IMemoryCache cache, TimeProvider clock)
+    public PlaybackStore(IMemoryCache cache, TimeProvider clock, YandexConnections connections)
     {
         this.cache = cache;
         this.clock = clock;
+        this.connections = connections;
     }
 
     internal PlaybackSession GetSession(PlaybackOwner owner, long? revision = null)
@@ -30,8 +33,56 @@ public sealed class PlaybackStore
         if (revision is not null && session.Queue.Revision != revision)
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
-        return session;
+        return WithoutDisconnectedSources(owner, session);
     }
+
+    public async Task DisconnectYandexAsync(Guid userId)
+    {
+        var owner = new PlaybackOwner(userId);
+        var gate = Gate(owner);
+        await gate.WaitAsync();
+        try
+        {
+            // Отзываем билеты и меняем версию вместе, чтобы старый план не вернул треки при повторном входе.
+            if (!connections.Disconnect(userId))
+                return;
+
+            var session = GetSession(owner);
+            var queue = session.Queue with { Revision = session.Queue.Revision + 1 };
+            cache.Set(owner, session with { Queue = queue, Discovery = null }, QueueLifetime);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private PlaybackSession WithoutDisconnectedSources(PlaybackOwner owner, PlaybackSession session)
+    {
+        if (owner.Guest || connections.Find(owner) is not null)
+            return session;
+
+        var queue = session.Queue;
+        if (!queue.Upcoming.Any(IsYandex) && !IsYandex(queue.Previous) && !IsYandex(queue.Current)
+            && !session.Pool.Any(track => TrackFactory.IsYandex(track.TrackId))
+            && !session.Alternatives.Any(track => TrackFactory.IsYandex(track.TrackId)))
+            return session;
+
+        return session with
+        {
+            Queue = queue with
+            {
+                Current = IsYandex(queue.Current) ? null : queue.Current,
+                Previous = IsYandex(queue.Previous) ? null : queue.Previous,
+                Upcoming = queue.Upcoming.Where(entry => !IsYandex(entry)).ToArray()
+            },
+            Pool = session.Pool.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray(),
+            Alternatives = session.Alternatives.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray(),
+            Discovery = null
+        };
+    }
+
+    private static bool IsYandex(Entry? entry) => entry is not null && TrackFactory.IsYandex(entry.Track.TrackId);
 
     public PlaybackQueue GetQueue(PlaybackOwner owner) => GetSession(owner).Queue;
 
@@ -93,7 +144,7 @@ public sealed class PlaybackStore
         try
         {
             var session = GetSession(owner, revision);
-            var next = await update(session);
+            var next = WithoutDisconnectedSources(owner, await update(session));
             var queue = next.Queue with { Revision = revision + 1 };
             cache.Set(owner, next with { Queue = queue }, QueueLifetime);
 
@@ -132,16 +183,19 @@ public sealed class PlaybackStore
     internal Reservation Open(string id, string? ticket)
     {
         var item = cache.Get<Reservation>(id);
-        if (item is null || item.Ticket != ticket || !item.State.CanPlay(clock.GetUtcNow()))
+        if (item is null || item.Ticket != ticket || !HasConnection(item) || !item.State.CanPlay(clock.GetUtcNow()))
             throw new ApiException(ApiErrors.InvalidTicket);
 
         return item;
     }
 
+    private bool HasConnection(Reservation item) =>
+        item.ConnectionId is null || item.ConnectionId == connections.Find(item.Owner)?.Id;
+
     private Reservation GetReservation(PlaybackOwner owner, string id)
     {
         var item = cache.Get<Reservation>(id);
-        if (item is null || item.Owner != owner)
+        if (item is null || item.Owner != owner || !HasConnection(item))
             throw new PlaybackException(PlaybackErrorCode.PreparationNotFound);
 
         return item;

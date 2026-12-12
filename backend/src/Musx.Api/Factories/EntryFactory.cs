@@ -1,6 +1,5 @@
 using Musx.Api.Exceptions;
 using Musx.Api.Models.Responses;
-using Musx.Infrastructure.Providers.YouTube;
 
 namespace Musx.Api.Factories;
 
@@ -8,10 +7,10 @@ internal static class EntryFactory
 {
     public static void ValidateTrack(string id, string? sourceId)
     {
-        if (!YouTubeResolver.IsValidId(id))
+        if (!TrackFactory.IsValidId(id))
             throw new ApiException(ApiErrors.InvalidTrack);
 
-        if (sourceId is not null && sourceId != TrackFactory.YouTubeSourceId(id))
+        if (sourceId is not null && sourceId != TrackFactory.SourceId(id))
             throw new ApiException(ApiErrors.InvalidSource);
     }
 

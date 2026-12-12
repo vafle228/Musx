@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Musx.Api.Filters;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
 using static Microsoft.AspNetCore.Http.StatusCodes;
 
 namespace Musx.Api.Controllers;
@@ -14,9 +14,9 @@ public sealed class PrefixController : ControllerBase
 {
     private readonly PlayerSession session;
     private readonly PrefixCache prefixes;
-    private readonly YouTubeAudioClient audioClient;
+    private readonly AudioStreamClient audioClient;
 
-    public PrefixController(PlayerSession session, PrefixCache prefixes, YouTubeAudioClient audioClient)
+    public PrefixController(PlayerSession session, PrefixCache prefixes, AudioStreamClient audioClient)
     {
         this.session = session;
         this.prefixes = prefixes;

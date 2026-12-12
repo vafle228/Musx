@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Web;
+using Musx.Infrastructure.Providers.Models;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Models;
 
@@ -19,7 +20,7 @@ public static class YouTubeAudioParser
             || line.Contains(": Private video", StringComparison.OrdinalIgnoreCase)
             || line.Contains(": Requested format is not available", StringComparison.OrdinalIgnoreCase));
 
-    public static YouTubeAudio Parse(string videoId, string json, DateTimeOffset now)
+    public static AudioStream Parse(string videoId, string json, DateTimeOffset now)
     {
         var metadata = ReadMetadata(json);
         if (metadata.Id != videoId || string.IsNullOrWhiteSpace(metadata.Title) || metadata.FileSize <= 0)
@@ -35,7 +36,7 @@ public static class YouTubeAudioParser
         var url = ParseCdnUrl(metadata.Url);
         var expiresAt = ParseExpiry(url, now);
 
-        return new YouTubeAudio(
+        return new AudioStream(
             metadata.Title,
             metadata.Artist ?? metadata.Uploader ?? "YouTube",
             TimeSpan.FromSeconds(metadata.Duration),

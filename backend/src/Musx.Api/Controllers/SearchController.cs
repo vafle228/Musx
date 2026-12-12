@@ -16,15 +16,17 @@ namespace Musx.Api.Controllers;
 public sealed class SearchController : ControllerBase
 {
     private readonly SearchService search;
+    private readonly PlayerSession session;
 
-    public SearchController(SearchService search)
+    public SearchController(SearchService search, PlayerSession session)
     {
         this.search = search;
+        this.session = session;
     }
 
     [HttpPost(Name = "Search")]
     [Consumes(MediaTypeNames.Application.Json)]
-    [EndpointSummary("Найти музыку на YouTube по тексту или открыть запись по ссылке")]
+    [EndpointSummary("Найти треки на YouTube и в подключённой Яндекс Музыке по тексту или ссылке")]
     [ProducesResponseType<SearchPage>(Status200OK, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesProblem(Status401Unauthorized)]
@@ -32,5 +34,5 @@ public sealed class SearchController : ControllerBase
     [ProducesProblem(Status429TooManyRequests)]
     [ProducesProblem(Status503ServiceUnavailable)]
     public Task<SearchPage> SearchAsync([FromBody] SearchRequest request, CancellationToken cancellationToken) =>
-        search.SearchAsync(request, cancellationToken);
+        search.SearchAsync(session.Owner, request, cancellationToken);
 }

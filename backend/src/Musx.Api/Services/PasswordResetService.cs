@@ -17,6 +17,7 @@ public sealed class PasswordResetService
     private static readonly TimeSpan RestoreTimeout = TimeSpan.FromSeconds(5);
 
     private readonly AppDbContext database;
+    private readonly PlaybackStore playback;
     private readonly IPasswordHasher<Account> hasher;
     private readonly PartitionedRateLimiter<string> limiter;
     private readonly TimeProvider clock;
@@ -25,6 +26,7 @@ public sealed class PasswordResetService
 
     public PasswordResetService(
         AppDbContext database,
+        PlaybackStore playback,
         IPasswordHasher<Account> hasher,
         [FromKeyedServices(ConfirmationLimiterKey)] PartitionedRateLimiter<string> limiter,
         TimeProvider clock,
@@ -32,6 +34,7 @@ public sealed class PasswordResetService
         IOptions<PasswordResetSettings> settings)
     {
         this.database = database;
+        this.playback = playback;
         this.hasher = hasher;
         this.limiter = limiter;
         this.clock = clock;
@@ -103,5 +106,6 @@ public sealed class PasswordResetService
             .ExecuteDeleteAsync(cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await playback.DisconnectYandexAsync(account.UserId);
     }
 }

@@ -24,7 +24,19 @@ internal static class ApiErrors
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте параметры запроса.");
 
     public static readonly ApiError InvalidLink =
-        new(Status422UnprocessableEntity, ApiErrorCodes.InvalidLink, "Вставьте ссылку на видео YouTube.");
+        new(Status422UnprocessableEntity, ApiErrorCodes.InvalidLink, "Вставьте ссылку на запись YouTube или Яндекс Музыки.");
+
+    public static readonly ApiError YandexNotConnected =
+        new(Status422UnprocessableEntity, ApiErrorCodes.InvalidSource, "Подключите Яндекс Музыку в профиле.");
+
+    public static readonly ApiError YandexUnavailable =
+        new(Status503ServiceUnavailable, ApiErrorCodes.ProviderUnavailable, "Яндекс Музыка недоступна. Проверьте подключение в профиле.");
+
+    public static readonly ApiError YandexTrackUnavailable =
+        new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "Полная запись недоступна в Яндекс Музыке. Проверьте подписку.");
+
+    public static readonly ApiError ConnectionExpired =
+        new(Status410Gone, ApiErrorCodes.Expired, "Код больше не действует. Запросите новый код.");
 
     public static readonly ApiError TrackUnavailable =
         new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "Запись недоступна на YouTube.");
@@ -36,7 +48,7 @@ internal static class ApiErrors
         new(Status503ServiceUnavailable, ApiErrorCodes.ProviderUnavailable, "Поиск на YouTube временно недоступен.");
 
     public static readonly ApiError InvalidTrack =
-        new(Status400BadRequest, ApiErrorCodes.Invalid, "Нужен идентификатор записи YouTube.");
+        new(Status400BadRequest, ApiErrorCodes.Invalid, "Нужен идентификатор записи.");
 
     public static readonly ApiError InvalidActivation =
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте версию очереди и идентификатор подготовки.");
@@ -75,7 +87,7 @@ internal static class ApiErrors
         new(Status503ServiceUnavailable, ApiErrorCodes.Busy, "Все обработчики заняты. Попробуйте чуть позже.");
 
     public static readonly ApiError Timeout =
-        new(Status503ServiceUnavailable, ApiErrorCodes.Timeout, "YouTube не ответил вовремя.");
+        new(Status503ServiceUnavailable, ApiErrorCodes.Timeout, "Источник не ответил вовремя.");
 
     public static readonly ApiError Internal =
         new(Status500InternalServerError, ApiErrorCodes.Internal, "Не удалось обработать запрос.");

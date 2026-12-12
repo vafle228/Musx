@@ -110,6 +110,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("CoverUrl")
+                        .HasColumnType("text");
+
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
@@ -170,6 +173,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Artist")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CoverUrl")
                         .HasColumnType("text");
 
                     b.Property<long>("DurationMs")

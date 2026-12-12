@@ -1,8 +1,8 @@
-using Musx.Infrastructure.Providers.YouTube.Models;
+using Musx.Infrastructure.Providers.Models;
 
 namespace Musx.Infrastructure.Providers.YouTube.Interfaces;
 
 public interface IYouTubeResolver
 {
-    Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken);
+    Task<AudioStream> ResolveAsync(string videoId, CancellationToken cancellationToken);
 }

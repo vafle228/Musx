@@ -24,7 +24,7 @@ export function usePreload(
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
   const economy = !!connection?.saveData || ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
   const single = economy || (duration >= longMixSeconds && duration - position > 60)
-  const ids = queue.slice(0, single ? 1 : 5).filter(e => e.song.videoId).map(e => e.id).join(',')
+  const ids = queue.slice(0, single ? 1 : 5).filter(e => e.song.trackId).map(e => e.id).join(',')
   const likes = likedTrackIds.join(',')
   const token = getToken()
 

@@ -126,6 +126,9 @@ public sealed class SearchControllerTests : PlaybackFixture
         json.Should().NotContain("googlevideo").And.NotContain("ticket");
     }
 
+    [TestCase("https://music.yandex.ru/album/19/track/42/extra")]
+    [TestCase("https://music.yandex.ru/track/0")]
+    [TestCase("https://music.yandex.ru.example.org/track/42")]
     [TestCase("https://example.org/watch?v=11aucq-07hU")]
     [TestCase("https://youtube.com.example.org/watch?v=11aucq-07hU")]
     [TestCase("https://example.org@youtube.com/watch?v=11aucq-07hU")]

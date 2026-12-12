@@ -1,17 +1,6 @@
 import { ApiError, request } from './api'
-import { video, type Song } from './catalog'
+import { trackSong, type Provider, type Song, type TrackData } from './catalog'
 import type { PlaybackQueue, QueueEntry } from './queue'
-
-export { ApiError } from './api'
-
-export type TrackData = {
-  title: string
-  artist: string
-  sources: { durationMs: number }[]
-  trackId: string
-  defaultSourceId: string
-  kind: 'music' | 'mix' | 'uncertain'
-}
 
 export type Target =
   | { type: 'wave'; trackId?: string; moodId?: string }
@@ -29,23 +18,23 @@ type PrepareRequest = {
   preload?: boolean
 }
 
-export function trackSong({ trackId, title, artist, kind, sources, defaultSourceId }: TrackData) {
-  return {
-    ...video(trackId, title, artist, Math.round(sources[0].durationMs / 1000), defaultSourceId),
-    kind: kind === 'mix' ? 'Микс' : undefined,
-  }
-}
-
-export async function searchTracks(query: string, signal: AbortSignal) {
-  const response = await request('/search', signal, 'POST', { query })
-  const { items }: { items: TrackData[] } = await response.json()
-  return items.map(trackSong)
+export async function searchTracks(query: string, signal: AbortSignal, provider?: Provider) {
+  const response = await request('/search', signal, 'POST', { query, provider })
+  const { items, yandexConnected }: { items: TrackData[]; yandexConnected?: boolean } = await response.json()
+  return { songs: items.map(trackSong), yandexConnected: yandexConnected === true }
 }
 
 export function release(audio: HTMLAudioElement) {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
+}
+
+class AudioUnavailable extends Error {}
+
+export function trackUnavailable(error: unknown) {
+  return error instanceof AudioUnavailable || (error instanceof ApiError &&
+    ['track_unavailable', 'invalid_source', 'provider_unavailable', 'media_unavailable'].includes(error.code ?? ''))
 }
 
 function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
@@ -55,7 +44,7 @@ function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
     abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     audio.oncanplay = () => resolve()
-    audio.onerror = () => reject(new Error('Не удалось прочитать звук'))
+    audio.onerror = () => reject(new AudioUnavailable('Не удалось прочитать звук'))
     audio.preload = 'auto'
     audio.src = url
     audio.load()
@@ -79,8 +68,8 @@ export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, t
     throw new ApiError('Очередь изменилась', 409, 'queue_changed')
   // На другом устройстве уже звучит другая песня. Не относим к ней реакцию на локальный трек.
   if (skippedEntryId !== current?.entryId) skippedEntryId = undefined
-  if (target.type === 'current' && current?.entryId !== local?.id && local?.song.videoId) {
-    target = { type: 'track', trackId: local.song.videoId }
+  if (target.type === 'current' && current?.entryId !== local?.id && local?.song.trackId) {
+    target = { type: 'track', trackId: local.song.trackId }
     sourceId = local.song.sourceId
   }
 

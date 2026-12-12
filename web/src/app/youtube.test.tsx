@@ -13,10 +13,10 @@ let ticketLifetime = 300_000
 let server: PlaybackQueue
 
 function entry(index: number, origin: QueueEntry['origin'] = 'wave'): QueueEntry {
-  const { videoId, sourceId, artist, title, seconds } = youtube[index]
+  const { trackId, sourceId, artist, title, seconds } = youtube[index]
   return {
     entryId: `${origin}-${index}`, origin, sourceId: sourceId!,
-    track: { trackId: videoId!, defaultSourceId: sourceId!, title, artist, kind: 'music',
+    track: { trackId: trackId!, defaultSourceId: sourceId!, title, artist, kind: 'music',
       sources: [{ durationMs: seconds * 1000 }] },
   }
 }
@@ -57,7 +57,7 @@ beforeEach(() => {
     if (url.startsWith('/api/queue/entries')) {
       if (options.method === 'POST') {
         const { trackId, placement } = JSON.parse(String(options.body))
-        const addition = entry(youtube.findIndex(s => s.videoId === trackId), 'manual')
+        const addition = entry(youtube.findIndex(s => s.trackId === trackId), 'manual')
         if (placement === 'next') server.upcoming.unshift(addition)
         else server.upcoming.push(addition)
       } else if (options.method === 'DELETE') {
@@ -73,7 +73,7 @@ beforeEach(() => {
       if (target.type === 'entry') ready = server.upcoming.find(e => e.entryId === target.entryId)!
       else if (target.type === 'current') ready = server.current!
       else if (target.type === 'previous') ready = server.previous!
-      else ready = entry(target.trackId ? youtube.findIndex(s => s.videoId === target.trackId) : 0,
+      else ready = entry(target.trackId ? youtube.findIndex(s => s.trackId === target.trackId) : 0,
         target.type === 'wave' ? 'wave' : 'manual')
       const preparationId = preload ? 'buffer-' + ++serial : ready.track.trackId
       tickets.set(preparationId, { ready, target, steps: advanceCount })
@@ -111,9 +111,9 @@ afterEach(() => {
 test('ссылки YouTube сохраняют регистр ID и не запускают сторонние адреса', () => {
   expect(fromLink('https://youtu.be/11aucq-07hU?si=x')).toEqual(youtube[0])
   expect(fromLink('https://m.youtube.com/watch?v=jPQ2TD7DK1w&t=7')).toEqual(youtube[1])
-  expect(fromLink('https://www.youtube.com/watch?v=Abcde_Fg-hi')?.videoId).toBe('Abcde_Fg-hi')
-  expect(fromLink('music.youtube.com/watch?v=Abcde_Fg-hi')?.videoId).toBe('Abcde_Fg-hi')
-  expect(fromLink('youtube.com/watch?V=Abcde_Fg-hi')?.videoId).toBe('Abcde_Fg-hi')
+  expect(fromLink('https://www.youtube.com/watch?v=Abcde_Fg-hi')?.trackId).toBe('Abcde_Fg-hi')
+  expect(fromLink('music.youtube.com/watch?v=Abcde_Fg-hi')?.trackId).toBe('Abcde_Fg-hi')
+  expect(fromLink('youtube.com/watch?V=Abcde_Fg-hi')?.trackId).toBe('Abcde_Fg-hi')
   expect(fromLink('https://example.org/watch?v=jPQ2TD7DK1w')).toBeUndefined()
   expect(fromLink('https://youtu.be/invalid')).toBeUndefined()
   expect(fromLink('https://user@youtu.be/jPQ2TD7DK1w')).toBeUndefined()
@@ -152,7 +152,7 @@ test('волна учитывает лайки YouTube и ранний проп�
     result.current.like(youtube[3])
   })
   await act(async () => result.current.startWave(undefined, 'focus'))
-  expect(lastPreparation()).toEqual({ target: { type: 'wave', moodId: 'focus' }, likedTrackIds: [youtube[3].videoId] })
+  expect(lastPreparation()).toEqual({ target: { type: 'wave', moodId: 'focus' }, likedTrackIds: [youtube[3].trackId] })
   await act(async () => { fireEvent.canPlay(players[0]) })
   players[0].currentTime = 8
   act(() => result.current.seek(90))
@@ -202,6 +202,51 @@ test('заранее выбирает пять ссылок и три аудио
   expect(result.current.request).toBeUndefined()
 })
 
+async function startWithYandexNext(origin: QueueEntry['origin'] = 'wave') {
+  const hook = renderHook(usePlayer)
+  const next = entry(1, origin)
+  next.sourceId = 'ym_123'
+  next.track = { ...next.track, trackId: 'ym:123', defaultSourceId: next.sourceId,
+    sources: [{ provider: 'yandex', durationMs: 180000 }] }
+  server.upcoming = [next, entry(2, 'manual'), entry(3)]
+  await act(async () => hook.result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  return hook.result
+}
+
+test.each(['track_unavailable', 'invalid_source', 'provider_unavailable', 'media_unavailable', 'buffer'])(
+  'автопереход пропускает недоступную рекомендацию Яндекса без дизлайка (%s)', async code => {
+    const result = await startWithYandexNext()
+    if (code !== 'buffer') vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
+      .mockResolvedValueOnce(Response.json({ code, title: 'Нет доступа' }, { status: 422 }))
+    await act(async () => { fireEvent.ended(players[0]) })
+    if (code === 'buffer') await act(async () => { fireEvent.error(players[1]) })
+    expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'manual-2' }, advanceCount: 2 })
+    expect(server.current?.track.trackId).toBe(youtube[0].trackId)
+    await act(async () => { fireEvent.canPlay(players.at(-1)!) })
+    expect(result.current.current?.id).toBe('manual-2')
+    expect(result.current.queue.map(item => item.id)).toEqual(['wave-3'])
+    expect(result.current.history.map(play => play.song.trackId)).toEqual([youtube[2].trackId, youtube[0].trackId])
+  })
+
+test.each(['выбор', 'добавление', 'альбом', 'сбой сервера', 'подтверждение'])(
+  'недоступный трек Яндекса не подменяется (%s)', async scenario => {
+    const result = await startWithYandexNext(scenario === 'добавление' ? 'manual' : scenario === 'альбом' ? 'list' : 'wave')
+    const code = scenario === 'сбой сервера' ? 'busy' : 'track_unavailable'
+    const failure = Response.json({ code, title: 'Нет доступа' }, { status: 422 })
+    if (scenario !== 'подтверждение') vi.mocked(fetch).mockResolvedValueOnce(Response.json(server)).mockResolvedValueOnce(failure)
+    if (scenario === 'выбор') await act(async () => result.current.skip(0))
+    else await act(async () => { fireEvent.ended(players[0]) })
+    if (scenario === 'подтверждение') {
+      vi.mocked(fetch).mockResolvedValueOnce(failure)
+      await act(async () => { fireEvent.canPlay(players[1]) })
+    }
+    expect(result.current.request?.failure?.message).toBe('Нет доступа')
+    expect(result.current.request?.song?.trackId).toBe('ym:123')
+    expect(result.current.queue[0].song.trackId).toBe('ym:123')
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/preparations')).toHaveLength(2)
+  })
+
 test('ранние пропуски подтверждают готовые билеты со свежей версией без повторных POST', async () => {
   const { result } = await startBuffered()
   const before = calls.length
@@ -227,7 +272,7 @@ test('при третьем нажатии во время загрузки за
   expect(calls.slice(before).filter(c => c.startsWith('PUT'))).toHaveLength(1)
   expect(latestActivation()).toEqual({ preparationId: 'buffer-3', skippedEntryId: 'wave-0', advanceCount: 3 })
   expect(result.current.queue.map(i => i.id)).toEqual(['wave-4', 'wave-5'])
-  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
+  expect(result.current.history.map(p => p.song.trackId)).toEqual([youtube[3].trackId, youtube[0].trackId])
 })
 
 function delayNextResponse() {
@@ -275,7 +320,7 @@ test('нажатия во время PUT продолжают серию ран�
   expect(result.current.current?.id).toBe('wave-3')
   expect(players[1].play).not.toHaveBeenCalled()
   expect(latestActivation()).toEqual({ preparationId: 'buffer-3', advanceCount: 2 })
-  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[3].videoId, youtube[0].videoId])
+  expect(result.current.history.map(p => p.song.trackId)).toEqual([youtube[3].trackId, youtube[0].trackId])
   expect(result.current.earlySkips).toBe(3)
   expect(calls.filter(c => c.endsWith('/prefix'))).toHaveLength(2)
 })
@@ -295,7 +340,7 @@ test('после конфликта учитывает нажатия до, во
   expect(latestActivation()).toEqual({ preparationId: 'buffer-2', advanceCount: 3, skippedEntryId: 'wave-0' })
   expect(result.current.current?.id).toBe('wave-2')
   expect(result.current.queue.map(e => e.id)).toEqual(['wave-3', 'wave-4', 'wave-5'])
-  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[2].videoId, youtube[0].videoId])
+  expect(result.current.history.map(p => p.song.trackId)).toEqual([youtube[2].trackId, youtube[0].trackId])
 })
 
 test('при конфликте ограничивает шаги остатком очереди и не помечает пропуск на другом устройстве', async () => {
@@ -313,7 +358,7 @@ test('при конфликте ограничивает шаги остатко
   await act(async () => { fireEvent.canPlay(players.at(-1)!) })
   expect(result.current.current?.id).toBe('wave-5')
   expect(result.current.queue).toEqual([])
-  expect(result.current.history.map(p => p.song.videoId)).toEqual([youtube[5].videoId, youtube[0].videoId])
+  expect(result.current.history.map(p => p.song.trackId)).toEqual([youtube[5].trackId, youtube[0].trackId])
 })
 
 test('серия быстрых пропусков включает два префикса на сервере, затем режим завершается', async () => {
@@ -549,7 +594,7 @@ test('при пустой локальной очереди автоперехо
   server.upcoming = [entry(2, 'manual')]
   server.revision++
   await act(async () => { fireEvent.ended(players[0]) })
-  expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'manual-2' } })
+  expect(lastPreparation()).toEqual({ target: { type: 'entry', entryId: 'manual-2' }, advanceCount: 1 })
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(result.current.current?.id).toBe('manual-2')
   await act(async () => { fireEvent.ended(players[1]) })
@@ -658,7 +703,7 @@ test('буферизация, подтверждение, перемотка, п
   act(() => result.current.enqueue(youtube[2], true))
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(first.hasAttribute('src')).toBe(false)
-  expect(result.current.current?.song.videoId).toBe(youtube[0].videoId)
+  expect(result.current.current?.song.trackId).toBe(youtube[0].trackId)
   expect(result.current.queue[0].manual).toBe(true)
   expect(result.current.history).toHaveLength(2)
   unmount()
@@ -692,7 +737,7 @@ test('отмена и конфликт версий сохраняют очер�
   const queue = result.current.queue
   await act(async () => result.current.skip())
   await act(async () => result.current.cancel())
-  expect(calls.at(-1)).toBe(`DELETE /api/preparations/${youtube[1].videoId}`)
+  expect(calls.at(-1)).toBe(`DELETE /api/preparations/${youtube[1].trackId}`)
   expect(players[1].hasAttribute('src')).toBe(false)
   conflict = true
   await act(async () => result.current.skip())
@@ -726,7 +771,7 @@ test('если браузер требует касание, история на
   expect(result.current.request?.song).toEqual(youtube[1])
   expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
   await act(async () => { fireEvent.canPlay(players[1]) })
-  expect(result.current.current?.song.videoId).toBe(youtube[1].videoId)
+  expect(result.current.current?.song.trackId).toBe(youtube[1].trackId)
 })
 
 test('повтор после обрыва восстанавливает позицию без лишней записи в истории', async () => {
@@ -760,7 +805,7 @@ test('история аккаунта считает звучание, искл�
   const [start] = writes()
   expect(start.url).toMatch(/^\/api\/history\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
   expect(start).toMatchObject({
-    headers: { Authorization: 'Bearer account' }, sample: 0, trackId: youtube[5].videoId,
+    headers: { Authorization: 'Bearer account' }, sample: 0, trackId: youtube[5].trackId,
     sourceId: youtube[5].sourceId, positionMs: 0, listenedMs: 0,
   })
   audio.currentTime = 20
@@ -809,7 +854,7 @@ test('восстановление звука продолжает запуск,
   })
   await act(async () => result.current.controls.onToggle())
   const starts = writes().filter(item => item.sample === 0)
-  expect(starts.map(item => item.trackId)).toEqual([youtube[0], youtube[1], youtube[0], youtube[0]].map(s => s.videoId))
+  expect(starts.map(item => item.trackId)).toEqual([youtube[0], youtube[1], youtube[0], youtube[0]].map(s => s.trackId))
   expect(new Set(starts.map(item => item.url)).size).toBe(4)
 })
 
@@ -851,7 +896,7 @@ test('запоздалый ответ истории не теряет новы�
   await act(async () => { fireEvent.canPlay(players[0]) })
   const [current] = result.current.history
   const sourceId = youtube[1].sourceId
-  const track = { trackId: youtube[1].videoId, title: 'Песня', artist: 'Группа', sources: [{ durationMs: 125000 }] }
+  const track = { trackId: youtube[1].trackId, title: 'Песня', artist: 'Группа', sources: [{ durationMs: 125000 }] }
   await act(async () => respond(Response.json({ items: [
     { playId: current.playId, startedAt: new Date(current.time), track, sourceId },
     { playId: 'older', startedAt: new Date(current.time - 60_000), track, sourceId },

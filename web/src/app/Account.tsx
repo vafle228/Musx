@@ -5,6 +5,7 @@ import { useMusic } from './music'
 import { AppearancePanel, Settings, Summary } from './Settings'
 import type { Session, useAccount } from './useAccount'
 import type { useAppearance } from './useAppearance'
+import { YandexConnection } from './YandexConnection'
 import './account.css'
 
 type Account = ReturnType<typeof useAccount>
@@ -73,6 +74,7 @@ export function AccountPanel({ account, open, preferences }: {
     {profileSave === 'saving' && <p role="status">Сохраняем профиль…</p>}
     {profileSave === 'failed' && <p role="alert">Не удалось сохранить профиль. Повтори попытку в настройках.</p>}
     {preferences.status === 'failed' && <p role="alert">Оформление не сохранено. Повтори попытку в настройках.</p>}
+    <YandexConnection />
   </>
 }
 

@@ -31,6 +31,7 @@ services:
     image: *api-image
     environment:
       <<: *database-connection
+      YandexMusic__Enabled: ${MUSX_YANDEX_ENABLED:-false}
       Playback__PublicBaseUrl: ${MUSX_PUBLIC_API_URL:-}
       PasswordReset__PublicUrl: ${MUSX_WEB_URL:-}
       PasswordReset__Host: ${SMTP_HOST:-}

@@ -10,7 +10,7 @@ using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Services;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using NUnit.Framework;
 
@@ -109,6 +109,6 @@ public abstract class PlaybackFixture
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IYouTubeResolver>(Resolver);
         services.AddSingleton<IYouTubeSearch>(Search);
-        services.AddHttpClient(YouTubeAudioClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Cdn);
+        services.AddHttpClient(AudioStreamClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Cdn);
     }
 }

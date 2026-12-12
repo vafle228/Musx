@@ -3,7 +3,7 @@ using Musx.Api.Exceptions;
 using Musx.Api.Models;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
-using Musx.Infrastructure.Providers.YouTube;
+using Musx.Infrastructure.Providers;
 using static Microsoft.AspNetCore.Http.StatusCodes;
 
 namespace Musx.Api.Controllers;
@@ -13,18 +13,19 @@ namespace Musx.Api.Controllers;
 [Tags("Playback")]
 public sealed class MediaController : ControllerBase
 {
-    private const string AudioContentType = "audio/mp4";
+    private const string Mp4 = "audio/mp4";
+    private const string Mp3 = "audio/mpeg";
     private const int DefaultPrefixKiB = 512;
     private const int EconomyPrefixKiB = 160;
     private const int SecondaryPrefixKiB = 256;
     private const int MetadataBytes = 128 * 1024;
 
     private readonly PlaybackStore store;
-    private readonly YouTubeAudioClient audioClient;
+    private readonly AudioStreamClient audioClient;
     private readonly PrefixCache prefixes;
     private readonly TimeProvider clock;
 
-    public MediaController(PlaybackStore store, YouTubeAudioClient audioClient, PrefixCache prefixes, TimeProvider clock)
+    public MediaController(PlaybackStore store, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
     {
         this.store = store;
         this.audioClient = audioClient;
@@ -34,8 +35,8 @@ public sealed class MediaController : ControllerBase
 
     [HttpGet("{mediaId}", Name = "GetMedia")]
     [EndpointSummary("Прочитать звук целиком или по диапазону байтов")]
-    [ProducesResponseType<Stream>(Status200OK, AudioContentType)]
-    [ProducesResponseType<Stream>(Status206PartialContent, AudioContentType)]
+    [ProducesResponseType<Stream>(Status200OK, Mp4, Mp3)]
+    [ProducesResponseType<Stream>(Status206PartialContent, Mp4, Mp3)]
     [ProducesProblem(Status401Unauthorized)]
     [ProducesProblem(Status416RangeNotSatisfiable)]
     [ProducesProblem(Status503ServiceUnavailable)]
@@ -48,8 +49,9 @@ public sealed class MediaController : ControllerBase
         CancellationToken cancellationToken)
     {
         var reservation = store.Open(mediaId, ticket);
+        using var registration = reservation.Disconnected.Register(HttpContext.Abort);
         var media = reservation.Audio;
-        var bytes = SetResponseHeaders(range, media.SizeBytes);
+        var bytes = SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
         var start = bytes.Start;
         var limit = (prefixKiB is EconomyPrefixKiB or SecondaryPrefixKiB ? prefixKiB.Value : DefaultPrefixKiB) * 1024;
 
@@ -108,11 +110,11 @@ public sealed class MediaController : ControllerBase
         [FromQuery] string? ticket,
         [FromHeader(Name = "Range")] string? range)
     {
-        var media = store.Open(mediaId, ticket);
-        SetResponseHeaders(range, media.Audio.SizeBytes);
+        var media = store.Open(mediaId, ticket).Audio;
+        SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
     }
 
-    private AudioRange SetResponseHeaders(string? range, long size)
+    private AudioRange SetResponseHeaders(string? range, long size, string contentType)
     {
         Response.Headers.AcceptRanges = "bytes";
         Response.Headers.CacheControl = "private, no-store";
@@ -123,7 +125,7 @@ public sealed class MediaController : ControllerBase
             throw new ApiException(ApiErrors.InvalidRange);
         }
 
-        Response.ContentType = AudioContentType;
+        Response.ContentType = contentType;
         Response.ContentLength = bytes.Length;
 
         if (range is not null)

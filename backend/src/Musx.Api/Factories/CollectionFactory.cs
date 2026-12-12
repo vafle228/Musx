@@ -35,7 +35,7 @@ internal static class CollectionFactory
 
     public static Track ToTrack(CollectionTrack row, bool liked = false) =>
         TrackFactory.Create(row.TrackId, row.Title, row.Artist, TimeSpan.FromMilliseconds(row.DurationMs), row.Kind)
-            with { Liked = liked };
+            with { Liked = liked, CoverUrl = row.CoverUrl };
 
     public static CollectionTrack CreateRow(Guid userId, Guid? playlistId, Track track) =>
         new()
@@ -44,6 +44,7 @@ internal static class CollectionFactory
             PlaylistId = playlistId,
             TrackId = track.TrackId,
             Title = track.Title,
+            CoverUrl = track.CoverUrl,
             Artist = track.Artist,
             Kind = track.Kind,
             DurationMs = track.Sources[0].DurationMs

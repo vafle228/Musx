@@ -6,7 +6,7 @@ import { useCollection } from './useCollection'
 const api = vi.fn<typeof fetch>()
 const song = youtube[0]
 const track = {
-  trackId: song.videoId, defaultSourceId: song.sourceId, title: song.title, artist: song.artist,
+  trackId: song.trackId, defaultSourceId: song.sourceId, title: song.title, artist: song.artist,
   kind: 'music', sources: [{ durationMs: song.seconds * 1000 }],
 }
 
@@ -40,8 +40,8 @@ test('удаление альбома и добавление трека на д
 
   expect(calls()).toEqual([
     'GET /api/collection',
-    `PUT /api/collection/playlists/a/tracks/${song.videoId}`,
-    `DELETE /api/collection/playlists/d/tracks/${song.videoId}`,
+    `PUT /api/collection/playlists/a/tracks/${song.trackId}`,
+    `DELETE /api/collection/playlists/d/tracks/${song.trackId}`,
   ])
   expect(result.current.error).toBe('')
 })
@@ -65,9 +65,29 @@ test('после 404 перечитываем коллекцию и повтор
   expect(result.current.error).toBe('')
   expect(calls()).toEqual([
     'GET /api/collection',
-    `PUT /api/collection/playlists/a/tracks/${song.videoId}`,
-    `PUT /api/collection/playlists/b/tracks/${song.videoId}`,
+    `PUT /api/collection/playlists/a/tracks/${song.trackId}`,
+    `PUT /api/collection/playlists/b/tracks/${song.trackId}`,
     'GET /api/collection',
-    `PUT /api/collection/playlists/c/tracks/${song.videoId}`,
+    `PUT /api/collection/playlists/c/tracks/${song.trackId}`,
+  ])
+})
+
+test('лайк и альбом различают одноимённые треки с двух площадок', async () => {
+  const yandex = { ...track, trackId: 'ym:123', defaultSourceId: 'ym_123',
+    sources: [{ durationMs: 180000, provider: 'yandex' }] }
+  const collection = (likes: object[], tracks: object[]) =>
+    Response.json({ likes, playlists: [{ id: 'a', name: 'A', tracks }], albums: [] })
+  api.mockResolvedValueOnce(collection([track, yandex], [track]))
+    .mockResolvedValueOnce(collection([track, yandex], [track, yandex]))
+    .mockResolvedValueOnce(collection([track], [track, yandex]))
+  const { result } = renderHook(() => useCollection('account'))
+  await waitFor(() => expect(result.current.likes).toHaveLength(2))
+  const song = result.current.likes[1]
+  await act(async () => { await result.current.setMembership(song, new Map([['a', true]])) })
+  await act(async () => { result.current.like(song) })
+  expect(result.current.playlists[0].tracks.map(t => t.source.name)).toEqual(['YouTube', 'Яндекс Музыка'])
+  expect(result.current.liked(song)).toBe(false)
+  expect(calls()).toEqual([
+    'GET /api/collection', 'PUT /api/collection/playlists/a/tracks/ym:123', 'DELETE /api/collection/likes/ym:123',
   ])
 })

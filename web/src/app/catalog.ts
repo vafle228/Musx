@@ -15,18 +15,36 @@ function song(title: string, artist: string, album: string, cover: string, secon
     source: { name: source }, sources: [source, ...alternatives] }
 }
 
-export type Song = ReturnType<typeof song> & { videoId?: string; sourceId?: string; largeCover?: string; kind?: string }
-
-export function songKey(song: Song) {
-  return song.videoId ?? song.title
+export type Song = ReturnType<typeof song> & { trackId?: string; sourceId?: string; largeCover?: string; kind?: string }
+export type Provider = 'youtube' | 'yandex'
+export type TrackData = {
+  title: string
+  artist: string
+  sources: { durationMs: number; provider?: Provider }[]
+  trackId: string
+  defaultSourceId: string
+  coverUrl?: string | null
+  kind: 'music' | 'mix' | 'uncertain'
 }
 
-export function video(videoId: string, title = videoId, channel = 'YouTube', seconds = 0, sourceId = 'yt_' + videoId): Song {
+export function songKey(song: Song) {
+  return song.trackId ?? song.title
+}
+
+function video(trackId: string, title = trackId, channel = 'YouTube', seconds = 0, sourceId = 'yt_' + trackId): Song {
   // У hqdefault (4:3) полосы уже встроены в картинку. Обе версии ниже широкоформатные.
-  const base = `https://i.ytimg.com/vi/${videoId}`
-  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), videoId, sourceId,
+  const base = `https://i.ytimg.com/vi/${trackId}`
+  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), trackId, sourceId,
     largeCover: `${base}/maxresdefault.jpg`,
     duration: seconds ? formatMediaTime(seconds) : '—' }
+}
+
+export function trackSong({ trackId, title, artist, kind, sources, defaultSourceId, coverUrl }: TrackData): Song {
+  const seconds = Math.round(sources[0].durationMs / 1000)
+  const track = sources[0].provider === 'yandex' || trackId.startsWith('ym:')
+    ? { ...song(title, artist, '', coverUrl || sleeve, seconds, 'Яндекс Музыка'), trackId, sourceId: defaultSourceId }
+    : video(trackId, title, artist, seconds, defaultSourceId)
+  return { ...track, kind: kind === 'mix' ? 'Микс' : undefined }
 }
 
 export const youtube = [
@@ -44,25 +62,36 @@ function readLink(query: string) {
   let url: URL
   try { url = new URL(address) } catch { return }
   if (url.port || url.username || url.password) return
-  if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(url.hostname))
+  return url
+}
+
+export function isYandexTrack(query: string) {
+  const url = readLink(query)
+  return !!url && /^music\.yandex\.(ru|by|kz|com|com\.tr)$/.test(url.hostname)
+    && /^\/(?:album\/[1-9]\d{0,14}\/)?track\/[1-9]\d{0,14}\/?$/.test(url.pathname)
+}
+
+function youtubeLink(query: string) {
+  const url = readLink(query)
+  if (url && ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'].includes(url.hostname))
     return url
 }
 
 export function albumKey(query: string) {
-  const url = readLink(query.trim())
+  const url = youtubeLink(query.trim())
   if (!url || url.hostname === 'youtu.be' || url.pathname !== '/playlist') return
   const ids = url.searchParams.getAll('list')
   if (ids.length === 1 && /^(PL|OLAK5uy_)[\w-]{16,64}$/.test(ids[0])) return 'yt_' + ids[0]
 }
 
 export function fromLink(query: string) {
-  const url = readLink(query)
+  const url = youtubeLink(query)
   if (!url) return
   const isWatch = url.pathname === '/watch'
   const ids = url.hostname === 'youtu.be' ? [url.pathname.slice(1)]
     : isWatch ? [...url.searchParams.getAll('v'), ...url.searchParams.getAll('V')] : []
   if (ids.length !== 1 || !/^[\w-]{11}$/.test(ids[0])) return
-  return youtube.find(song => song.videoId === ids[0]) ?? video(ids[0])
+  return youtube.find(song => song.trackId === ids[0]) ?? video(ids[0])
 }
 
 // Демо-каталог без звука. В рекомендации сервера эти записи не попадают.

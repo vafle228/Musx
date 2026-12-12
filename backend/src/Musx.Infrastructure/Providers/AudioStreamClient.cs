@@ -1,13 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Musx.Infrastructure.Providers.YouTube.Exceptions;
-using Musx.Infrastructure.Providers.YouTube.Models;
+using Musx.Infrastructure.Providers.Exceptions;
+using Musx.Infrastructure.Providers.Models;
+using Musx.Infrastructure.Providers.YouTube;
 
-namespace Musx.Infrastructure.Providers.YouTube;
+namespace Musx.Infrastructure.Providers;
 
-public sealed class YouTubeAudioClient
+public sealed class AudioStreamClient
 {
-    public const string ClientName = "YouTubeAudio";
+    public const string ClientName = "AudioStream";
 
     private const int PrefixSize = 64 * 1024;
     private const int BufferSize = 64 * 1024;
@@ -18,14 +19,14 @@ public sealed class YouTubeAudioClient
 
     private readonly HttpClient client;
 
-    public YouTubeAudioClient(HttpClient client)
+    public AudioStreamClient(HttpClient client)
     {
         this.client = client;
     }
 
-    public async Task<PreparedAudio> PrepareAsync(YouTubeAudio audio, CancellationToken cancellationToken)
+    public async Task<PreparedAudio> PrepareAsync(AudioStream audio, CancellationToken cancellationToken)
     {
-        if (audio.Duration < MinimumIndexedDuration || audio.SizeBytes < PrefixSize)
+        if (audio.ContentType != "audio/mp4" || audio.Duration < MinimumIndexedDuration || audio.SizeBytes < PrefixSize)
             return new PreparedAudio(audio, []);
 
         try
@@ -74,7 +75,7 @@ public sealed class YouTubeAudioClient
     }
 
     private async Task CopyAudioAsync(
-        YouTubeAudio audio,
+        AudioStream audio,
         long start,
         long end,
         Stream destination,
@@ -119,7 +120,7 @@ public sealed class YouTubeAudioClient
     }
 
     private async Task<HttpResponseMessage> FetchAsync(
-        YouTubeAudio audio,
+        AudioStream audio,
         long start,
         long end,
         CancellationToken cancellationToken)

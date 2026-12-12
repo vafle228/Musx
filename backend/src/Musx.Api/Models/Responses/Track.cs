@@ -9,4 +9,5 @@ public sealed record Track(
     string DefaultSourceId,
     Source[] Sources,
     string Kind = TrackKinds.Uncertain,
-    bool Liked = false);
+    bool Liked = false,
+    string? CoverUrl = null);

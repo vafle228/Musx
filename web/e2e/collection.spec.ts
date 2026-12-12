@@ -29,7 +29,7 @@ test.describe('Коллекция в Compose', () => {
     await button(page, more).click()
     await button(page, 'Мне нравится').click()
     await button(page, 'Коллекция').click()
-    await expect(button(page, 'Слушать понравившиеся треки YouTube')).toBeVisible()
+    await expect(button(page, 'Слушать понравившиеся треки')).toBeVisible()
 
     await button(page, more).click()
     await button(page, /Добавить в альбомы/).click()

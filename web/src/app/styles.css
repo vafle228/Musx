@@ -139,6 +139,7 @@ main:focus { outline: none; }
 .app .mx-search { min-height: 56px; gap: var(--mx-space-3); padding-left: var(--mx-space-4); border-color: var(--mx-line); }
 .app .mx-search input { font-size: clamp(16px, 1.4vw, 20px); }
 .app .mx-search .mx-icon { width: 20px; height: 20px; }
+.search-filters { display: flex; flex-wrap: wrap; gap: var(--mx-space-2); margin-block: var(--mx-space-3); }
 .match {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

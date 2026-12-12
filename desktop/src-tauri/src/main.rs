@@ -6,6 +6,9 @@ use tauri::{
     Manager, WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+mod linux_tray;
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -13,7 +16,7 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
 
-            TrayIconBuilder::new()
+            if let Err(error) = TrayIconBuilder::with_id("player")
                 .icon(tauri::include_image!("icons/32x32.png"))
                 .tooltip("MusX")
                 .menu(&menu)
@@ -29,11 +32,25 @@ fn main() {
                     "quit" => app.exit(0),
                     _ => {}
                 })
-                .build(app)?;
+                .build(app)
+            {
+                eprintln!("Не удалось создать значок MusX в трее: {error}");
+                return Ok(());
+            }
+
+            #[cfg(target_os = "linux")]
+            linux_tray::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" || window.app_handle().tray_by_id("player").is_none() {
+                    return;
+                }
+                #[cfg(target_os = "linux")]
+                if !linux_tray::available(window.app_handle()) {
+                    return;
+                }
                 if window.hide().is_ok() {
                     api.prevent_close();
                 }

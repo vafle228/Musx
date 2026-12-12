@@ -16,7 +16,7 @@ export function Search() {
           <h2>Слушать на YouTube</h2>
           <IconButton icon="play" label="Включить подборку YouTube" emphasized onClick={player.playYouTubeList} />
         </div>
-        {youtube.map(song => <Track key={song.videoId} song={song} />)}
+        {youtube.map(song => <Track key={song.trackId} song={song} />)}
       </section>
       <h2>Альбомы для тебя</h2>
       <div className="shelf">
@@ -45,7 +45,7 @@ export function Collection() {
   const { player, go } = useMusic()
   const { library } = player
   const [expanded, setExpanded] = useState(false)
-  const first = player.likes.find(song => song.videoId)
+  const first = player.likes.find(song => song.trackId)
   const preview = 4
   return <section className="content collection">
     {library.error && <div className="history-error">
@@ -60,7 +60,7 @@ export function Collection() {
     <div className="favorites">
       <Icon name="heart" size={26} />
       <div><h2>Мне нравится</h2><small>{trackCount(player.likes.length)}</small></div>
-      {first && library.signedIn && <IconButton icon="play" label="Слушать понравившиеся треки YouTube"
+      {first && library.signedIn && <IconButton icon="play" label="Слушать понравившиеся треки"
         emphasized onClick={() => player.playCollection('likes', first)} />}
     </div>
     {player.likes.length > 0 ? <>
@@ -69,7 +69,7 @@ export function Collection() {
       </div>
       {player.likes.length > preview && <Button variant="quiet" className="link" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : 'Показать все'}</Button>}
-      {library.signedIn && player.likes.some(song => !song.videoId) && <p>Лайки демотреков видны только в этой вкладке.</p>}
+      {library.signedIn && player.likes.some(song => !song.trackId) && <p>Лайки демотреков видны только в этой вкладке.</p>}
     </> : library.busy ? <p role="status">Обновляем коллекцию…</p> : <>
       <p>Песни, которые ты отметишь сердечком, появятся здесь.</p>
       <Button variant="secondary" onClick={() => go('search')}><Icon name="search" />Найти трек</Button>

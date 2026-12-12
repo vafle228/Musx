@@ -1,0 +1,312 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Musx.Api.IntegrationTests.Fakes;
+using Musx.Api.IntegrationTests.Fixtures;
+using Musx.Api.Models.Requests;
+using Musx.Api.Models.Responses;
+using Musx.Api.Settings;
+using Musx.Infrastructure.Providers.Yandex.Interfaces;
+using Musx.Infrastructure.Providers.YouTube.Exceptions;
+using NUnit.Framework;
+
+namespace Musx.Api.IntegrationTests.Controllers;
+
+[TestFixture]
+public sealed class YandexConnectionTests : AccountFixture
+{
+    private const string Path = "/connections/yandex";
+    private const string TrackId = "ym:42";
+    private const string SourceId = "ym_42";
+    private FakeYandexAuthorization login = null!;
+
+    protected override void ConfigureServices(IServiceCollection services)
+    {
+        base.ConfigureServices(services);
+        login = new FakeYandexAuthorization();
+        services.AddSingleton<IYandexAuthorization>(login);
+        services.Configure<YandexSettings>(options => options.Enabled = true);
+    }
+
+    [Test]
+    public async Task Connect_HidesDeviceSecretAndEnforcesPollingInterval()
+    {
+        await RegisterAsync();
+
+        using var response = await Client.PostAsync(Path, null);
+        var code = (await response.Content.ReadFromJsonAsync<DeviceLogin>())!;
+        using var early = await ConfirmAsync(code);
+
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("device-secret");
+        (await early.Content.ReadFromJsonAsync<YandexConnection>())!.Connected.Should().BeFalse();
+        login.Polls.Should().Be(0);
+    }
+
+    [Test]
+    public async Task Confirm_RejectsOtherSession_EvenForSameListener()
+    {
+        var account = await RegisterAsync();
+        var code = await StartAsync();
+        using var signIn = await Client.PostAsJsonAsync("/session", new { account.Profile.Email, password = Password });
+        Authenticate((await signIn.Content.ReadFromJsonAsync<Session>())!.AccessToken);
+
+        using var response = await ConfirmAsync(code);
+
+        await AssertProblemAsync(response, HttpStatusCode.Gone, "expired");
+        login.Polls.Should().Be(0);
+    }
+
+    [Test]
+    public async Task Confirm_CannotReconnect_AfterConcurrentDisconnect()
+    {
+        await RegisterAsync();
+        var code = await StartAsync();
+        login.Pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        login.Resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var confirmation = ConfirmAsync(code);
+        await login.Pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var disconnect = await Client.DeleteAsync(Path);
+        login.Resume.SetResult();
+        using var response = await confirmation;
+
+        await AssertProblemAsync(response, HttpStatusCode.Gone, "expired");
+        (await Client.GetFromJsonAsync<YandexConnection>(Path))!.Connected.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Search_InterleavesSources_AndAppliesOneTotalLimit()
+    {
+        await ConnectAsync();
+        Search.Results = [
+            new(VideoId, "Song", "Artist", TimeSpan.FromMinutes(3), "music"),
+            new("jPQ2TD7DK1w", "Track", "Singer", TimeSpan.FromMinutes(4), "music")
+        ];
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "mix", limit = 3 });
+
+        var page = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+        page.YandexConnected.Should().BeTrue();
+        page.Items.Select(t => t.TrackId).Should().Equal(VideoId, TrackId, "jPQ2TD7DK1w");
+        page.Items[1].Sources.Single().Provider.Should().Be("yandex");
+        page.Items[1].CoverUrl.Should().Be("https://avatars.yandex.net/cover");
+    }
+
+    [TestCase("https://music.yandex.ru/album/123/track/42?utm_source=test")]
+    [TestCase("music.yandex.by/track/42/")]
+    public async Task Search_ResolvesOnlyYandex_ForTrackLink(string query)
+    {
+        await ConnectAsync();
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query });
+
+        (await response.Content.ReadFromJsonAsync<SearchPage>())!.Items.Single().DefaultSourceId.Should().Be(SourceId);
+        Search.RequestCount.Should().Be(0);
+        Resolver.RequestCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task Search_ReturnsSecondSource_WhenYouTubeFails()
+    {
+        await ConnectAsync();
+        Search.Failure = new YouTubeException(YouTubeErrorCode.ProviderUnavailable);
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "mix" });
+
+        (await response.Content.ReadFromJsonAsync<SearchPage>())!.Items.Select(t => t.TrackId).Should().Equal(TrackId, "ym:57");
+    }
+
+    [Test]
+    public async Task Search_DoesNotReplaceExplicitSelection_WhenYandexFails()
+    {
+        await ConnectAsync();
+        login.Music.Offline = true;
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "mix", provider = "yandex" });
+
+        var error = await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "provider_unavailable");
+        error.GetRawText().Should().NotContain("secret");
+        Search.RequestCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task Prepare_DeniesOtherAccountAndGuest_WhenIdIsKnown()
+    {
+        var first = await ConnectAsync();
+        using var found = await Client.PostAsJsonAsync("/search", new { query = "mix", provider = "yandex" });
+        var request = new PrepareRequest(new Target("track", TrackId), SourceId);
+
+        await RegisterAsync();
+        using var other = await Client.PostAsJsonAsync("/preparations", request);
+        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first.Profile.UserId.ToString("N"));
+        using var guest = await Client.PostAsJsonAsync("/preparations", request);
+
+        await AssertProblemAsync(other, HttpStatusCode.UnprocessableEntity, "invalid_source");
+        await AssertProblemAsync(guest, HttpStatusCode.UnprocessableEntity, "invalid_source");
+        Resolver.RequestCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task Prepare_KeepsYouTubePlaying_WhenOnlyPreviewIsAvailable()
+    {
+        await ConnectAsync();
+        var playing = await PrepareAndActivateAsync();
+        login.Music.Preview = true;
+
+        using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("track", TrackId), SourceId));
+
+        await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "track_unavailable");
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.Current!.EntryId.Should().Be(playing.PreparationId);
+    }
+
+    [Test]
+    public async Task Wave_MixesPlatforms_WithoutSendingYandexIdToYouTube()
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Song", "Artist", TimeSpan.FromMinutes(3), "music")];
+        using var found = await Client.PostAsJsonAsync("/search", new { query = "mix", provider = "yandex" });
+
+        var prepared = await PrepareAsync(new PrepareRequest(new Target("wave", TrackId), SourceId));
+        using var activation = await ActivateAsync(prepared, 0);
+
+        var queue = (await activation.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        queue.Current!.SourceId.Should().Be(SourceId);
+        queue.Upcoming.Select(entry => entry.SourceId).Should().Contain(["yt_" + VideoId, "ym_57"]);
+        Search.Query.Should().Be("Исполнитель 42");
+        login.Music.SeedId.Should().Be("42");
+    }
+
+    [Test]
+    public async Task Activate_CrossesProviders_WithPreloadAndManualSource()
+    {
+        await ConnectAsync();
+        await PrepareAndActivateAsync();
+        var enqueue = new EnqueueRequest(TrackId, "next", SourceId);
+        using var added = await Client.PostAsJsonAsync("/queue/entries?revision=1", enqueue);
+        var queue = (await added.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        var target = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+
+        var prepared = await PrepareAsync(new PrepareRequest(target, Preload: true));
+        using var prefix = await Client.PostAsync($"/preparations/{prepared.PreparationId}/prefix", null);
+        using var activation = await ActivateAsync(prepared, 2);
+        var next = (await activation.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        var back = await PrepareAsync(new PrepareRequest(new Target("previous")));
+        using var previous = await ActivateAsync(back, 3);
+
+        prefix.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        next.Current!.SelectionMode.Should().Be("manual");
+        next.Current.SourceId.Should().Be(SourceId);
+        next.Previous!.SourceId.Should().Be("yt_" + VideoId);
+        (await previous.Content.ReadFromJsonAsync<PlaybackQueue>())!.Current!.SourceId.Should().Be("yt_" + VideoId);
+    }
+
+    [Test]
+    public async Task Media_UsesMp3RangeWithoutMp4Index_AndRevokesTicketOnDisconnect()
+    {
+        await ConnectAsync();
+        var track = await PrepareAsync(new PrepareRequest(new Target("track", TrackId), SourceId));
+        using var get = new HttpRequestMessage(HttpMethod.Get, track.Media.Url);
+        get.Headers.Range = new RangeHeaderValue(10, 19);
+
+        using var bytes = await Client.SendAsync(get);
+        using var head = await Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, track.Media.Url));
+        using var disconnect = await Client.DeleteAsync(Path);
+        using var denied = await Client.GetAsync(track.Media.Url);
+
+        track.Media.ContentType.Should().Be("audio/mpeg");
+        track.Media.Url.Should().NotContain("secret");
+        bytes.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        bytes.Content.Headers.ContentType!.MediaType.Should().Be("audio/mpeg");
+        bytes.Content.Headers.ContentLength.Should().Be(10);
+        head.Content.Headers.ContentLength.Should().Be(FakeCdnHandler.SongSize);
+        head.Content.Headers.ContentType!.MediaType.Should().Be("audio/mpeg");
+        Cdn.ReceivedAuthorization.Should().BeFalse();
+        Cdn.RequestCount.Should().Be(1);
+        await AssertProblemAsync(denied, HttpStatusCode.Unauthorized, "invalid_ticket");
+    }
+
+    [Test]
+    public async Task Collection_RetainsSourceInLikesAndHistory_AfterNewSession()
+    {
+        var account = await ConnectAsync();
+        var track = await PrepareAsync(new PrepareRequest(new Target("track", TrackId), SourceId));
+        using var active = await ActivateAsync(track, 0);
+        var sample = new PlaySample(0, TrackId, SourceId, Clock.Now, 1000, 1000);
+
+        using var recorded = await Client.PutAsJsonAsync($"/history/{Guid.NewGuid()}", sample);
+        using var liked = await Client.PutAsync("/collection/likes/ym%3A42", null);
+        using var login = await Client.PostAsJsonAsync("/session", new { account.Profile.Email, password = Password });
+        Authenticate((await login.Content.ReadFromJsonAsync<Session>())!.AccessToken);
+
+        recorded.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        liked.StatusCode.Should().Be(HttpStatusCode.OK);
+        var library = await Client.GetFromJsonAsync<CollectionSnapshot>("/collection");
+        var history = await Client.GetFromJsonAsync<HistoryPage>("/history");
+        library!.Likes.Single().DefaultSourceId.Should().Be(SourceId);
+        library.Likes.Single().CoverUrl.Should().Be(track.Track.CoverUrl);
+        history!.Items.Single().Track.Sources.Single().Provider.Should().Be("yandex");
+        history.Items.Single().Track.CoverUrl.Should().Be(track.Track.CoverUrl);
+    }
+
+    [Test]
+    public async Task Disconnect_ChangesRevisionAndDropsYandexEntries_WithoutRemovingYouTube()
+    {
+        await ConnectAsync();
+        await PrepareAndActivateAsync();
+        using var queued = await Client.PostAsJsonAsync("/queue/entries?revision=1", new EnqueueRequest(TrackId, "next"));
+        queued.EnsureSuccessStatusCode();
+
+        using var disconnect = await Client.DeleteAsync(Path);
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+
+        disconnect.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        queue!.Revision.Should().Be(3);
+        queue.Current!.Track.TrackId.Should().Be(VideoId);
+        queue.Upcoming.Should().NotContain(item => item.Track.TrackId.StartsWith("ym:"));
+    }
+
+    [Test]
+    public async Task Search_DoesNotPassQueryToYandex_WhenExplicitlySelectingYouTube()
+    {
+        await ConnectAsync();
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "music", provider = "youtube" });
+
+        response.EnsureSuccessStatusCode();
+        Search.Query.Should().Be("music");
+        login.Music.Query.Should().BeNull();
+    }
+
+    private async Task<Session> ConnectAsync()
+    {
+        var session = await RegisterAsync();
+        var code = await StartAsync();
+        using var response = await ConfirmAsync(code);
+        (await response.Content.ReadFromJsonAsync<YandexConnection>())!.Connected.Should().BeTrue();
+
+        return session;
+    }
+
+    private async Task<DeviceLogin> StartAsync()
+    {
+        using var response = await Client.PostAsync(Path, null);
+        response.EnsureSuccessStatusCode();
+        Clock.Now += TimeSpan.FromSeconds(6);
+
+        return (await response.Content.ReadFromJsonAsync<DeviceLogin>())!;
+    }
+
+    private Task<HttpResponseMessage> ConfirmAsync(DeviceLogin login) =>
+        Client.PostAsJsonAsync(Path + "/confirm", new ConfirmConnection(login.ConnectionId));
+
+    private async Task<Preparation> PrepareAsync(PrepareRequest request)
+    {
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<Preparation>())!;
+    }
+}
