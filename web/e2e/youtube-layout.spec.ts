@@ -55,8 +55,10 @@ test('обложка 1:1 в плеере, запасная картинка пр
   await expect(cover).toHaveCSS('object-position', '50% 50%')
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 })
-    const rect = await cover.boundingBox()
-    expect(rect!.width).toBeCloseTo(rect!.height, 0)
+    await expect.poll(async () => {
+      const rect = await cover.boundingBox()
+      return rect?.width && rect.height ? Math.abs(rect.width - rect.height) : Infinity
+    }).toBeLessThan(0.5)
   }
   for (const id of ['OWDcn7hl16A', 'e1xCOsgWG0M']) {
     await page.getByRole('button', { name: 'Следующий трек' }).click()

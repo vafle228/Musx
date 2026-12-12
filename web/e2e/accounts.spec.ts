@@ -45,6 +45,33 @@ test.describe('Аккаунты в Compose', () => {
     await expect(page.getByText(email)).toHaveCount(0)
   })
 
+  test('выход очищает дубликат вкладки и сохраняет отдельный вход того же слушателя', async ({ page, context }) => {
+    const email = randomUUID() + '@example.com'
+    await page.goto('/')
+    await enter(page, email, 'Алиса')
+    // Окно с opener получает копию sessionStorage, а новый вход в другой вкладке — свой токен.
+    const popup = page.waitForEvent('popup')
+    await page.evaluate(() => { window.open(location.href, '_blank') })
+    const copy = await popup
+    await button(copy, 'Профиль').click()
+    await expect(copy.getByText(email)).toBeVisible()
+    const separate = await context.newPage()
+    await separate.goto('/')
+    await enter(separate, email)
+    await button(separate, 'Профиль').click()
+    await expect(separate.getByText(email)).toBeVisible()
+
+    await logout(page)
+
+    await expect(copy.getByText(email)).toHaveCount(0)
+    await button(copy, 'Профиль').click()
+    await expect(button(copy, 'Войти')).toBeVisible()
+    await expect(separate.getByText(email)).toBeVisible()
+    await separate.reload()
+    await button(separate, 'Профиль').click()
+    await expect(separate.getByText(email)).toBeVisible()
+  })
+
   test('прослушивание YouTube сохраняется только у первого слушателя', async ({ page }) => {
     test.skip(!process.env.MUSX_LIVE_YOUTUBE, 'Нужны YouTube и декодер AAC')
     test.setTimeout(150_000)

@@ -95,6 +95,22 @@ test('после перезагрузки профиль восстанавли�
   expect(screen.getByText(/Сеанс завершён/)).toBeTruthy()
 })
 
+test('возврат из кэша браузера перепроверяет сеанс и скрывает профиль только после 401', async () => {
+  sessionStorage.setItem('musx.session', JSON.stringify(access()))
+  api.mockResolvedValueOnce(Response.json(profile)).mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  await act(async () => { render(<App />) })
+  click('Профиль')
+  const restore = () => act(async () => { fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true })) })
+
+  await restore()
+  expect(screen.getByText(profile.email)).toBeTruthy()
+  await restore()
+  expect(screen.queryByText(profile.email)).toBeNull()
+  expect(sessionStorage.length).toBe(0)
+})
+
 test('запоздалый ответ 401 старого сеанса не завершает новый', async () => {
   sessionStorage.setItem('musx.session', JSON.stringify(access()))
   api.mockResolvedValueOnce(Response.json(profile)).mockResolvedValueOnce(Response.json({ items: [] }))

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { connectAccount, getToken, request } from './api'
 
 type Access = { accessToken: string; expiresAt: string }
@@ -20,6 +20,7 @@ export function useAccount() {
   const [profile, setProfile] = useState<Profile>()
   const [failed, setFailed] = useState(false)
   const [expired, setExpired] = useState(false)
+  const channel = useRef<BroadcastChannel | null>(null)
 
   function change(session?: Session, expired = false) {
     const next = session && { accessToken: session.accessToken, expiresAt: session.expiresAt }
@@ -43,6 +44,20 @@ export function useAccount() {
     const expiresAt = Date.parse(access.expiresAt)
     let timer: number
 
+    // Дубликат вкладки наследует токен. Передаём только сигнал, каждая вкладка проверяет свой сеанс.
+    function revalidate() {
+      // request сбрасывает профиль при 401. Временный сбой сети не завершает сеанс.
+      void request('/me', AbortSignal.timeout(15_000)).catch(() => {})
+    }
+    function onShow(event: PageTransitionEvent) {
+      if (event.persisted) revalidate()
+    }
+    if (window.BroadcastChannel) {
+      channel.current = new BroadcastChannel(sessionKey)
+      channel.current.onmessage = revalidate
+    }
+    window.addEventListener('pageshow', onShow)
+
     // Сеанс может быть длиннее предельной задержки setTimeout.
     function check() {
       const remaining = expiresAt - Date.now()
@@ -51,6 +66,9 @@ export function useAccount() {
     }
     check()
     return () => {
+      window.removeEventListener('pageshow', onShow)
+      channel.current?.close()
+      channel.current = null
       clearTimeout(timer)
       disconnect()
     }
@@ -70,7 +88,10 @@ export function useAccount() {
   async function logout() {
     if (!access) return
     await request('/session', AbortSignal.timeout(15_000), 'DELETE', undefined, access.accessToken)
-    if (access.accessToken === getToken()) change()
+    if (access.accessToken === getToken()) {
+      channel.current?.postMessage('logout')
+      change()
+    }
   }
 
   return { token: access?.accessToken, profile, failed, expired, change, logout, retry: () => setFailed(false) }
