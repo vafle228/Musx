@@ -31,7 +31,13 @@ main:focus { outline: none; }
 :where(.app) h2 { font-size: clamp(26px, 2.3vw, var(--mx-type-title)); }
 .app p, .app small { color: var(--mx-muted); }
 .app .mx-button { font-weight: var(--mx-weight-medium); }
-.app .link { color: var(--mx-accent); padding-inline: 0; }
+.app .link {
+  color: var(--mx-accent);
+  padding-inline: var(--mx-space-3);
+  margin-inline-start: calc(-1 * var(--mx-space-3));
+}
+.recent .link { margin-inline: 0 calc(-1 * var(--mx-space-3)); }
+.liked-list + .link { margin-top: var(--mx-space-2); }
 .app .link span { font-size: 1.2em; }
 .app .back { margin-left: -16px; }
 .back .mx-icon { transform: rotate(90deg); }
@@ -61,13 +67,25 @@ main:focus { outline: none; }
   border: 1px solid var(--mx-line);
   border-radius: var(--mx-panel-radius);
 }
-.bar .mx-button { font-size: var(--mx-type-body); font-weight: 500; }
+.bar nav .mx-button {
+  font-size: var(--mx-type-body);
+  font-weight: 500;
+  border-radius: calc(var(--mx-panel-radius) - 4px);
+}
 .bar nav .mx-button[aria-current], .bar .avatar {
   background: var(--mx-selected);
   color: color-mix(in srgb, var(--mx-accent) 55%, var(--mx-text));
   font-weight: var(--mx-weight-medium);
 }
-.bar .avatar { justify-self: end; width: var(--mx-target); padding: 0; grid-column: 3; }
+.bar .avatar {
+  grid-column: 3;
+  justify-self: end;
+  width: var(--mx-target);
+  height: var(--mx-target);
+  padding: 0;
+  border: 0;
+  font-size: var(--mx-type-body);
+}
 .bar .avatar[aria-current] { outline: 2px solid var(--mx-accent); }
 .app:is([data-musx-platform="ios"], [data-musx-platform="macos"]):not([data-musx-material="solid"]) nav,
 .app[data-musx-material="glass"] nav {
@@ -78,7 +96,10 @@ main:focus { outline: none; }
   backdrop-filter: var(--mx-panel-blur);
 }
 .track { min-width: 0; position: relative; container: track / inline-size; }
-/* В широком списке оставляем место под часы и индикатор даже у коротких песен. */
+/* Индикатор активной записи не должен сдвигать длительность в соседний столбец. */
+:where(.track) .mx-track {
+  grid-template-columns: var(--mx-track-art) minmax(0, 1fr) auto auto 24px var(--mx-target);
+}
 @container track (min-width: 541px) {
   .track .mx-track {
     grid-template-columns: var(--mx-track-art) minmax(0, 1fr) 11rem 8ch 24px var(--mx-target);
@@ -184,7 +205,7 @@ main:focus { outline: none; }
 
 @media (max-width: 1000px) {
   .app { --edge: 3.65vw; }
-  .bar .mx-button { padding-inline: 12px; font-size: var(--mx-type-label); }
+  .bar nav .mx-button { font-size: var(--mx-type-label); }
   .brand { font-size: 21px; }
   .seed h2 { margin-top: .25em; }
   .search .shelf { --columns: 3; }
@@ -216,6 +237,7 @@ main:focus { outline: none; }
   .bar nav .mx-button {
     flex: 1;
     padding: 0;
+    border-radius: var(--mx-radius-round);
     gap: 5px;
     flex-direction: column;
     font-size: var(--mx-type-caption);
@@ -232,7 +254,7 @@ main:focus { outline: none; }
   .search .shelf { --columns: 2; }
   .search > h2, .youtube .heading, .history h2, .profile h2 { margin-block: 28px 14px; }
   .collection .heading { align-items: start; flex-direction: column; gap: 8px; }
-  .collection .heading .mx-button { padding-left: 0; }
+  .collection .heading .mx-button { margin-inline-start: calc(-1 * var(--mx-space-4)); }
   .favorites { margin-top: 16px; }
   .liked-list { grid-template-columns: minmax(0, 1fr); }
   .history-row { gap: 8px; }

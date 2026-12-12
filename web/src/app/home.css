@@ -9,7 +9,6 @@
   padding: 0;
   line-height: 1;
   gap: .04em;
-  text-shadow: 0 2px 16px #faf0ff;
 }
 .wave .mx-wave .mx-icon { width: 1.2em; height: 1.2em; }
 .wave .mx-wave[aria-busy="true"] { font-size: clamp(22px, 5vw, 44px); gap: 12px; }
@@ -136,8 +135,6 @@
   .wave .mx-wave {
     font-size: clamp(28px, 8.72vw, var(--mx-type-wave-compact));
     padding-bottom: 16px;
-    background-image: radial-gradient(ellipse 43% 18% at 50% 47%, #f3ddff 40%, transparent),
-      url('@musx/design/assets/wave-compact.svg');
   }
   .wave .choose { top: calc(50% + 24px); min-height: var(--mx-target); padding-inline: 18px; gap: 10px; }
   .moods h2 { margin: 18px 0 24px; }

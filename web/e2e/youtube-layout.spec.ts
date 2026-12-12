@@ -46,6 +46,64 @@ test('площадка и длительность выровнены у пес�
   }
 })
 
+test('в узкой коллекции индикатор не сдвигает время, у «Показать все» есть отступы', async ({ page }) => {
+  const menus = page.locator('.youtube').getByRole('button', { name: /Ещё о треке/ })
+  for (const more of (await menus.all()).slice(0, 5)) {
+    await more.click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Мне нравится' }).click()
+  }
+  await page.getByRole('button', { name: 'Коллекция' }).click()
+  const rows = page.locator('.liked-list .mx-track')
+  await rows.first().locator('.mx-track-hit').click()
+  await expect(rows.first()).toHaveAttribute('data-state', 'playing')
+  const showAll = page.getByRole('button', { name: 'Показать все' })
+  await showAll.hover()
+  expect(await showAll.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))).toBeGreaterThan(0)
+  await showAll.click()
+  await expect(rows).toHaveCount(5)
+  for (const width of [320, 390, 701, 806, 1440]) {
+    await page.setViewportSize({ width, height: 840 })
+    const offsets = await rows.evaluateAll(items => items.map(row =>
+      row.getBoundingClientRect().right - row.querySelector('.mx-track-time')!.getBoundingClientRect().right))
+    for (const offset of offsets) expect(offset).toBeCloseTo(offsets[0], 1)
+  }
+})
+
+test('после перехода длинное название не вытесняет отмену, оценку можно снять в истории', async ({ page }) => {
+  const click = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
+  await page.clock.install()
+  await click('Моя волна')
+  await click('Своя волна')
+  await click(/Открыть плеер/)
+  await click('Очередь')
+  await click('Меньше такого')
+  const replacement = page.locator('.queue-row').first()
+  await expect(replacement).toContainText('Undress Rehearsal 5')
+  await replacement.locator('.mx-track-hit').click()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 5')
+  await click('К плееру')
+  const feedback = page.locator('.wave-feedback')
+  await expect(feedback).toContainText('Меньше такого')
+  for (const width of [320, 390, 701, 806, 1440]) {
+    await page.setViewportSize({ width, height: width === 701 ? 475 : 640 })
+    await expect(feedback.getByRole('button', { name: 'Отменить' })).toBeInViewport({ ratio: 1 })
+    const notice = await feedback.boundingBox()
+    const title = await page.locator('.details h1').boundingBox()
+    expect(notice && title && (notice.y + notice.height <= title.y || notice.x + notice.width <= title.x)).toBeTruthy()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+  await page.clock.fastForward(6000)
+  await expect(feedback).toHaveCount(0)
+  await click(/Свернуть плеер/)
+  await click('Вся история')
+  await click(/Ещё о треке Undress Rehearsal 0/)
+  const undo = page.waitForResponse(response =>
+    response.url().includes('/api/queue/feedback/undo') && response.request().method() === 'DELETE')
+  await click('Отменить «Меньше такого»')
+  expect((await undo).ok()).toBe(true)
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 5')
+})
+
 test('обложка 1:1 в плеере, запасная картинка при ошибке и заглушке YouTube', async ({ page }) => {
   const rows = page.locator('.youtube .mx-track')
   await expect(rows.first().locator('img')).toHaveAttribute('src', /\/mqdefault\.jpg$/)

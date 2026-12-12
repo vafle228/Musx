@@ -72,6 +72,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const [restart, setRestart] = useState<{ target: Target; song?: Song }>()
   const [needsTap, setNeedsTap] = useState(false)
   const [sendingFeedback, setSendingFeedback] = useState(false)
+  const [feedbackHidden, setFeedbackHidden] = useState(false)
   const lifetime = useRef(new AbortController())
   const operations = useRef(Promise.resolve())
   const revision = useRef<number | undefined>(undefined)
@@ -109,6 +110,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function update(snapshot: PlaybackQueue, feedback?: Feedback | null) {
     revision.current = snapshot.revision
     const nextFeedback = feedback && current ? { ...feedback, entry: current } : undefined
+    if (nextFeedback) setFeedbackHidden(false)
     setSession(s => {
       // За время запроса слушатель мог открыть демоальбом без звука.
       if (s.current && !s.current.song.trackId) return s
@@ -494,6 +496,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   const feedbackForCurrent = !!session.feedback && session.feedback.entry.id === current?.id
 
+  // Плашка общая для плеера и очереди. При переходах между ними отсчёт продолжается.
+  useEffect(() => {
+    if (!session.feedback) return
+    const timer = setTimeout(() => setFeedbackHidden(true), 6000)
+    return () => clearTimeout(timer)
+  }, [session.feedback])
+
   function undoFeedback() {
     if (session.feedback && !sendingFeedback)
       change({ method: 'DELETE', path: `feedback/${session.feedback.feedbackId}` })
@@ -527,6 +536,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   return { ...session, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
     startWave, startDemo, enqueue, play, skip, move, remove, request, cancel: dismiss, needsTap,
     lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
+    feedbackNotice: feedbackHidden ? undefined : session.feedback,
     restart: !!restart, dismissRestart: () => setRestart(undefined),
     confirmRestart: () => restart && switchTo(restart.target, restart.song, 'restart'),
     refreshQueue: () => refreshQueue('open'),
