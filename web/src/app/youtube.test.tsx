@@ -368,6 +368,31 @@ test('при нехватке звука ждёт буфер текущей пе
   expect(posts()).toBe(6)
 })
 
+test('дальние загрузки делят одно соединение и не задерживают подтверждение ближайшего трека', async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!
+  let finish!: () => void
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const started: string[] = []
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    if (url === '/api/preparations') {
+      const { target, preload } = JSON.parse(String(options?.body))
+      if (preload) started.push(target.entryId)
+      if (target.entryId === 'wave-4') await gate
+    }
+    return original(url, options)
+  })
+  const { result } = await startBuffered()
+  expect(started).toEqual(['wave-1', 'wave-2', 'wave-3', 'wave-4'])
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.skip())
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(started).not.toContain('wave-5')
+  available(players[1])
+  await act(async () => finish())
+  await act(async () => result.current.seek(2))
+  expect(started.at(-1)).toBe('wave-5')
+})
+
 test('тройной пропуск с пустым буфером идёт сразу к третьей позиции и не запускает промежуточные', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.startWave())

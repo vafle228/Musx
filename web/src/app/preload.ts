@@ -9,7 +9,7 @@ type Slot = {
   controller: AbortController
   reserved: Promise<Ticket | undefined>
   audio?: Promise<Prepared | undefined>
-  prefix?: boolean
+  prefix?: 'loading' | 'done'
   expiresAt?: number
   failed?: boolean
   loading: boolean
@@ -79,9 +79,14 @@ export class PreloadWindow {
   private fill() {
     if (!this.plan) return
     const { ids, economy, rapid, token, likes, buffered } = this.plan
-    let busy = [...this.slots.values()].filter(s => s.loading).length
+    const active = [...this.slots.values()]
+    let busy = active.filter(s => s.loading).length
+    // HTTP/1.1. Оставляем место для PUT даже при трёх открытых Range и звучащем треке.
+    // Четвёртая и пятая позиции делят одно фоновое соединение.
+    let distantBusy = active.some(s => s.prefix === 'loading' || (s.loading && !s.audio))
     for (const [index, id] of ids.entries()) {
       let slot = this.slots.get(id)
+      if (index >= 3 && distantBusy) continue
       if (!slot) {
         // Если основная дорожка уже набрала запас, не задерживаем третью песню за двумя первыми.
         const spareCapacity = rapid || (index < 3 && buffered >= 12)
@@ -97,6 +102,7 @@ export class PreloadWindow {
         slot = created
         this.slots.set(id, created)
         busy++
+        distantBusy ||= index >= 3
         void reserved.then(ticket => {
           created.loading = false
           created.expiresAt = ticket?.expiresAt
@@ -108,15 +114,19 @@ export class PreloadWindow {
       if (slot.failed) continue
       if (index < 3) {
         void buffer(slot, economy ? 160 : index === 0 ? 512 : 256)
-      } else if (rapid && !slot.prefix) {
+      } else if (rapid && !slot.loading && !slot.prefix) {
         // Три ожидающих Range-запроса уже занимают соединения с этим хостом.
         // Начала двух дальних записей в серии пропусков оставляем в памяти API.
-        slot.prefix = true
+        slot.prefix = 'loading'
+        distantBusy = true
         const signal = AbortSignal.any([slot.controller.signal, AbortSignal.timeout(45_000)])
         void slot.reserved.then(ticket => {
           if (ticket && !signal.aborted && !slot?.audio)
             return request('/preparations/' + ticket.preparationId + '/prefix', signal, 'POST', undefined, token)
-        }).catch(() => {})
+        }).catch(() => {}).finally(() => {
+          slot.prefix = 'done'
+          if (this.slots.get(id) === slot) this.fill()
+        })
       }
     }
   }
