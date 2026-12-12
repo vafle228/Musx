@@ -1,26 +1,32 @@
+using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Musx.Infrastructure.Persistence;
 using Npgsql;
 using NUnit.Framework;
 
-namespace Musx.Api.IntegrationTests;
+namespace Musx.Infrastructure.Tests.Persistence;
 
 public class PostgresConnectionTests
 {
     [Test]
-    public void PostgresPasswordRoundTripsThroughTheConnectionString()
+    public void FromConfiguration_PreservesPassword_WhenItContainsQuotesAndSeparators()
     {
+        // Arrange
         const string password = "quoted\";test' only";
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["POSTGRES_PASSWORD"] = password }).Build();
 
-        var settings = new NpgsqlConnectionStringBuilder(PostgresConnection.FromConfiguration(configuration));
-        Assert.That(settings.Password, Is.EqualTo(password));
+        // Act
+        var connectionString = PostgresConnection.FromConfiguration(configuration);
+
+        // Assert
+        new NpgsqlConnectionStringBuilder(connectionString).Password.Should().Be(password);
     }
 
     [Test]
-    public void ExplicitConnectionStringTakesPrecedenceOverIndividualSettings()
+    public void FromConfiguration_PrefersExplicitConnectionString_WhenIndividualSettingsExist()
     {
+        // Arrange
         const string connectionString = "Host=external;Database=other";
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
@@ -29,6 +35,10 @@ public class PostgresConnectionTests
                 ["POSTGRES_PORT"] = "unused"
             }).Build();
 
-        Assert.That(PostgresConnection.FromConfiguration(configuration), Is.EqualTo(connectionString));
+        // Act
+        var result = PostgresConnection.FromConfiguration(configuration);
+
+        // Assert
+        result.Should().Be(connectionString);
     }
 }

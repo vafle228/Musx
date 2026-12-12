@@ -5,14 +5,80 @@
     "version": "v1"
   },
   "paths": {
-    "/queue": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Musx.Api"
+        ],
+        "summary": "Проверить, что API отвечает",
+        "operationId": "GetHealth",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/{mediaId}": {
       "get": {
         "tags": [
           "Playback"
         ],
-        "summary": "Прочитать подтверждённую запись и версию очереди сеанса",
-        "operationId": "GetQueue",
+        "summary": "Прочитать звук целиком или по диапазону байтов",
+        "operationId": "GetMedia",
+        "parameters": [
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "audio/mp4": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content",
+            "content": {
+              "audio/mp4": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized",
             "content": {
@@ -23,22 +89,73 @@
               }
             }
           },
-          "200": {
-            "description": "OK",
+          "416": {
+            "description": "Range Not Satisfiable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaybackQueue"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           }
-        },
-        "security": [
+        }
+      },
+      "head": {
+        "tags": [
+          "Playback"
+        ],
+        "summary": "Получить размер и тип аудио без тела ответа",
+        "operationId": "HeadMedia",
+        "parameters": [
           {
-            "playerSession": [ ]
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
-        ]
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "206": {
+            "description": "Partial Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "416": {
+            "description": "Range Not Satisfiable"
+          }
+        }
       }
     },
     "/preparations": {
@@ -51,6 +168,11 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareRequest"
+              }
+            },
+            "application/*+json": {
               "schema": {
                 "$ref": "#/components/schemas/PrepareRequest"
               }
@@ -186,6 +308,42 @@
         ]
       }
     },
+    "/queue": {
+      "get": {
+        "tags": [
+          "Playback"
+        ],
+        "summary": "Прочитать подтверждённую запись и версию очереди сеанса",
+        "operationId": "GetQueue",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackQueue"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
     "/queue/current": {
       "put": {
         "tags": [
@@ -211,6 +369,11 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Activation"
+              }
+            },
+            "application/*+json": {
               "schema": {
                 "$ref": "#/components/schemas/Activation"
               }
@@ -285,150 +448,6 @@
             "playerSession": [ ]
           }
         ]
-      }
-    },
-    "/media/{mediaId}": {
-      "get": {
-        "tags": [
-          "Playback"
-        ],
-        "summary": "Прочитать звук целиком или по диапазону байтов",
-        "operationId": "GetMedia",
-        "parameters": [
-          {
-            "name": "mediaId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ticket",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Range",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "audio/mp4": {
-                "schema": {
-                  "$ref": "#/components/schemas/Stream"
-                }
-              }
-            }
-          },
-          "206": {
-            "description": "Partial Content",
-            "content": {
-              "audio/mp4": {
-                "schema": {
-                  "$ref": "#/components/schemas/Stream"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "416": {
-            "description": "Range Not Satisfiable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "head": {
-        "tags": [
-          "Playback"
-        ],
-        "summary": "Получить размер и тип аудио без тела ответа",
-        "operationId": "HeadMedia",
-        "parameters": [
-          {
-            "name": "mediaId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ticket",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Range",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/health": {
-      "get": {
-        "tags": [
-          "Musx.Api"
-        ],
-        "summary": "Проверить, что API отвечает",
-        "operationId": "GetHealth",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            }
-          }
-        }
       }
     }
   },
@@ -769,10 +788,10 @@
   },
   "tags": [
     {
-      "name": "Playback"
+      "name": "Musx.Api"
     },
     {
-      "name": "Musx.Api"
+      "name": "Playback"
     }
   ]
 }

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Musx.Infrastructure/Musx.Infrastructure.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
+    <Compile Include="../Fixtures/Mp4Fixture.cs" Link="Fixtures/Mp4Fixture.cs" />
+  </ItemGroup>
+</Project>

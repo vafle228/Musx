@@ -1,113 +1,82 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Web;
+using CliWrap;
+using Musx.Infrastructure.Providers.YouTube.Exceptions;
+using Musx.Infrastructure.Providers.YouTube.Interfaces;
+using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Infrastructure.Providers.YouTube;
 
-public sealed record YouTubeAudio(string Title, string Artist, TimeSpan Duration, Uri Url,
-    long SizeBytes, string UserAgent, DateTimeOffset ExpiresAt);
-
-public sealed class YouTubeException(string message) : Exception(message);
-
-public interface IYouTubeResolver
+public sealed class YouTubeResolver : IYouTubeResolver
 {
-    Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken);
-}
+    private const string WatchUrl = "https://www.youtube.com/watch?v=";
+    private const string AudioFormat = "bestaudio[ext=m4a][protocol=https][filesize>0]";
+    private const string MetadataTemplate = "%(.{id,title,artist,uploader,duration,filesize,url,http_headers})j";
 
-public sealed class YouTubeResolver(string executable) : IYouTubeResolver
-{
+    private static readonly string[] Arguments =
+    [
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-playlist",
+        "--js-runtimes", "node",
+        "--encoding", "utf-8",
+        "--socket-timeout", "10",
+        "--extractor-retries", "1",
+        "--extractor-args", "youtube:skip=hls",
+        "--format", AudioFormat,
+        "--print", MetadataTemplate,
+        "--"
+    ];
+
+    private readonly string executable;
+    private readonly TimeProvider clock;
+
+    public YouTubeResolver(string executable, TimeProvider clock)
+    {
+        this.executable = executable;
+        this.clock = clock;
+    }
+
     public static bool IsValidId(string? videoId) =>
         videoId is { Length: 11 } && videoId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     public async Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken)
     {
-        if (!IsValidId(videoId)) throw new YouTubeException("Некорректный идентификатор видео YouTube.");
+        if (!IsValidId(videoId))
+            throw new YouTubeException(YouTubeErrorCode.InvalidVideoId);
+
         cancellationToken.ThrowIfCancellationRequested();
 
-        var start = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            RedirectStandardError = true,
-            ArgumentList =
-            {
-                "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--js-runtimes", "node",
-                "--encoding", "utf-8", "--socket-timeout", "10", "--extractor-retries", "1",
-                "--extractor-args", "youtube:skip=hls",
-                "--format", "bestaudio[ext=m4a][protocol=https][filesize>0]",
-                "--print", "%(.{id,title,artist,uploader,duration,filesize,url,http_headers})j",
-                "--", $"https://www.youtube.com/watch?v={videoId}"
-            }
-        };
+        var json = await ReadMetadataAsync(videoId, cancellationToken);
 
-        using var process = new Process { StartInfo = start };
-        try
-        {
-            process.Start();
-        }
-        catch (Win32Exception)
-        {
-            throw new YouTubeException("Не удалось запустить yt-dlp на сервере.");
-        }
-
-        // В stderr могут попасть подписанные URL. Читаем оба потока одновременно, без записи в журнал.
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            throw;
-        }
-
-        await Task.WhenAll(output, errors);
-        if (process.ExitCode != 0) throw new YouTubeException("Не удалось получить звук с YouTube.");
-        return ParseAudio(videoId, await output);
+        return YouTubeAudioParser.Parse(videoId, json, clock.GetUtcNow());
     }
 
-    public static YouTubeAudio ParseAudio(string videoId, string json)
+    private async Task<string> ReadMetadataAsync(string videoId, CancellationToken cancellationToken)
     {
-        Metadata? data;
+        // stderr может содержать подписанные ссылки. Читаем его параллельно с выводом, без записи в журнал.
+        var output = new StringBuilder();
+        var command = Cli.Wrap(executable)
+            .WithArguments(Arguments.Append(WatchUrl + videoId))
+            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output, Encoding.UTF8))
+            .WithStandardErrorPipe(PipeTarget.ToStream(Stream.Null))
+            .WithValidation(CommandResultValidation.None);
+
         try
         {
-            data = JsonSerializer.Deserialize<Metadata>(json, JsonSerializerOptions.Web);
-        }
-        catch (JsonException)
-        {
-            throw new YouTubeException("Не удалось прочитать ответ yt-dlp.");
-        }
+            var result = await command.ExecuteAsync(cancellationToken);
+            if (result.ExitCode != 0)
+                throw new YouTubeException(YouTubeErrorCode.AudioUnavailable);
 
-        if (data is null || data.Id != videoId || string.IsNullOrWhiteSpace(data.Title)
-            || !(data.Duration > 0 && data.Duration < TimeSpan.MaxValue.TotalSeconds) || data.Filesize <= 0
-            || !Uri.TryCreate(data.Url, UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo != ""
-            || !uri.IdnHost.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new YouTubeException("YouTube не вернул подходящий аудиопоток.");
+            return output.ToString();
         }
-
-        var expiry = HttpUtility.ParseQueryString(uri.Query)["expire"];
-        if (!long.TryParse(expiry, out var seconds) || seconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            || seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        catch (Win32Exception exception)
         {
-            throw new YouTubeException("Ссылка YouTube недействительна. Попробуйте ещё раз.");
+            throw new YouTubeException(YouTubeErrorCode.StartFailed, exception);
         }
-
-        return new YouTubeAudio(data.Title, data.Artist ?? data.Uploader ?? "YouTube",
-            TimeSpan.FromSeconds(data.Duration), uri, data.Filesize,
-            data.Headers?.GetValueOrDefault("User-Agent") ?? "Mozilla/5.0",
-            DateTimeOffset.FromUnixTimeSeconds(seconds));
+        catch (IOException exception)
+        {
+            throw new YouTubeException(YouTubeErrorCode.InvalidResponse, exception);
+        }
     }
-
-    private sealed record Metadata(string? Id, string? Title, string? Artist, string? Uploader,
-        double Duration, long Filesize, string? Url,
-        [property: JsonPropertyName("http_headers")] Dictionary<string, string>? Headers);
 }

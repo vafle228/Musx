@@ -1,3 +1,4 @@
+using Musx.Infrastructure.Providers.YouTube.Mp4;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace Musx.Infrastructure.Providers.YouTube;
@@ -6,71 +7,102 @@ namespace Musx.Infrastructure.Providers.YouTube;
 // заголовки всех предыдущих фрагментов, даже когда в начале есть индекс sidx.
 public static class Mp4SeekIndex
 {
+    private const int MaxPrefixSize = 64 * 1024;
+    private const int BoxHeaderSize = 8;
+    private const int TfraHeaderSize = 24;
+    private const int MfroSize = 16;
+
+    // В tfra версии 1 за временем и смещением идут номера traf, trun и sample по одному байту.
+    private const int EntrySize = sizeof(ulong) + sizeof(long) + 3;
+
     public static byte[] Create(ReadOnlySpan<byte> prefix, long fileSize)
     {
-        if (prefix.Length > fileSize) return [];
-        prefix = prefix[..Math.Min(prefix.Length, 65536)];
-        var ftyp = BoxSize(prefix, "ftyp"u8);
-        if (ftyp < 16) return [];
-        var moov = BoxSize(prefix[ftyp..], "moov"u8);
-        if (moov == 0) return [];
-        var index = prefix[(ftyp + moov)..];
-        var size = BoxSize(index, "sidx"u8);
-        if (size < 32 || index[8] > 1) return [];
-
-        // Только один плоский индекс YouTube, за которым сразу идут moof + mdat.
-        var wide = index[8] == 1;
-        var header = wide ? 40 : 32;
-        if (size < header || ReadUInt32BigEndian(index[12..]) == 0 || ReadUInt32BigEndian(index[16..]) == 0)
+        if (prefix.Length > fileSize)
             return [];
-        var time = wide ? ReadUInt64BigEndian(index[20..]) : ReadUInt32BigEndian(index[20..]);
-        var firstOffset = wide ? ReadUInt64BigEndian(index[28..]) : ReadUInt32BigEndian(index[24..]);
-        var count = ReadUInt16BigEndian(index[(header - 2)..]);
-        if (firstOffset != 0 || count == 0 || size != header + count * 12) return [];
-        long offset = ftyp + moov + size;
-        if (offset > prefix.Length - 8) return [];
 
-        // tfra v1: время и смещение по 8 байт, номера traf, trun и sample по одному байту.
-        var result = new byte[8 + 24 + count * 19 + 16];
-        var tail = result.AsSpan();
-        WriteInt32BigEndian(tail, tail.Length);
-        "mfra"u8.CopyTo(tail[4..]);
-        WriteInt32BigEndian(tail[8..], tail.Length - 24);
-        "tfra"u8.CopyTo(tail[12..]);
-        tail[16] = 1;
-        index[12..16].CopyTo(tail[20..]);
-        WriteInt32BigEndian(tail[28..], count);
-        for (var i = 0; i < count; i++)
-        {
-            var reference = index[(header + i * 12)..];
-            // Старший бит размера означает ссылку на вложенный sidx.
-            var length = ReadInt32BigEndian(reference);
-            var duration = ReadUInt32BigEndian(reference[4..]);
-            if (length < 16 || duration == 0 || time > ulong.MaxValue - duration) return [];
-            if (offset <= prefix.Length - 8)
-            {
-                var fragment = prefix[(int)offset..];
-                var moof = ReadInt32BigEndian(fragment);
-                if (!fragment[4..8].SequenceEqual("moof"u8) || moof < 8 || moof > length - 8) return [];
-            }
-            var entry = tail[(32 + i * 19)..];
-            WriteUInt64BigEndian(entry, time);
-            WriteInt64BigEndian(entry[8..], offset);
-            entry[16] = entry[17] = entry[18] = 1;
-            time += duration;
-            offset += length;
-        }
-        if (offset != fileSize) return [];
-        WriteInt32BigEndian(tail[^16..], 16);
-        "mfro"u8.CopyTo(tail[^12..]);
-        WriteInt32BigEndian(tail[^4..], tail.Length);
+        prefix = prefix[..Math.Min(prefix.Length, MaxPrefixSize)];
+        if (!SegmentIndex.TryRead(prefix, out var index))
+            return [];
+
+        var tfraSize = TfraHeaderSize + index.Count * EntrySize;
+        var result = new byte[BoxHeaderSize + tfraSize + MfroSize];
+        var tfra = result.AsSpan(BoxHeaderSize, tfraSize);
+
+        WriteBoxHeader(result, "mfra"u8);
+        WriteTrackHeader(tfra, index);
+
+        if (!TryWriteEntries(tfra[TfraHeaderSize..], prefix, index, fileSize))
+            return [];
+
+        var footer = result.AsSpan(^MfroSize);
+        WriteBoxHeader(footer, "mfro"u8);
+        WriteInt32BigEndian(footer[^sizeof(int)..], result.Length);
+
         return result;
     }
 
-    private static int BoxSize(ReadOnlySpan<byte> data, ReadOnlySpan<byte> type)
+    private static void WriteBoxHeader(Span<byte> box, ReadOnlySpan<byte> type)
     {
-        if (data.Length < 8 || !data[4..8].SequenceEqual(type)) return 0;
-        var size = ReadInt32BigEndian(data);
-        return size >= 8 && size <= data.Length ? size : 0;
+        WriteInt32BigEndian(box, box.Length);
+        type.CopyTo(box[sizeof(int)..]);
+    }
+
+    private static void WriteTrackHeader(Span<byte> tfra, SegmentIndex index)
+    {
+        WriteBoxHeader(tfra, "tfra"u8);
+        tfra[BoxHeaderSize] = 1;
+        WriteUInt32BigEndian(tfra[12..], index.TrackId);
+        WriteInt32BigEndian(tfra[20..], index.Count);
+    }
+
+    private static bool TryWriteEntries(
+        Span<byte> entries,
+        ReadOnlySpan<byte> prefix,
+        SegmentIndex index,
+        long fileSize)
+    {
+        var time = index.FirstTimestamp;
+        var offset = index.FirstFragmentOffset;
+
+        for (var i = 0; i < index.Count; i++)
+        {
+            var (length, duration) = index.GetReference(i);
+            if (duration == 0 || time > ulong.MaxValue - duration)
+                return false;
+
+            if (!IsValidFragment(prefix, offset, length))
+                return false;
+
+            WriteEntry(entries.Slice(i * EntrySize, EntrySize), time, offset);
+            time += duration;
+            offset += length;
+        }
+
+        return offset == fileSize;
+    }
+
+    private static bool IsValidFragment(ReadOnlySpan<byte> prefix, long offset, int length)
+    {
+        // Вложенный sidx помечен старшим битом размера и читается как отрицательная длина.
+        if (length < 2 * BoxHeaderSize)
+            return false;
+
+        // Только начало файла доступно без дополнительных запросов к CDN.
+        if (offset > prefix.Length - BoxHeaderSize)
+            return true;
+
+        var fragment = prefix[(int)offset..];
+        var moofSize = ReadInt32BigEndian(fragment);
+
+        return fragment[4..8].SequenceEqual("moof"u8)
+            && moofSize >= BoxHeaderSize
+            && moofSize <= length - BoxHeaderSize;
+    }
+
+    private static void WriteEntry(Span<byte> entry, ulong time, long offset)
+    {
+        WriteUInt64BigEndian(entry, time);
+        WriteInt64BigEndian(entry[sizeof(ulong)..], offset);
+        entry[^3..].Fill(1);
     }
 }
