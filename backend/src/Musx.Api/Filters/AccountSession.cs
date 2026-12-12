@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Mvc.Filters;
 using Musx.Api.Exceptions;
-using Musx.Api.Models.Responses;
 using Musx.Api.Services;
 
 namespace Musx.Api.Filters;
@@ -15,8 +14,7 @@ public sealed class AccountSession : IAsyncAuthorizationFilter
         this.sessions = sessions;
     }
 
-    public Profile Profile { get; private set; } = null!;
-    public Guid Id => Profile.UserId;
+    public Guid Id { get; private set; }
     public string TokenHash { get; private set; } = null!;
 
     public Task OnAuthorizationAsync(AuthorizationFilterContext context) =>
@@ -24,8 +22,8 @@ public sealed class AccountSession : IAsyncAuthorizationFilter
 
     internal async Task AuthenticateAsync(string token, CancellationToken cancellationToken)
     {
-        TokenHash = SessionService.Hash(token);
-        Profile = await sessions.AuthenticateAsync(TokenHash, cancellationToken);
+        TokenHash = AccountToken.Hash(token, ApiErrors.Unauthorized);
+        Id = await sessions.AuthenticateAsync(TokenHash, cancellationToken);
     }
 
     internal static string ReadToken(HttpContext http)

@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Appearance, Button, Icon, MusXLogo, PlaybackNotice, type AppearanceValue } from '@musx/design'
+import { Button, Icon, MusXLogo, PlaybackNotice } from '@musx/design'
 import waveCover from '@musx/design/assets/wave-sleeve.webp'
-import { AccountForm, AccountPanel, initial, RestoreAccount, type AccessMode } from './Account'
+import { AccountForm, AccountPanel, RestoreAccount, type AccessMode } from './Account'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
 import { MusicContext, type Page } from './music'
 import { FullPlayer, Mini, Queue } from './Playback'
+import { PlaylistPicker } from './Playlists'
+import { Avatar } from './Settings'
 import { useAccount } from './useAccount'
+import { guestAppearance, useAppearance } from './useAppearance'
 import { usePlayer } from './usePlayer'
 
 const sections = { home: 'Моя волна', search: 'Поиск', collection: 'Коллекция' }
@@ -18,6 +21,26 @@ type View = 'catalog' | 'player' | 'queue'
 
 export function App() {
   const account = useAccount()
+  const [reset, setReset] = useState<{ token: string; key: number }>()
+  useLayoutEffect(() => {
+    function openReset() {
+      if (!location.hash.startsWith('#reset=')) return
+      // Секрет нужен только этой форме. Убираем его из адреса и истории вкладки.
+      const token = location.hash.slice('#reset='.length)
+      setReset(previous => ({ token, key: (previous?.key ?? 0) + 1 }))
+      history.replaceState(history.state, '', location.pathname + location.search)
+    }
+    openReset()
+    window.addEventListener('hashchange', openReset)
+    return () => window.removeEventListener('hashchange', openReset)
+  }, [])
+  if (reset) return <AccountForm key={reset.key} mode="reset" resetToken={reset.token}
+    appearance={account.profile?.appearance ?? guestAppearance()} onReset={account.passwordChanged}
+    onClose={() => setReset(undefined)} onSession={session => {
+      account.change(session)
+      setReset(undefined)
+    }} />
+
   if (account.token && !account.profile) return <RestoreAccount account={account} />
   // При смене слушателя сбрасываем и очередь, и открытые результаты поиска, и сам аудиопоток.
   return <PlayerApp key={account.profile?.userId} account={account} />
@@ -29,7 +52,8 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const [access, setAccess] = useState<AccessMode>()
   const [page, setPage] = useState<Page>('home')
   const [view, setView] = useState<View>('catalog')
-  const [appearance, setAppearance] = useState<AppearanceValue>({ theme: 'system', material: 'auto', accent: 'wave' })
+  const preferences = useAppearance(account.token, account.profile?.appearance)
+  const appearance = preferences.value
   const historyParent = useRef<Page>('home')
   const profileParent = useRef<Page>('home')
   const lastPage = useRef(page)
@@ -131,7 +155,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
           </nav>
           <Button variant="quiet" className="avatar" aria-label="Профиль" aria-current={page === 'profile' ? 'page' : undefined}
             onClick={() => go(page === 'profile' ? profileParent.current : 'profile')}>
-            {account.profile ? initial(account.profile.name) :
+            {account.profile ? <Avatar {...account.profile} /> :
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
                 <circle cx="12" cy="8" r="4" /><path d="M4 21a8 7 0 0 1 16 0" />
               </svg>}
@@ -144,10 +168,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
           {page === 'history' && <History back={() => go(historyParent.current)} />}
           {page === 'collection' && <Collection />}
           {page === 'profile' && <section className="content profile">
-            <h1>Профиль</h1>
-            <AccountPanel account={account} open={setAccess} />
-            <h2>Оформление</h2>
-            <Appearance value={appearance} onChange={setAppearance} />
+            <AccountPanel account={account} open={setAccess} preferences={preferences} />
           </section>}
         </main>
       </div>
@@ -165,6 +186,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
       </div> : <div role="status" className="notice">
         {notice || (player.needsTap && 'Чтобы включить звук, нажми «Воспроизвести» в плеере')}
       </div>}
+      <PlaylistPicker />
     </div>
   </MusicContext.Provider>
 }

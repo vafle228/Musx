@@ -31,7 +31,8 @@ test('история группирует повторные запуски по
     .mockResolvedValueOnce(Response.json({ items: [row('first', 0), row('second', 1)], nextCursor: 'next' }))
     .mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValueOnce(Response.json({ items: [row('third', 1)] }))
-  vi.stubGlobal('fetch', fetchPage)
+  vi.stubGlobal('fetch', (url: string) => url === '/api/collection'
+    ? Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] })) : fetchPage(url))
   render(<HistoryView />)
   expect(await screen.findByText('Сегодня')).toBeTruthy()
   expect(screen.getByText('Вчера')).toBeTruthy()
@@ -48,10 +49,11 @@ test('история группирует повторные запуски по
 })
 
 test('демотреки без звука не попадают в историю аккаунта', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [] })))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/collection'
+    ? { likes: [], playlists: [], albums: [] } : { items: [] })))
   render(<HistoryView />)
   await screen.findByText('Найти трек')
   fireEvent.click(screen.getByText('Демо'))
   expect(screen.getByText('Найти трек')).toBeTruthy()
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/history'))).toHaveLength(1)
 })

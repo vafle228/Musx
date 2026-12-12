@@ -45,6 +45,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
     calls.push(`${options.method} ${url}`)
+    if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url.startsWith('/api/history/')) return new Response(null, { status: 204 })
     if (options.method === 'GET') return Response.json(server)
@@ -72,7 +73,8 @@ beforeEach(() => {
       }, { status: 201 })
     }
     if (options.method === 'DELETE') return new Response(null, { status: 204 })
-    if (conflict) return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
+    if (conflict || !url.endsWith('revision=' + server.revision))
+      return Response.json({ title: 'Очередь изменилась' }, { status: 409 })
     const { target } = lastPreparation()
     if (target.type === 'wave') {
       server.waveActive = true
@@ -148,6 +150,109 @@ test('волна учитывает лайки YouTube и ранний проп�
   players[1].currentTime = 30
   await act(async () => result.current.skip())
   expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
+})
+
+async function nearEnd() {
+  const hook = renderHook(usePlayer)
+  await act(async () => hook.result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => hook.result.current.seek(youtube[0].seconds - 41))
+  expect(players).toHaveLength(1)
+  await act(async () => hook.result.current.seek(youtube[0].seconds - 40))
+  return hook
+}
+
+test('за 40 секунд до конца буферизует только ближайший трек и подтверждает его по ended', async () => {
+  const { result } = await nearEnd()
+  expect(players[1].src).toContain('preload=true')
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.seek(youtube[0].seconds - 1))
+  expect(players).toHaveLength(2)
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(server.current?.entryId).toBe('wave-0')
+  expect(result.current.history).toHaveLength(1)
+  const before = calls.length
+
+  await act(async () => { fireEvent.ended(players[0]) })
+
+  expect(calls.slice(before)).toEqual(['PUT /api/queue/current?revision=8'])
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+  expect(result.current.history).toHaveLength(2)
+  expect(result.current.request).toBeUndefined()
+})
+
+test('после изменения очереди на другом устройстве отклоняет устаревший буфер и включает новую позицию', async () => {
+  const { result } = await nearEnd()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  server.upcoming.unshift(entry(2, 'manual'))
+  server.revision++
+
+  await act(async () => { fireEvent.ended(players[0]) })
+
+  expect(players[1].hasAttribute('src')).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(lastPreparation().target.entryId).toBe('manual-2')
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(result.current.current?.id).toBe('manual-2')
+})
+
+test('освобождает буфер при паузе, перемотке назад и выходе из плеера', async () => {
+  const { result, unmount } = await nearEnd()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.controls.onToggle())
+  expect(players[1].hasAttribute('src')).toBe(false)
+  await act(async () => result.current.controls.onToggle())
+  expect(players[2].hasAttribute('src')).toBe(true)
+  await act(async () => result.current.seek(5))
+  expect(players[2].hasAttribute('src')).toBe(false)
+  await act(async () => result.current.seek(145))
+  await act(async () => unmount())
+  expect(players[3].hasAttribute('src')).toBe(false)
+  expect(calls.filter(c => c.startsWith('DELETE /api/preparations'))).toHaveLength(3)
+})
+
+test('при смене первого трека отменяет старую подготовку и обновляет буфер', async () => {
+  const { result } = await nearEnd()
+  await act(async () => result.current.enqueue(youtube[4], true))
+  expect(players[1].hasAttribute('src')).toBe(false)
+  expect(lastPreparation().target.entryId).toBe('manual-4')
+  await act(async () => { fireEvent.canPlay(players[2]); fireEvent.ended(players[0]) })
+  expect(result.current.current?.id).toBe('manual-4')
+})
+
+test('ошибка предзагрузки не прерывает текущий трек и допускает обычную загрузку после конца', async () => {
+  const { result } = await nearEnd()
+  await act(async () => { fireEvent.error(players[1]) })
+  expect(result.current.playing).toBe(true)
+  expect(result.current.request).toBeUndefined()
+
+  await act(async () => { fireEvent.ended(players[0]) })
+  expect(players[2].src).not.toContain('preload')
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(result.current.current?.id).toBe('wave-1')
+})
+
+test('переходит к обычному потоку, если браузеру не хватило начала записи', async () => {
+  vi.useFakeTimers()
+  try {
+    const { result } = await nearEnd()
+    await act(async () => { fireEvent.ended(players[0]) })
+    await act(async () => vi.advanceTimersByTimeAsync(2500))
+    expect(players[1].hasAttribute('src')).toBe(false)
+    expect(players[2].src).not.toContain('preload')
+    await act(async () => { fireEvent.canPlay(players[2]) })
+    expect(result.current.current?.id).toBe('wave-1')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('в режиме экономии трафика подготовка начинается только после конца трека', async () => {
+  vi.stubGlobal('navigator', { connection: { saveData: true } })
+  await nearEnd()
+  expect(players).toHaveLength(1)
+  await act(async () => { fireEvent.ended(players[0]) })
+  expect(players[1].src).not.toContain('preload')
 })
 
 test('вперёд берёт первую позицию после изменений очереди на другом устройстве', async () => {

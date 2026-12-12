@@ -5,7 +5,7 @@ export type QueueEntry = {
   entryId: string
   track: TrackData
   sourceId: string
-  origin: 'manual' | 'wave'
+  origin: 'manual' | 'wave' | 'list'
 }
 
 export type PlaybackQueue = {

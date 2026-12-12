@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Musx.Api.Exceptions;
 using Musx.Api.Models.Responses;
@@ -10,7 +8,6 @@ namespace Musx.Api.Services;
 
 public sealed class SessionService
 {
-    private const int TokenBytes = 32;
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
 
     private readonly AppDbContext database;
@@ -25,8 +22,13 @@ public sealed class SessionService
     public async Task<Session> CreateAsync(Account account, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(TokenBytes));
-        var session = new DeviceSession { Account = account, TokenHash = Hash(token), ExpiresAt = now + Lifetime };
+        var token = AccountToken.Create();
+        var session = new DeviceSession
+        {
+            Account = account,
+            TokenHash = AccountToken.Hash(token, ApiErrors.Unauthorized),
+            ExpiresAt = now + Lifetime
+        };
 
         if (database.Entry(account).State != EntityState.Added)
             await database.DeviceSessions.Where(item => item.UserId == account.UserId && item.ExpiresAt <= now)
@@ -35,28 +37,20 @@ public sealed class SessionService
         database.DeviceSessions.Add(session);
         await database.SaveChangesAsync(cancellationToken);
 
-        return new Session(token, session.ExpiresAt, new Profile(account.UserId, account.User.Username, account.Email));
+        return new Session(token, session.ExpiresAt, Profile.From(account));
     }
 
-    public async Task<Profile> AuthenticateAsync(string tokenHash, CancellationToken cancellationToken)
+    public async Task<Guid> AuthenticateAsync(string tokenHash, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        var profile = await database.DeviceSessions
+        var userId = await database.DeviceSessions
             .Where(item => item.TokenHash == tokenHash && item.ExpiresAt > now)
-            .Select(item => new Profile(item.UserId, item.Account.User.Username, item.Account.Email))
+            .Select(item => (Guid?)item.UserId)
             .SingleOrDefaultAsync(cancellationToken);
 
-        return profile ?? throw new ApiException(ApiErrors.Unauthorized);
+        return userId ?? throw new ApiException(ApiErrors.Unauthorized);
     }
 
     public Task RevokeAsync(string tokenHash, CancellationToken cancellationToken) =>
         database.DeviceSessions.Where(item => item.TokenHash == tokenHash).ExecuteDeleteAsync(cancellationToken);
-
-    public static string Hash(string token)
-    {
-        if (token.Length != TokenBytes * 2 || !token.All(char.IsAsciiHexDigit))
-            throw new ApiException(ApiErrors.Unauthorized);
-
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
-    }
 }

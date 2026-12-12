@@ -15,7 +15,7 @@ export type TrackData = {
 
 export type Target =
   | { type: 'wave'; trackId?: string; moodId?: string }
-  | { type: 'list'; listId: 'youtube' }
+  | { type: 'list'; listId: string }
   | { type: 'track'; trackId: string }
   | { type: 'entry'; entryId?: string }
   | { type: 'current' | 'previous' }
@@ -81,18 +81,43 @@ export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, t
     sourceId = local.song.sourceId
   }
 
-  const response = await request('/preparations', signal, 'POST', { ...input, target, sourceId, skippedEntryId }, token)
-  const { preparationId, media } = await response.json()
+  const prepared = await stageAudio({ ...input, target, sourceId, skippedEntryId }, signal, token)
+  return activate(prepared, revision, signal)
+}
+
+export async function stageAudio(input: PrepareRequest, signal: AbortSignal, token: string, onPreloadBuffer?: () => void) {
+  const response = await request('/preparations', signal, 'POST', input, token)
+  const { preparationId, expiresAt, media } = await response.json()
   const audio = new Audio()
+  const discard = () => {
+    release(audio)
+    void request(`/preparations/${preparationId}`, AbortSignal.timeout(10_000), 'DELETE', undefined, token).catch(() => {})
+  }
   try {
-    await buffer(audio, media.url, signal)
+    const url = new URL(media.url, location.href)
+    if (onPreloadBuffer) {
+      url.searchParams.set('preload', 'true')
+      onPreloadBuffer()
+    }
+    await buffer(audio, url.href, signal)
+    return { audio, token, preparationId, expiresAt: Date.parse(expiresAt), discard }
+  } catch (error) {
+    discard()
+    throw error
+  }
+}
+
+export type Prepared = Awaited<ReturnType<typeof stageAudio>>
+
+export async function activate({ audio, token, preparationId, discard }: Prepared, revision: number, signal: AbortSignal) {
+  try {
+    signal.throwIfAborted()
     const activation = await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId }, token)
     const queue: PlaybackQueue & { current: QueueEntry } = await activation.json()
     if (signal.aborted) throw signal.reason
     return { audio, queue }
   } catch (error) {
-    release(audio)
-    void request(`/preparations/${preparationId}`, undefined, 'DELETE', undefined, token).catch(() => {})
+    discard()
     throw error
   }
 }

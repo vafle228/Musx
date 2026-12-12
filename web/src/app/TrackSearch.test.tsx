@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
+import { albumKey } from './catalog'
 
 const mix = {
   trackId: 'Abcde_Fg-hi', title: 'Ночной сет', artist: 'DJ Mira', kind: 'mix',
@@ -52,6 +53,20 @@ test('отправляется только законченный запрос,
   expect(api).toHaveBeenCalledTimes(2)
   click('Очистить поиск')
   expect(screen.getByText('Слушать на YouTube')).toBeTruthy()
+})
+
+test('ссылка на альбом открывает сохранение и не уходит в поиск песен', async () => {
+  const id = 'OLAK5uy_ABCdef1234567890'
+  const url = 'https://music.youtube.com/playlist?list=' + id
+  expect(albumKey(url)).toBe('yt_' + id)
+  expect(albumKey(url + '&list=' + id)).toBeUndefined()
+  expect(albumKey('https://example.test/playlist?list=' + id)).toBeUndefined()
+  expect(albumKey('https://youtube.com/playlist?list=RD' + id)).toBeUndefined()
+  click('Поиск')
+  type(url)
+  await wait()
+  expect(api).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: 'Войти и сохранить альбом' })).toBeTruthy()
 })
 
 test('карточка открывает треки демоальбома, а ввод того же названия ищет на YouTube', async () => {

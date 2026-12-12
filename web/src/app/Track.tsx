@@ -33,9 +33,9 @@ export function Actions({ label, children, close }: {
   </dialog>
 }
 
-type TrackProps = { song: Song; source?: SourceName; active?: boolean }
+type TrackProps = { song: Song; source?: SourceName; active?: boolean; playlistId?: string }
 
-export function SongActions({ song, source, active = true, close }: TrackProps & { close: () => void }) {
+export function SongActions({ song, source, active = true, playlistId, close }: TrackProps & { close: () => void }) {
   const { player, openPlayer } = useMusic()
   const playing = player.current ?? player.queue[0]
 
@@ -50,13 +50,20 @@ export function SongActions({ song, source, active = true, close }: TrackProps &
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
       {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}
+    {player.library.signedIn && song.videoId && <>
+      <Button variant="quiet" onClick={() => player.library.pick(song)}>＋ Добавить в альбомы</Button>
+      {playlistId && <Button variant="quiet" className="remove" disabled={player.library.busy}
+        onClick={() => player.library.setMembership(song, new Map([[playlistId, false]]))}>
+        Убрать из альбома
+      </Button>}
+    </>}
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
       {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}
     </Button>
   </Actions>
 }
 
-export function Track({ song, source, active }: TrackProps) {
+export function Track({ song, source, active, playlistId }: TrackProps) {
   const { player, openPlayer } = useMusic()
   const [more, setMore] = useState(false)
   const isCurrent = active ?? player.isCurrent(song)
@@ -68,6 +75,6 @@ export function Track({ song, source, active }: TrackProps) {
       onClick={isCurrent ? openPlayer : () => player.play(song, source)}
       onMore={() => setMore(true)} alternatives={source ? [] : song.sources}
       onSourceChange={source => player.setSource(song, source)} />
-    {more && <SongActions song={song} source={source} active={isCurrent} close={() => setMore(false)} />}
+    {more && <SongActions song={song} source={source} active={isCurrent} playlistId={playlistId} close={() => setMore(false)} />}
   </div>
 }

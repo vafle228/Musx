@@ -20,6 +20,9 @@ public class AppDbContext : DbContext
     public DbSet<Album> Albums { get; set; }
     public DbSet<Track> Tracks { get; set; }
     public DbSet<FavouriteAlbum> FavouriteAlbums { get; set; }
+    public DbSet<Playlist> Playlists { get; set; }
+    public DbSet<CollectionTrack> CollectionTracks { get; set; }
+    public DbSet<SavedAlbum> SavedAlbums { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,5 +34,8 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new TrackConfiguration());
         modelBuilder.ApplyConfiguration(new AlbumConfiguration());
         modelBuilder.ApplyConfiguration(new FavouriteAlbumConfiguration());
+        modelBuilder.ApplyConfiguration(new PlaylistConfiguration());
+        modelBuilder.ApplyConfiguration(new CollectionTrackConfiguration());
+        modelBuilder.ApplyConfiguration(new SavedAlbumConfiguration());
     }
 }

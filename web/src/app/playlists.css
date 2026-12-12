@@ -1,0 +1,115 @@
+.collection:has(.album-page) .collection-main { display: none; }
+.app[data-view="catalog"]:has(.album-page) {
+  color-scheme: dark;
+  isolation: isolate;
+}
+.album-page::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: var(--cover, none) center / cover;
+  filter: blur(72px);
+  opacity: .25;
+  pointer-events: none;
+}
+.album-page .cover { width: 100%; }
+.album-page .track { --mx-track-height: 78px; --mx-track-art: 54px; }
+.album-page .mx-track { border-color: color-mix(in srgb, var(--mx-text) 14%, transparent); }
+.albums { --columns: 7; }
+.albums h2 { margin: var(--mx-space-8) 0 var(--mx-space-4); }
+.album-title { display: flex; align-items: center; gap: var(--mx-space-3); flex-wrap: wrap; margin-block: 32px 16px; }
+.album-title h2 { margin: 0; }
+.add-tracks { text-align: start; }
+.add-tracks .mx-search { margin-bottom: var(--mx-space-3); }
+.albums .shelf button { font-size: var(--mx-type-body); overflow-wrap: anywhere; }
+.albums .shelf strong { max-width: 100%; }
+.empty-cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 8px;
+  color: var(--mx-muted);
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-radius-field);
+  background: var(--mx-raised);
+  font-size: clamp(32px, 5vw, 68px);
+  font-weight: 300;
+}
+.album-dialog {
+  color: var(--mx-text);
+  background: var(--mx-surface);
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-radius-card);
+  width: min(calc(100% - 32px), 384px);
+  padding: var(--mx-space-4);
+  max-height: 85dvh;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.album-dialog::backdrop { background: rgb(12 6 20 / .48); }
+.album-dialog[open], .album-dialog form { display: grid; gap: var(--mx-space-3); }
+.album-dialog > div, .album-dialog label { display: flex; align-items: center; gap: var(--mx-space-3); }
+.album-dialog > div { justify-content: space-between; }
+.album-dialog h2 { font-size: var(--mx-type-heading); }
+.album-dialog small { display: block; }
+.album-dialog label { cursor: pointer; min-height: var(--mx-target); }
+.album-dialog label input { width: 20px; height: 20px; margin-left: auto; flex-shrink: 0; accent-color: var(--mx-accent); }
+.album-dialog :is(.mx-artwork, .empty-cover) { width: 44px; flex-shrink: 0; margin-bottom: 0; }
+.album-dialog form input {
+  padding: 12px;
+  background: var(--mx-raised);
+  color: var(--mx-text);
+  font: inherit;
+  min-width: 0;
+  border-radius: var(--mx-radius-field);
+  border: 1px solid var(--mx-border);
+}
+.album-dialog p[role="alert"], .album-controls .danger { color: var(--mx-danger); }
+.album-layout {
+  display: grid;
+  grid-template-columns: 31% minmax(0, 1fr);
+  gap: var(--mx-space-8);
+  margin-top: var(--mx-space-6);
+  align-items: start;
+}
+.album-layout h1 { overflow-wrap: anywhere; outline: none; line-height: 1.06; }
+.album-layout p { margin-block: var(--mx-space-3) var(--mx-space-6); }
+.album-layout > .mx-artwork img { border-radius: var(--mx-radius-card); }
+.album-controls { display: flex; gap: var(--mx-space-2); flex-wrap: wrap; align-items: center; margin-bottom: var(--mx-space-6); }
+@media (max-width: 1000px) {
+  .albums { --columns: 5; }
+}
+@media (max-width: 700px) {
+  .albums { --columns: 3; }
+  .albums .shelf { --gap: 10px; }
+  .albums .shelf button, .albums .shelf small { font-size: var(--mx-type-label); }
+  .album-layout { display: block; text-align: center; margin-top: 0; }
+  .album-layout > .empty-cover { display: none; }
+  .album-layout > .cover {
+    display: block;
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 auto;
+    height: 320px;
+    filter: blur(9px);
+    opacity: .7;
+    mask-image: linear-gradient(transparent, #000 26%, transparent 92%);
+  }
+  .album-page::before { position: absolute; height: 380px; }
+  .album-layout:has(> .cover) { padding-top: 80px; }
+  .album-layout .track { --mx-track-height: 68px; --mx-track-art: 46px; }
+  .album-layout h1 { text-shadow: 0 2px 18px var(--mx-canvas); }
+  .album-controls { justify-content: center; }
+  .album-layout .track { text-align: left; }
+  .app[data-page="collection"][data-view="catalog"] .album-layout h1 { padding-right: 0; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .album-page::before { display: none; }
+  .album-layout > .cover { position: static; height: auto; filter: none; opacity: 1; mask-image: none; }
+  @media (max-width: 700px) {
+    .album-layout:has(> .cover) { padding-top: 0; }
+    .album-layout > .cover { width: 42%; margin: 0 auto var(--mx-space-4); }
+  }
+}

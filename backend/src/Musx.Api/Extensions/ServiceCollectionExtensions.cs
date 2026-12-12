@@ -9,6 +9,8 @@ using Musx.Api.OpenApi;
 using Musx.Api.Services;
 using Musx.Api.Settings;
 using Musx.Core.Entities;
+using Musx.Infrastructure.Mail;
+using Musx.Infrastructure.Mail.Interfaces;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
@@ -35,8 +37,10 @@ public static class ServiceCollectionExtensions
             .AddSingleton(TimeProvider.System)
             .AddDesktopCors()
             .AddAccounts()
+            .AddPasswordReset(configuration)
             .AddPlayback(configuration)
             .AddScoped<HistoryService>()
+            .AddScoped<CollectionService>()
             .AddSearch()
             .AddYouTube(configuration);
     }
@@ -56,19 +60,54 @@ public static class ServiceCollectionExtensions
             .AddScoped<AccountService>()
             .AddScoped<SessionService>();
 
+    private static PartitionedRateLimiter<string> CreateAccountConcurrencyLimiter() =>
+        PartitionedRateLimiter.Create<string, string>(_ =>
+            RateLimitPartition.GetConcurrencyLimiter("accounts", _ => new ConcurrencyLimiterOptions
+            {
+                PermitLimit = 4,
+                QueueLimit = 0
+            }));
+
     private static PartitionedRateLimiter<string> CreateAccountLimiter() =>
         PartitionedRateLimiter.CreateChained(
-            PartitionedRateLimiter.Create<string, string>(_ =>
-                RateLimitPartition.GetConcurrencyLimiter("accounts", _ => new ConcurrencyLimiterOptions
-                {
-                    PermitLimit = 4,
-                    QueueLimit = 0
-                })),
+            CreateAccountConcurrencyLimiter(),
             PartitionedRateLimiter.Create<string, string>(email =>
                 RateLimitPartition.GetFixedWindowLimiter(email, _ => new FixedWindowRateLimiterOptions
                 {
                     PermitLimit = 10,
                     Window = TimeSpan.FromMinutes(1)
+                })));
+
+    private static IServiceCollection AddPasswordReset(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<PasswordResetSettings>()
+            .Bind(configuration.GetSection(PasswordResetSettings.SectionName))
+            .Validate(settings => settings.IsValid(), "Проверьте SMTP и адрес клиента в PasswordReset.")
+            .ValidateOnStart();
+
+        return services
+            .AddKeyedSingleton(PasswordResetQueue.LimiterKey, (_, _) => CreateResetLimiter())
+            .AddSingleton<IPasswordResetSender>(provider =>
+                new SmtpPasswordResetSender(provider.GetRequiredService<IOptions<PasswordResetSettings>>().Value))
+            .AddScoped<PasswordResetService>()
+            .AddSingleton<PasswordResetQueue>()
+            .AddHostedService(provider => provider.GetRequiredService<PasswordResetQueue>());
+    }
+
+    private static PartitionedRateLimiter<string> CreateResetLimiter() =>
+        PartitionedRateLimiter.CreateChained(
+            CreateAccountConcurrencyLimiter(),
+            PartitionedRateLimiter.Create<string, string>(_ =>
+                RateLimitPartition.GetFixedWindowLimiter("all", _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 60,
+                    Window = TimeSpan.FromMinutes(1)
+                })),
+            PartitionedRateLimiter.Create<string, string>(emailOrTokenHash =>
+                RateLimitPartition.GetFixedWindowLimiter(emailOrTokenHash, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 3,
+                    Window = TimeSpan.FromMinutes(15)
                 })));
 
     private static IServiceCollection AddPlayback(this IServiceCollection services, IConfiguration configuration) =>

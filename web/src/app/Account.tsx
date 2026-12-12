@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, IconButton, MusXLogo, type AppearanceValue } from '@musx/design'
 import { ApiError, request } from './api'
 import { useMusic } from './music'
+import { AppearancePanel, Settings, Summary } from './Settings'
 import type { Session, useAccount } from './useAccount'
+import type { useAppearance } from './useAppearance'
 import './account.css'
 
 type Account = ReturnType<typeof useAccount>
@@ -18,10 +20,13 @@ export function RestoreAccount({ account }: { account: Account }) {
   </main>
 }
 
-export function AccountPanel({ account, open }: { account: Account; open: (mode: AccessMode) => void }) {
+export function AccountPanel({ account, open, preferences }: {
+  account: Account; open: (mode: AccessMode) => void; preferences: ReturnType<typeof useAppearance>
+}) {
   const { go, player } = useMusic()
+  const [settings, setSettings] = useState(false)
   const [state, setState] = useState<'ready' | 'pending' | 'unsaved' | 'error'>('ready')
-  const { profile } = account
+  const { profile, profileSave } = account
 
   async function logout(discard = false) {
     setState('pending')
@@ -34,18 +39,21 @@ export function AccountPanel({ account, open }: { account: Account; open: (mode:
   }
 
   if (!profile) return <>
-    <p>Войди, чтобы сохранить историю прослушиваний YouTube. Гостевая история останется только до входа или перезагрузки.</p>
+    <h1>Профиль</h1>
+    <p>Войди, чтобы сохранить коллекцию, оформление и историю на всех устройствах. Гостевая история останется только до входа или перезагрузки.</p>
     <div className="account-actions">
       <Button onClick={() => open('login')}>Войти</Button>
       <Button variant="secondary" onClick={() => open('register')}>Создать аккаунт</Button>
     </div>
+    <AppearancePanel preferences={preferences} />
   </>
 
+  if (settings) return <Settings profile={profile} save={account.edit} preferences={preferences}
+    back={() => setSettings(false)} />
+
   return <>
-    <div className="account-summary">
-      <span aria-hidden="true">{initial(profile.name)}</span>
-      <div><strong>{profile.name}</strong><p>{profile.email}</p></div>
-    </div>
+    <h1>Профиль</h1>
+    <Summary profile={profile} />
     {state === 'unsaved' ? <>
       <p role="alert">Не удалось сохранить последние прослушивания. Если выйти сейчас, эти данные потеряются.</p>
       <div className="account-actions">
@@ -54,28 +62,45 @@ export function AccountPanel({ account, open }: { account: Account; open: (mode:
         <Button variant="quiet" onClick={() => setState('ready')}>Отмена</Button>
       </div>
     </> : <div className="account-actions">
+      <Button disabled={state === 'pending' || profileSave === 'saving'} onClick={() => setSettings(true)}>Настройки</Button>
       <Button variant="secondary" onClick={() => go('history')}>История</Button>
-      <Button variant="quiet" disabled={state === 'pending'} onClick={() => logout()}>
+      <Button variant="quiet" disabled={state === 'pending' || profileSave === 'saving' || preferences.status === 'saving'}
+        onClick={() => logout()}>
         {state === 'pending' ? 'Выходим…' : 'Выйти'}
       </Button>
     </div>}
     {state === 'error' && <p role="alert">Не удалось выйти. Проверь подключение и повтори попытку.</p>}
+    {profileSave === 'saving' && <p role="status">Сохраняем профиль…</p>}
+    {profileSave === 'failed' && <p role="alert">Не удалось сохранить профиль. Повтори попытку в настройках.</p>}
+    {preferences.status === 'failed' && <p role="alert">Оформление не сохранено. Повтори попытку в настройках.</p>}
   </>
 }
 
-export function initial(name: string) {
-  return Array.from(name)[0]?.toUpperCase()
+const screens = {
+  login: ['Вход в MusX', 'Вернись к музыке, которую слушал.', 'Войти'],
+  register: ['Создать аккаунт', 'Сохраняй коллекцию и историю прослушиваний.', 'Создать аккаунт'],
+  request: ['Сброс пароля', 'Пришлём ссылку для смены пароля.', 'Отправить письмо'],
+  sent: ['Проверь почту', 'Если аккаунт с такой почтой есть, письмо скоро придёт. Ссылка действует один час с момента запроса.', 'Вернуться ко входу'],
+  reset: ['Новый пароль', 'После смены пароля потребуется войти заново на всех устройствах.', 'Сохранить пароль'],
+  invalid: ['Ссылка недействительна', 'Ссылка действует один час и только для одной смены пароля.', 'Запросить новую ссылку'],
+  changed: ['Пароль изменён', 'Войди заново с новым паролем.', 'Вернуться ко входу'],
 }
 
 type FormProps = {
-  mode: AccessMode
   appearance: AppearanceValue
   onClose: () => void
   onSession: (session: Session) => void
-}
+} & ({ mode: AccessMode } | { mode: 'reset'; resetToken: string; onReset: () => void })
 
-export function AccountForm({ mode, appearance, onClose, onSession }: FormProps) {
-  const [register, setRegister] = useState(mode === 'register')
+export function AccountForm(props: FormProps) {
+  const { appearance, onClose, onSession } = props
+  const [page, setPage] = useState<keyof typeof screens>(
+    props.mode === 'reset' && !/^[a-f0-9]{64}$/i.test(props.resetToken) ? 'invalid' : props.mode)
+  const [title, description, action] = screens[page]
+  const register = page === 'register'
+  const login = page === 'login'
+  const reset = page === 'reset'
+  const notice = page === 'sent' || page === 'invalid' || page === 'changed'
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -85,17 +110,25 @@ export function AccountForm({ mode, appearance, onClose, onSession }: FormProps)
     window.scrollTo(0, 0)
     heading.current?.focus({ preventScroll: true })
     return () => submission.current?.abort()
-  }, [register])
+  }, [page])
+
+  function show(next: keyof typeof screens) {
+    setPending(false)
+    setError('')
+    setPage(next)
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
+    if (notice) return show(page === 'invalid' ? 'request' : 'login')
     const data = new FormData(event.currentTarget)
     const name = String(data.get('name')).trim()
     const email = String(data.get('email')).trim()
     const password = String(data.get('password'))
     if (register && !name) return setError('Введи имя.')
-    if (register && password.length < 8) return setError('Для пароля нужно хотя бы 8 символов.')
+    if ((register || reset) && password.length < 8) return setError('Для пароля нужно хотя бы 8 символов.')
+    if (reset && password !== data.get('confirm')) return setError('Пароли не совпадают.')
 
     const controller = new AbortController()
     submission.current = controller
@@ -103,12 +136,24 @@ export function AccountForm({ mode, appearance, onClose, onSession }: FormProps)
     setError('')
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      if (page === 'request') {
+        await request('/password-resets', signal, 'POST', { email }, null)
+        if (!controller.signal.aborted) show('sent')
+        return
+      }
+      if (reset && props.mode === 'reset') {
+        await request('/password-resets/confirm', signal, 'POST', { token: props.resetToken, newPassword: password }, null)
+        props.onReset()
+        if (!controller.signal.aborted) show('changed')
+        return
+      }
       const response = await request(register ? '/accounts' : '/session', signal, 'POST',
         register ? { name, email, password } : { email, password }, null)
       const session: Session = await response.json()
       if (!controller.signal.aborted) onSession(session)
     } catch (error) {
       if (controller.signal.aborted) return
+      if (reset && error instanceof ApiError && error.status === 410) return show('invalid')
       setError(error instanceof ApiError ? error.message : 'Нет связи с сервером MusX. Попробуй ещё раз.')
       setPending(false)
     }
@@ -121,31 +166,34 @@ export function AccountForm({ mode, appearance, onClose, onSession }: FormProps)
       <strong>Вся музыка<br /><em className="mx-type-editorial">в одной волне</em></strong>
     </div>
     <IconButton className="access-close" icon="close" label="Закрыть" onClick={onClose} />
-    <form onSubmit={submit}>
-      <h1 ref={heading} tabIndex={-1}>{register ? 'Создать аккаунт' : 'Вход в MusX'}</h1>
-      <p>{register ? 'Сохраняй историю прослушиваний YouTube.' : 'Вернись к музыке, которую слушал.'}</p>
+    <form key={page} onSubmit={submit}>
+      <h1 ref={heading} tabIndex={-1}>{title}</h1>
+      <p className={notice || reset ? 'access-message' : undefined}>{description}</p>
       {register && <label>Имя
         <input name="name" autoComplete="name" placeholder="Алиса" maxLength={100} required />
       </label>}
-      <label>Электронная почта
+      {!notice && !reset && <label>Электронная почта
         <input name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false}
           maxLength={254} required placeholder="alisa@example.test" />
-      </label>
-      <label>Пароль
-        <input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'}
-          minLength={register ? 8 : 1} maxLength={128} required placeholder={register ? 'От 8 символов' : '••••••••'} />
-      </label>
+      </label>}
+      {(login || register || reset) && <label>{reset ? 'Новый пароль' : 'Пароль'}
+        <input name="password" type="password" autoComplete={login ? 'current-password' : 'new-password'}
+          minLength={login ? 1 : 8} maxLength={128} required placeholder={login ? '••••••••' : 'От 8 символов'} />
+      </label>}
+      {reset && <label>Повтори пароль
+        <input name="confirm" type="password" autoComplete="new-password" minLength={8} maxLength={128} required />
+      </label>}
       {error && <p role="alert">{error}</p>}
       <Button type="submit" disabled={pending}>
-        {pending ? 'Подожди…' : register ? 'Создать аккаунт' : 'Войти'}
+        {pending ? 'Подожди…' : action}
       </Button>
-      <div>
+      {!notice && <div>
         {register && 'Уже есть аккаунт?'}
-        <Button variant="quiet" disabled={pending} onClick={() => {
-          setError('')
-          setRegister(!register)
-        }}>{register ? 'Войти' : 'Создать аккаунт'}</Button>
-      </div>
+        {login && <Button variant="quiet" disabled={pending} onClick={() => show('request')}>Забыли пароль?</Button>}
+        <Button variant="quiet" disabled={pending} onClick={() => show(login ? 'register' : 'login')}>
+          {login ? 'Создать аккаунт' : register ? 'Войти' : 'Вернуться ко входу'}
+        </Button>
+      </div>}
     </form>
   </main>
 }

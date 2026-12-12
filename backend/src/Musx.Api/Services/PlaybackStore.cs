@@ -3,7 +3,6 @@ using Musx.Api.Exceptions;
 using Musx.Api.Models;
 using Musx.Api.Models.Responses;
 using Musx.Core.Exceptions;
-using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Services;
 
@@ -47,6 +46,7 @@ public sealed class PlaybackStore
             item.State.EnsurePending(clock.GetUtcNow());
 
             cache.Remove(id);
+            item.Activation.TrySetResult(false);
         }
         finally
         {
@@ -103,19 +103,20 @@ public sealed class PlaybackStore
         var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
 
         cache.Set(id, item with { State = active, Next = null }, active.MediaExpiresAt);
+        item.Activation.TrySetResult(true);
         if (!owner.Guest)
             cache.Set((owner.Id, ready.Track.TrackId), ready.Track, QueueLifetime);
 
         return next with { Queue = next.Queue with { Current = entry }, Recent = recent };
     }
 
-    public PreparedAudio Open(string id, string? ticket)
+    internal Reservation Open(string id, string? ticket)
     {
         var item = cache.Get<Reservation>(id);
         if (item is null || item.Ticket != ticket || !item.State.CanPlay(clock.GetUtcNow()))
             throw new ApiException(ApiErrors.InvalidTicket);
 
-        return item.Audio;
+        return item;
     }
 
     private Reservation GetReservation(PlaybackOwner owner, string id)

@@ -38,7 +38,7 @@ function Volume() {
   </div>
 }
 
-function PlayerCover({ song }: { song: Song }) {
+export function PlayerCover({ song }: { song: Song }) {
   const [src, setSrc] = useState(song.largeCover ?? song.cover)
   return <Artwork className="cover" src={src} loading="eager"
     onError={() => setSrc(song.cover)}
@@ -136,7 +136,9 @@ function QueueRow({ entry, index }: { entry: Entry; index: number }) {
       e.dataTransfer.setData('application/musx-entry', String(entry.id))
     }} />
     <TrackRow track={player.select(entry.song, entry.source)} onClick={() => player.skip(index)} onMore={() => setOpen(true)} />
-    <span className="added" data-manual={entry.manual}>{entry.manual ? 'Добавили вы' : 'Моя волна'}</span>
+    <span className="added" data-manual={entry.manual}>
+      {entry.manual ? 'Добавили вы' : entry.fromList ? 'Из коллекции' : 'Моя волна'}
+    </span>
     {open && <Actions label={entry.song.title} close={() => setOpen(false)}>
       <Button variant="quiet" onClick={() => player.skip(index)}>Включить сейчас</Button>
       {index > 0 && <Button variant="quiet" onClick={() => player.move(index, index - 1)}>Переместить выше</Button>}

@@ -1,5 +1,12 @@
 services:
   api:
+    environment:
+      PasswordReset__PublicUrl: ${MUSX_WEB_URL:-http://localhost:${WEB_PORT:-8080}/}
+      PasswordReset__Host: mailpit
+      PasswordReset__Port: "1025"
+      PasswordReset__EnableSsl: "false"
+      PasswordReset__Username: ""
+      PasswordReset__Password: ""
     build:
       context: ./backend
       dockerfile: src/Musx.Api/Dockerfile
@@ -14,3 +21,7 @@ services:
   postgres:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"

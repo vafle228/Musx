@@ -14,6 +14,9 @@ namespace Musx.Api.Controllers;
 public sealed class MediaController : ControllerBase
 {
     private const string AudioContentType = "audio/mp4";
+    private const int PreloadBytes = 512 * 1024;
+    private const int MetadataBytes = 128 * 1024;
+    private static readonly TimeSpan PreloadTimeout = TimeSpan.FromSeconds(55);
 
     private readonly PlaybackStore store;
     private readonly YouTubeAudioClient audioClient;
@@ -34,13 +37,44 @@ public sealed class MediaController : ControllerBase
     public async Task GetMediaAsync(
         [FromRoute] string mediaId,
         [FromQuery] string? ticket,
+        [FromQuery] bool preload,
         [FromHeader(Name = "Range")] string? range,
         CancellationToken cancellationToken)
     {
-        var media = store.Open(mediaId, ticket);
+        var reservation = store.Open(mediaId, ticket);
+        var media = reservation.Audio;
         var bytes = SetResponseHeaders(range, media.SizeBytes);
+        var start = bytes.Start;
 
-        await audioClient.CopyToAsync(media, bytes.Start, bytes.End, Response.Body, cancellationToken);
+        // Для длинного MP4 браузер может отдельно запросить индекс в конце файла.
+        // При открытом Range после префикса не держим соединение с CDN в ожидании перехода.
+        if (preload && !reservation.State.Active && bytes.End >= PreloadBytes
+            && start < media.SizeBytes - MetadataBytes)
+        {
+            if (start < PreloadBytes)
+            {
+                await audioClient.CopyToAsync(media, start, PreloadBytes - 1, Response.Body, cancellationToken);
+                await Response.Body.FlushAsync(cancellationToken);
+                start = PreloadBytes;
+            }
+
+            await WaitForActivationAsync(reservation, cancellationToken);
+        }
+
+        await audioClient.CopyToAsync(media, start, bytes.End, Response.Body, cancellationToken);
+    }
+
+    private static async Task WaitForActivationAsync(Reservation reservation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await reservation.Activation.Task.WaitAsync(PreloadTimeout, cancellationToken))
+                throw new ApiException(ApiErrors.InvalidTicket);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new ApiException(ApiErrors.InvalidTicket, exception);
+        }
     }
 
     [HttpHead("{mediaId}", Name = "HeadMedia")]
@@ -55,7 +89,7 @@ public sealed class MediaController : ControllerBase
         [FromHeader(Name = "Range")] string? range)
     {
         var media = store.Open(mediaId, ticket);
-        SetResponseHeaders(range, media.SizeBytes);
+        SetResponseHeaders(range, media.Audio.SizeBytes);
     }
 
     private AudioRange SetResponseHeaders(string? range, long size)

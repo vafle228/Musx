@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { AppearanceValue } from '@musx/design'
 import { connectAccount, getToken, request } from './api'
 
 type Access = { accessToken: string; expiresAt: string }
-type Profile = { userId: string; name: string; email: string }
+export type Profile = { userId: string; name: string; email: string; avatar?: string | null; appearance: AppearanceValue }
 export type Session = Access & { profile: Profile }
 const sessionKey = 'musx.session'
 
@@ -18,6 +19,7 @@ function storedAccess(): Access | undefined {
 export function useAccount() {
   const [access, setAccess] = useState(storedAccess)
   const [profile, setProfile] = useState<Profile>()
+  const [profileSave, setProfileSave] = useState<'ready' | 'saving' | 'failed'>('ready')
   const [failed, setFailed] = useState(false)
   const [expired, setExpired] = useState(false)
   const channel = useRef<BroadcastChannel | null>(null)
@@ -32,6 +34,7 @@ export function useAccount() {
     }
     setAccess(next)
     setProfile(session?.profile)
+    setProfileSave('ready')
     setFailed(false)
     setExpired(expired)
     window.scrollTo(0, 0)
@@ -94,5 +97,33 @@ export function useAccount() {
     }
   }
 
-  return { token: access?.accessToken, profile, failed, expired, change, logout, retry: () => setFailed(false) }
+  async function edit(name: string, avatar: string | null) {
+    if (!access) return
+    // Редактор можно закрыть во время запроса. Следующий откроем с актуальными данными.
+    setProfileSave('saving')
+    try {
+      const response = await request('/me', AbortSignal.timeout(15_000), 'PATCH', { name, avatar }, access.accessToken)
+      const updated: Profile = await response.json()
+      if (getToken() !== access.accessToken) return
+      setProfile(updated)
+      setProfileSave('ready')
+    } catch (error) {
+      if (getToken() === access.accessToken) setProfileSave('failed')
+      throw error
+    }
+  }
+
+  function passwordChanged() {
+    // Вкладка со ссылкой может быть открыта без входа или под другим аккаунтом.
+    if (window.BroadcastChannel) {
+      const reset = new BroadcastChannel(sessionKey)
+      reset.postMessage('reset')
+      reset.close()
+    } else if (access) {
+      void request('/me', AbortSignal.timeout(15_000), 'GET', undefined, access.accessToken).catch(() => {})
+    }
+  }
+
+  return { token: access?.accessToken, profile, profileSave, failed, expired, change, logout, edit, passwordChanged,
+    retry: () => setFailed(false) }
 }

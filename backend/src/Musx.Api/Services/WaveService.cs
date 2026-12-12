@@ -21,12 +21,14 @@ public sealed class WaveService
     private const int AlternativeCount = 5;
 
     private readonly WaveCatalog catalog;
+    private readonly CollectionService collection;
     private readonly AppDbContext database;
     private readonly TimeProvider clock;
 
-    public WaveService(WaveCatalog catalog, AppDbContext database, TimeProvider clock)
+    public WaveService(WaveCatalog catalog, CollectionService collection, AppDbContext database, TimeProvider clock)
     {
         this.catalog = catalog;
+        this.collection = collection;
         this.database = database;
         this.clock = clock;
     }
@@ -59,6 +61,9 @@ public sealed class WaveService
             };
         }
 
+        if (target.Type == "list" && target.ListId != "youtube")
+            return await StartCollectionAsync(owner, session, target.ListId!, cancellationToken);
+
         var start = target.Type == "wave" || target.Type == "track" && queue.Current is null
             && catalog.Find(target.TrackId!)?.Kind is TrackKinds.Music or TrackKinds.Mix;
         if (target.Type == "list")
@@ -85,9 +90,12 @@ public sealed class WaveService
         var feedback = owner.Guest ? session.GuestFeedback : await database.WaveFeedback.AsNoTracking()
             .Where(row => row.UserId == owner.Id).ToArrayAsync(cancellationToken);
         ResolveHistoryKinds(history);
-        var likes = request.LikedTrackIds ?? [];
+        var liked = owner.Guest
+            ? (request.LikedTrackIds ?? []).Select(catalog.Find).OfType<Track>().ToArray()
+            : await collection.GetLikesAsync(owner.Id, cancellationToken);
+        var likes = owner.Guest ? request.LikedTrackIds ?? [] : liked.Select(track => track.TrackId).ToArray();
         var profile = new WaveProfile(history, feedback, likes, session.Skipped.Select(Candidate), clock.GetUtcNow());
-        var known = history.Select(FromHistory).Concat(session.Recent).Concat(likes.Select(catalog.Find).OfType<Track>())
+        var known = history.Select(FromHistory).Concat(session.Recent).Concat(liked)
             .Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix && profile.Allows(track.TrackId))
             .DistinctBy(track => track.TrackId)
             .OrderByDescending(track => profile.Preference(track.TrackId)).ToArray();
@@ -189,6 +197,36 @@ public sealed class WaveService
         };
     }
 
+    private async Task<PlaybackSession> StartCollectionAsync(
+        PlaybackOwner owner, PlaybackSession session, string listId, CancellationToken cancellationToken)
+    {
+        if (owner.Guest)
+            throw new ApiException(ApiErrors.Unauthorized);
+
+        var tracks = listId switch
+        {
+            "likes" => await collection.GetAllLikesAsync(owner.Id, cancellationToken),
+            _ when Guid.TryParse(listId, out var id) => await collection.GetPlaylistAsync(owner.Id, id, cancellationToken),
+            _ => await collection.GetAlbumAsync(owner.Id, listId, cancellationToken)
+        };
+        if (tracks.Length == 0)
+            throw new ApiException(ApiErrors.MissingEntry);
+
+        var queue = session.Queue;
+        var manual = queue.Upcoming.Where(entry => entry.Origin == "manual");
+        var rest = tracks.Skip(1).Select(track => EntryFactory.Create(track, "list"));
+
+        return session with
+        {
+            Queue = new PlaybackQueue(queue.Revision, EntryFactory.Create(tracks[0], "list"),
+                queue.Current, [.. rest, .. manual]),
+            Pool = [],
+            Omitted = [],
+            Alternatives = [],
+            MoodId = null
+        };
+    }
+
     private static PlaybackSession StartPlaylist(PlaybackSession session)
     {
         var queue = session.Queue;
@@ -215,7 +253,10 @@ public sealed class WaveService
         {
             { Type: "track", TrackId: not null, MoodId: null, EntryId: null, ListId: null } => true,
             { Type: "wave", EntryId: null, ListId: null } => target.TrackId is null || target.MoodId is null,
-            { Type: "list", ListId: "youtube", TrackId: null, MoodId: null, EntryId: null } => true,
+            { Type: "list", TrackId: null, MoodId: null, EntryId: null } =>
+                target.ListId is "youtube" or "likes" || Guid.TryParse(target.ListId, out _)
+                    || target.ListId is { } key && key.StartsWith("yt_", StringComparison.Ordinal)
+                        && YouTubeSearch.IsAlbumId(key[3..]),
             { Type: "entry", EntryId: { Length: > 0 }, TrackId: null, MoodId: null, ListId: null } => true,
             { Type: "current" or "previous", TrackId: null, MoodId: null, EntryId: null, ListId: null } => true,
             _ => false
