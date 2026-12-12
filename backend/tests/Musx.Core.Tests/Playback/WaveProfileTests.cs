@@ -22,6 +22,43 @@ public sealed class WaveProfileTests
     }
 
     [Test]
+    public void Pick_RestoresFamiliarShare_WhenRecentDiscoveriesHaveBeenListenedTo()
+    {
+        var history = Enumerable.Range(0, 10).Select(i => Listen($"recent{i}", 120_000)).ToArray();
+        var profile = new WaveProfile(history, [], ["favorite", "known"], [], Now);
+        var recent = history.Select(row => Song(row.TrackId)).ToArray();
+        WaveCandidate[] upcoming = [Song("known"), Song("a"), Song("b"), Song("c")];
+        var source = new WaveRanking(1, [Song("discovery"), Song("favorite")]);
+
+        var tracks = profile.Pick([source], recent, upcoming, 1);
+
+        tracks.Should().Equal("favorite");
+    }
+
+    [Test]
+    public void Pick_ReservesFamiliarSlotsForRecommendations_WhenManualTracksAreFavorites()
+    {
+        var profile = new WaveProfile([], [], ["manual", "favorite"], [], Now);
+        WaveCandidate[] upcoming = [Song("manual") with { Manual = true }, Song("discovery")];
+        var source = new WaveRanking(1, [Song("new"), Song("favorite")]);
+
+        var tracks = profile.Pick([source], [], upcoming, 1);
+
+        tracks.Should().Equal("favorite");
+    }
+
+    [Test]
+    public void Pick_SpacesArtistsApart_WhenSearchReturnsTheYouTubeTopicChannel()
+    {
+        var profile = new WaveProfile([], [], [], [], Now);
+        var source = new WaveRanking(1, [Song("a", "Mira - Topic"), Song("b", "Zoë")]);
+
+        var tracks = profile.Pick([source], [Song("played", "Mira")], [], 1);
+
+        tracks.Should().Equal("b");
+    }
+
+    [Test]
     public void Pick_IgnoresUncertainAndRepeatedTracks_EvenWhenLiked()
     {
         var profile = new WaveProfile([], [], ["talk", "b", "a"], [], Now);
@@ -54,7 +91,7 @@ public sealed class WaveProfileTests
         var profile = new WaveProfile([], [feedback], ["a", "b"], [Song("a", "Ash")], Now);
         WaveCandidate[] candidates =
         [
-            Song("a", "Ash"), Song("b", "Bee"), Song("c", "Ash"), Song("d", "Bee"), Song("e")
+            Song("a", "Ash"), Song("b", "Bee"), Song("c", "Ash - Topic"), Song("d", "Bee - Topic"), Song("e")
         ];
 
         var tracks = profile.Pick([new WaveRanking(1, candidates)], [], [], 5);

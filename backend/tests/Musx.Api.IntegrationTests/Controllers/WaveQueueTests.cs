@@ -14,6 +14,7 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class WaveQueueTests : PlaybackFixture
 {
+    private const string MixId = "guestwave01";
     private const string SeedId = "guestwave02";
 
     [SetUp]
@@ -22,7 +23,7 @@ public sealed class WaveQueueTests : PlaybackFixture
         Search.Results =
         [
             new("guestwave00", "Интервью", "Ведущий", TimeSpan.FromMinutes(90), TrackKinds.Uncertain),
-            new("guestwave01", "Сет", "DJ", TimeSpan.FromMinutes(70), TrackKinds.Mix),
+            new(MixId, "Сет", "DJ", TimeSpan.FromMinutes(70), TrackKinds.Mix),
             .. Enumerable.Range(2, 15).Select(i => new YouTubeSearchResult(
                 $"guestwave{i:00}", $"Песня {i}", $"Артист {i}", TimeSpan.FromMinutes(3), TrackKinds.Music))
         ];
@@ -313,6 +314,39 @@ public sealed class WaveQueueTests : PlaybackFixture
 
         await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "unavailable");
         Resolver.RequestCount.Should().Be(1);
+    }
+
+    [Test]
+    public async Task StartWave_TriesAnotherRecommendation_WhenTheFirstMixPrefixIsTruncated()
+    {
+        Cdn.LongMix = true;
+        Cdn.TruncateOnRequest = 1;
+
+        var queue = await PlayAsync(new Target("wave", MoodId: "evening"), 0);
+
+        Resolver.RequestCount.Should().Be(2);
+        Cdn.RequestCount.Should().Be(2);
+        queue.Current!.Track.TrackId.Should().NotBe(MixId).And.Be(Resolver.VideoId);
+        queue.Upcoming.Should().NotContain(item => item.Track.TrackId == MixId);
+    }
+
+    [TestCase(MixId, 1)]
+    [TestCase(null, 2)]
+    public async Task StartWave_TriesOneAlternativeOnlyForAutomaticStarts_WhenCdnIgnoresRange(
+        string? trackId, int attempts)
+    {
+        Cdn.LongMix = true;
+        Cdn.IgnoreRange = true;
+        var target = trackId is null ? new Target("wave", MoodId: "evening") : new Target("wave", trackId);
+
+        using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(target));
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+
+        await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "media_unavailable");
+        Resolver.RequestCount.Should().Be(attempts);
+        Cdn.RequestCount.Should().Be(attempts);
+        queue!.Revision.Should().Be(0);
+        queue.Current.Should().BeNull();
     }
 
     [Test]

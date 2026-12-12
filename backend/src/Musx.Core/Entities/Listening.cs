@@ -10,7 +10,7 @@ public sealed class Listening
     public required string SourceId { get; init; }
     public required string Title { get; init; }
     public required string Artist { get; init; }
-    public string Kind { get; init; } = TrackKinds.Uncertain;
+    public string Kind { get; set; } = TrackKinds.Uncertain;
     public long DurationMs { get; init; }
     public DateTimeOffset StartedAt { get; init; }
     public int Sample { get; private set; } = -1;

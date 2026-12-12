@@ -56,15 +56,14 @@ public sealed class PreparationService
 
             var session = store.GetSession(owner);
             var next = await wave.PlanAsync(owner, session, request, timeout.Token);
-            var (plan, source) = await ResolveAsync(next, request.Target, timeout.Token);
-            var audio = await audioClient.PrepareAsync(source, timeout.Token);
+            var (plan, prepared) = await PrepareSelectionAsync(next, request.Target, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
 
             var now = clock.GetUtcNow();
-            if (source.ExpiresAt <= now)
+            if (prepared.Audio.ExpiresAt <= now)
                 throw new YouTubeException(YouTubeErrorCode.InvalidLink);
 
-            var item = PreparationFactory.Create(owner, baseUrl, plan, audio, now);
+            var item = PreparationFactory.Create(owner, baseUrl, plan, prepared, now);
             store.Save(item);
 
             return item.Preparation;
@@ -75,19 +74,21 @@ public sealed class PreparationService
         }
     }
 
-    private async Task<(PlaybackSession Plan, YouTubeAudio Source)> ResolveAsync(
+    private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(
         PlaybackSession session, Target target, CancellationToken cancellationToken)
     {
         var queue = session.Queue;
         var id = queue.Current!.Track.TrackId;
         try
         {
-            return (session, await resolver.ResolveAsync(id, cancellationToken));
+            return (session, await PrepareTrackAsync(id, cancellationToken));
         }
-        catch (YouTubeException exception) when (target is { Type: "wave", TrackId: null }
-            && exception.Code is YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream)
+        catch (Exception exception) when (target is { Type: "wave", TrackId: null }
+            && exception is MediaException or YouTubeException
+                { Code: YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream })
         {
             // Один запасной вариант для автоматического старта. Явный выбор слушателя не подменяем.
+            cancellationToken.ThrowIfCancellationRequested();
             var alternative = queue.Upcoming.FirstOrDefault(item => item.Origin == "wave");
             if (alternative is null)
                 throw;
@@ -95,7 +96,14 @@ public sealed class PreparationService
             var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
             var plan = session.Omit(id) with { Queue = queue with { Current = alternative, Upcoming = rest } };
 
-            return (plan, await resolver.ResolveAsync(alternative.Track.TrackId, cancellationToken));
+            return (plan, await PrepareTrackAsync(alternative.Track.TrackId, cancellationToken));
         }
+    }
+
+    private async Task<PreparedAudio> PrepareTrackAsync(string trackId, CancellationToken cancellationToken)
+    {
+        var source = await resolver.ResolveAsync(trackId, cancellationToken);
+
+        return await audioClient.PrepareAsync(source, cancellationToken);
     }
 }

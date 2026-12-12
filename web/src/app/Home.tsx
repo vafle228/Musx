@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Artwork, Button, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import { moods, songKey, type Song } from './catalog'
@@ -9,7 +9,7 @@ import { TrackSearch } from './TrackSearch'
 
 export function Home() {
   const { player, go } = useMusic()
-  const [restart, setRestart] = useState<{ moodId?: string }>()
+  const { restart } = player
   const trigger = useRef<HTMLElement | null>(null)
   const recent = new Map<string, Song>()
   for (const { song } of player.history) {
@@ -19,14 +19,16 @@ export function Home() {
   }
 
   function start(moodId?: string) {
-    if (!player.current) return player.startWave(undefined, moodId)
     trigger.current = document.activeElement as HTMLElement
-    setRestart({ moodId })
-    document.querySelector('.wave')?.scrollIntoView({ block: 'nearest' })
+    player.startWave(undefined, moodId)
   }
 
+  useLayoutEffect(() => {
+    if (restart) document.querySelector('.wave')?.scrollIntoView?.({ block: 'nearest' })
+  }, [restart])
+
   function dismiss() {
-    setRestart(undefined)
+    player.dismissRestart()
     requestAnimationFrame(() => {
       if (trigger.current?.isConnected) trigger.current.focus()
       else document.querySelector<HTMLButtonElement>('.mx-wave')?.focus()
@@ -40,15 +42,15 @@ export function Home() {
         if (event.key === 'Escape') dismiss()
       }}>
         <h2>Запустить новую волну?</h2>
-        {player.current?.song.videoId
-          ? <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>
-          : <p>Зазвучит музыка с YouTube.<br />Демотреки исчезнут из очереди.</p>}
+        {player.current && !player.current.song.videoId
+          ? <p>Зазвучит музыка с YouTube.<br />Демотреки исчезнут из очереди.</p>
+          : <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>}
         <div>
           <Button variant="quiet" autoFocus onClick={dismiss}>Отмена</Button>
-          <Button onClick={() => { player.startWave(undefined, restart.moodId); dismiss() }}>Запустить волну</Button>
+          <Button onClick={() => { player.confirmRestart(); dismiss() }}>Запустить волну</Button>
         </div>
       </section> : <WaveButton loading={player.request?.wave} onClick={() => start()} />}
-      {!player.current && <Button className="choose" variant="quiet" onClick={() => go('seed')}>
+      {!player.current && !restart && <Button className="choose" variant="quiet" onClick={() => go('seed')}>
         Начать с песни <span aria-hidden="true">→</span>
       </Button>}
     </div>

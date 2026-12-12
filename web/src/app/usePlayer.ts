@@ -13,7 +13,7 @@ type Session = {
   queue: Entry[]
   past: Entry[]
   audio?: HTMLAudioElement
-  feedback?: Feedback
+  feedback?: Feedback & { entry: Entry }
   waveActive?: boolean
   position: number
   playing: boolean
@@ -52,6 +52,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const { current, queue, playing, past, audio, position } = session
   const pending = useRef<{ id?: string; controller: AbortController } | null>(null)
   const [request, setRequest] = useState<Request>()
+  const [restart, setRestart] = useState<{ target: Target; song?: Song }>()
   const [needsTap, setNeedsTap] = useState(false)
   const [sendingFeedback, setSendingFeedback] = useState(false)
   const lifetime = useRef(new AbortController())
@@ -70,17 +71,19 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     pending.current?.controller.abort()
     pending.current = null
     setRequest(undefined)
+    setRestart(undefined)
   }
 
   function update(snapshot: PlaybackQueue, feedback?: Feedback | null) {
     revision.current = snapshot.revision
+    const nextFeedback = feedback && current ? { ...feedback, entry: current } : undefined
     setSession(s => {
       // За время запроса слушатель мог открыть демоальбом без звука.
       if (s.current && !s.current.song.videoId) return s
       const active = snapshot.current?.entryId === s.current?.id
       return {
         ...s, ...order(snapshot), waveActive: active && snapshot.waveActive,
-        feedback: active ? (feedback === undefined ? s.feedback : feedback ?? undefined) : undefined,
+        feedback: feedback === undefined ? s.feedback : nextFeedback,
       }
     })
   }
@@ -142,19 +145,32 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function switchTo(target: Target, song?: Song, skippedEntryId?: string) {
+  function switchTo(target: Target, song?: Song, intent?: 'skip' | 'restart') {
+    const checkRestart = target.type === 'wave' && intent !== 'restart'
+    if (checkRestart && current) return setRestart({ target, song })
     cancel()
     const controller = new AbortController()
     const id = target.type === 'entry' ? target.entryId ?? queue[0]?.id : undefined
     pending.current = { id, controller }
     setRequest({ song, wave: target.type === 'wave' })
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
+    const skippedEntryId = intent === 'skip' && audio && history.earlySkip(audio) ? current?.id : undefined
     const likedTrackIds = likes.flatMap(item => item.videoId ?? []).slice(0, 100)
     run(async token => {
       if (controller.signal.aborted) return
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
+      const snapshot = await readQueue(signal, token)
+      if (controller.signal.aborted) return
+      // После перезагрузки или во второй вкладке плеер пуст, но у аккаунта уже может играть волна.
+      if (checkRestart && snapshot.current) {
+        pending.current = null
+        setRequest(undefined)
+        setRestart({ target, song })
+        return
+      }
       const { audio, queue } = await prepareAudio({
         target, sourceId, skippedEntryId, likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
-      }, controller.signal, token, current)
+      }, signal, token, snapshot, current)
       if (controller.signal.aborted) return release(audio)
       const next = asEntry(queue.current)
       revision.current = queue.revision
@@ -164,18 +180,19 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       setSession(s => ({
         ...order(queue), current: next, audio, playing: false,
         position: target.type === 'current' ? s.position : 0,
-        feedback: next.id === s.current?.id ? s.feedback : undefined,
+        feedback: s.feedback,
       }))
       setLikes(list => list.map(liked => liked.videoId === next.song.videoId ? next.song : liked))
     }, message => {
       if (controller.signal.aborted) return
       pending.current = null
-      setRequest({ song, failure: { message, retry: () => switchTo(target, song, skippedEntryId) } })
+      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent) } })
     })
   }
 
-  const ended = useEffectEvent(() => {
-    setSession(s => ({ ...s, position: s.current!.song.seconds, playing: false }))
+  const ended = useEffectEvent((element?: HTMLAudioElement) => {
+    if (element !== audio) return
+    setSession(s => s.audio !== element ? s : { ...s, position: s.current!.song.seconds, playing: false })
     if (pending.current) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
@@ -208,33 +225,35 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const play = history.forAudio(current)
     const flush = () => play.update(audio)
     const onHide = () => { if (document.hidden) flush() }
+    // Между подтверждением перехода и снятием обработчиков ещё приходят события старого аудио.
+    const setPlaying = (playing: boolean) => setSession(s => s.audio === audio ? { ...s, playing } : s)
     window.addEventListener('pagehide', flush)
     document.addEventListener('visibilitychange', onHide)
     // WebKitGTK при возобновлении после перемотки иногда присылает только play.
     // Кнопку обновляем сразу, в историю по-прежнему пишем после начала звука.
     audio.onplay = () => {
       play.resume(audio)
-      setSession(s => ({ ...s, playing: true }))
+      setPlaying(true)
     }
     audio.onplaying = () => {
       play.playing(audio)
       setNeedsTap(false)
-      setSession(s => ({ ...s, playing: true }))
+      setPlaying(true)
     }
     audio.onpause = () => {
       play.pause(audio)
-      setSession(s => ({ ...s, playing: false }))
+      setPlaying(false)
     }
     audio.onseeking = () => play.stop()
     audio.onseeked = () => play.resume(audio)
     audio.ontimeupdate = () => {
       play.update(audio, true)
       const position = Math.floor(audio.currentTime)
-      setSession(s => s.position === position ? s : { ...s, position })
+      setSession(s => s.audio !== audio || s.position === position ? s : { ...s, position })
     }
     audio.onended = () => {
       play.end(audio)
-      ended()
+      ended(audio)
     }
     audio.onerror = () => failed(audio)
     if (position) audio.currentTime = position
@@ -346,8 +365,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const next = queue[index ?? 0]
     if (!next) return
     if (next.song.videoId) {
-      const skipped = !ended && audio && history.earlySkip(audio) ? current?.id : undefined
-      return switchTo({ type: 'entry', entryId: index === undefined ? undefined : next.id }, next.song, skipped)
+      const entryId = index === undefined ? undefined : next.id
+      return switchTo({ type: 'entry', entryId }, next.song, ended ? undefined : 'skip')
     }
     demo(next, s => ({ queue: s.queue.filter(e => e !== next), past: pastWithCurrent(s) }))
   }
@@ -379,9 +398,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     setSession(s => ({ ...s, queue: s.queue.filter(e => e !== entry) }))
   }
 
+  const feedbackForCurrent = !!session.feedback && session.feedback.entry.id === current?.id
+
+  function undoFeedback() {
+    if (session.feedback && !sendingFeedback)
+      change({ method: 'DELETE', path: `feedback/${session.feedback.feedbackId}` })
+  }
+
   function lessLikeThis() {
     if (!current || sendingFeedback) return
-    if (session.feedback) return change({ method: 'DELETE', path: `feedback/${session.feedback.feedbackId}` })
+    if (feedbackForCurrent) return undoFeedback()
     change({ method: 'POST', path: 'feedback', body: { entryId: current.id, action: 'less_like_this' } })
   }
 
@@ -402,7 +428,10 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   return { ...session, controls, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
-    startWave, startDemo, enqueue, play, skip, move, remove, request, cancel, needsTap, lessLikeThis, sendingFeedback,
+    startWave, startDemo, enqueue, play, skip, move, remove, request, cancel, needsTap,
+    lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
+    restart: !!restart, dismissRestart: () => setRestart(undefined),
+    confirmRestart: () => restart && switchTo(restart.target, restart.song, 'restart'),
     refreshQueue: () => refreshQueue(),
     playYouTubeList: () => switchTo({ type: 'list', listId: 'youtube' }, youtube[0]),
     history: history.rows, historyStatus: history.status,

@@ -3,11 +3,14 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
+using Musx.Infrastructure.Persistence;
 using NUnit.Framework;
+using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.IntegrationTests.Controllers;
 
@@ -32,6 +35,54 @@ public sealed class WaveAccountTests : AccountFixture
         wave.Current!.Track.TrackId.Should().Be(FavoriteId);
         wave.Current.Origin.Should().Be("wave");
         wave.Upcoming.Should().NotContain(entry => entry.Track.TrackId == FavoriteId);
+    }
+
+    [Test]
+    public async Task StartWave_PrefersTenMinutesOfALongMix_WhenHistoryHasNoTrackKind()
+    {
+        var session = await RegisterAndListenAsync();
+        await using var host = CreateApplication();
+        using var client = CreateClient(host, session);
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        const string MixId = "legacyMix01";
+        const int Listened = 600_000;
+        var mix = new Listening
+        {
+            UserId = session.Profile.UserId,
+            PlayId = Guid.NewGuid(),
+            TrackId = MixId,
+            SourceId = "yt_" + MixId,
+            Title = "Evening DJ set",
+            Artist = "DJ",
+            Kind = TrackKinds.Uncertain,
+            DurationMs = 7_200_000,
+            StartedAt = Clock.Now.AddMilliseconds(-Listened)
+        };
+        mix.TryUpdate(0, Listened, Listened);
+        database.Listenings.Add(mix);
+        await database.SaveChangesAsync();
+
+        var wave = await StartWaveAsync(client);
+
+        wave.Current!.Track.TrackId.Should().Be(MixId);
+        wave.Current.Track.Kind.Should().Be(TrackKinds.Mix);
+    }
+
+    [Test]
+    public async Task ReduceSimilar_SkipsRejectedReplacement_WhenPlaylistStartsOnAnotherHost()
+    {
+        var session = await RegisterAndListenAsync();
+        await ReduceSimilarAsync();
+        await using var host = CreateApplication();
+        using var client = CreateClient(host, session);
+        var playlist = await StartAsync(client, new Target("list", ListId: "youtube"));
+
+        var feedback = await ReduceSimilarAsync(client, playlist);
+
+        feedback.Replacement.Should().NotBeNull();
+        feedback.Replacement!.Inserted.Track.TrackId.Should().NotBe(FavoriteId);
+        feedback.Queue.Upcoming.Should().NotContain(entry => entry.Track.TrackId == FavoriteId);
     }
 
     [Test]
@@ -97,11 +148,16 @@ public sealed class WaveAccountTests : AccountFixture
     private async Task<Guid> ReduceSimilarAsync()
     {
         var queue = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        return (await ReduceSimilarAsync(Client, queue)).FeedbackId;
+    }
+
+    private static async Task<Feedback> ReduceSimilarAsync(HttpClient client, PlaybackQueue queue)
+    {
         var request = new FeedbackRequest(queue.Current!.EntryId, "less_like_this");
-        using var response = await Client.PostAsJsonAsync($"/queue/feedback?revision={queue.Revision}", request);
+        using var response = await client.PostAsJsonAsync($"/queue/feedback?revision={queue.Revision}", request);
         response.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        return (await response.Content.ReadFromJsonAsync<Feedback>())!.FeedbackId;
+        return (await response.Content.ReadFromJsonAsync<Feedback>())!;
     }
 
     private static HttpClient CreateClient(WebApplicationFactory<Program> host, Session session)
@@ -111,9 +167,11 @@ public sealed class WaveAccountTests : AccountFixture
         return client;
     }
 
-    private static async Task<PlaybackQueue> StartWaveAsync(HttpClient client)
+    private static Task<PlaybackQueue> StartWaveAsync(HttpClient client) => StartAsync(client, new Target("wave"));
+
+    private static async Task<PlaybackQueue> StartAsync(HttpClient client, Target target)
     {
-        var request = new PrepareRequest(new Target("wave"));
+        var request = new PrepareRequest(target);
         using var prepared = await client.PostAsJsonAsync("/preparations", request);
         prepared.EnsureSuccessStatusCode();
         var ready = await prepared.Content.ReadFromJsonAsync<Preparation>();

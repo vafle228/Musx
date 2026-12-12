@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { App } from './App'
 import { catalog, fromLink, youtube } from './catalog'
 import type { PlaybackQueue, QueueEntry } from './queue'
 import { usePlayer } from './usePlayer'
@@ -112,7 +113,11 @@ test('очередь после ручного выбора полностью �
   await act(async () => result.current.play(youtube[3]))
   await act(async () => { fireEvent.canPlay(players[0]) })
   expect(result.current.queue).toHaveLength(0)
+  const before = calls.length
   await act(async () => result.current.startWave())
+  expect(result.current.restart).toBe(true)
+  expect(calls).toHaveLength(before)
+  await act(async () => result.current.confirmRestart())
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(result.current.queue).toHaveLength(5)
   await act(async () => result.current.enqueue(youtube[2], false))
@@ -216,6 +221,33 @@ test('«Меньше такого» и отмена обновляют толь�
   expect(players).toHaveLength(1)
 })
 
+test('после автоперехода можно отменить прошлую реакцию и оценить новый трек отдельно', async () => {
+  vi.stubGlobal('scrollTo', vi.fn())
+  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+  render(<App />)
+  await click('Своя волна')
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await click('Очередь')
+  const previous = server.current!
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'first', queue: server }))
+  await click('Меньше такого')
+  await act(async () => { fireEvent.ended(players[0]) })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(screen.getByTitle(previous.track.title)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Меньше такого' })).toBeTruthy()
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
+  await click('Отменить')
+  expect(fetch).toHaveBeenLastCalledWith(`/api/queue/feedback/first?revision=${server.revision}`,
+    expect.objectContaining({ method: 'DELETE' }))
+  expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
+  expect(players[1].paused).toBe(false)
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'second', queue: server }))
+  await click('Меньше такого')
+  expect(fetch).toHaveBeenLastCalledWith(`/api/queue/feedback?revision=${server.revision}`, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ entryId: server.current!.entryId, action: 'less_like_this' }),
+  }))
+})
+
 test('буферизация, подтверждение, перемотка, переключение и освобождение аудио', async () => {
   const { result, unmount } = renderHook(usePlayer)
   await act(async () => result.current.startWave(youtube[5]))
@@ -258,6 +290,26 @@ test('буферизация, подтверждение, перемотка, п
   expect(players[1].hasAttribute('src')).toBe(false)
 })
 
+test('запоздавшие события предыдущего аудио не меняют позицию и состояние следующего', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const first = players[0]
+  const progress = first.ontimeupdate!
+  const pause = first.onpause!
+  await act(async () => result.current.skip())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+
+  act(() => {
+    first.currentTime = 6
+    progress.call(first, new Event('timeupdate'))
+    pause.call(first, new Event('pause'))
+  })
+
+  expect(result.current.position).toBe(0)
+  expect(result.current.playing).toBe(true)
+})
+
 test('отмена и конфликт версий сохраняют очередь и текущий звук, повтор перечитывает версию', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.startWave(youtube[0]))
@@ -275,9 +327,12 @@ test('отмена и конфликт версий сохраняют очер�
   expect(result.current.queue).toEqual(queue)
   expect(result.current.history).toHaveLength(1)
   expect(players[0].paused).toBe(false)
+  expect(lastPreparation().skippedEntryId).toBe(server.current?.entryId)
+  players[0].currentTime = 35
   conflict = false
   await act(async () => result.current.request!.failure!.retry())
   expect(calls.slice(-2)).toEqual(['GET /api/queue', 'POST /api/preparations'])
+  expect(lastPreparation()).not.toHaveProperty('skippedEntryId')
   await act(async () => { fireEvent.canPlay(players[3]) })
   expect(result.current.current?.id).toBe(queue[0].id)
 })

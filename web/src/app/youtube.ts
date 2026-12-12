@@ -1,6 +1,6 @@
 import { ApiError, request } from './api'
 import { video, type Song } from './catalog'
-import { readQueue, type PlaybackQueue, type QueueEntry } from './queue'
+import type { PlaybackQueue, QueueEntry } from './queue'
 
 export { ApiError } from './api'
 
@@ -63,10 +63,9 @@ function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
   })
 }
 
-export async function prepareAudio(input: PrepareRequest, cancel: AbortSignal, token: string,
+export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, token: string,
+  { revision, upcoming, current, previous }: PlaybackQueue,
   local?: { id: string; song: Song }) {
-  const signal = AbortSignal.any([cancel, AbortSignal.timeout(90_000)])
-  const { revision, upcoming, current, previous } = await readQueue(signal, token)
   let { target, skippedEntryId, sourceId } = input
   // «Дальше» учитывает изменения с других устройств. Явный выбор относится к конкретной позиции.
   if (target.type === 'entry' && !target.entryId) {

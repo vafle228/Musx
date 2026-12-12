@@ -48,7 +48,7 @@ export function SongActions({ song, source, active = true, close }: TrackProps &
     </>}
     {active && player.waveActive && <Button variant="quiet" disabled={player.sendingFeedback}
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
-      {player.feedback ? 'Отменить «Меньше такого»' : 'Меньше такого'}
+      {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
       {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}

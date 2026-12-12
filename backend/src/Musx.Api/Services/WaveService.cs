@@ -59,12 +59,11 @@ public sealed class WaveService
             };
         }
 
-        if (target.Type == "list")
-            return StartPlaylist(session);
-
         var start = target.Type == "wave" || target.Type == "track" && queue.Current is null
             && catalog.Find(target.TrackId!)?.Kind is TrackKinds.Music or TrackKinds.Mix;
-        if (!start)
+        if (target.Type == "list")
+            session = StartPlaylist(session);
+        else if (!start)
         {
             var selected = target.Type == "entry"
                 ? queue.Upcoming.FirstOrDefault(item => item.EntryId == target.EntryId)
@@ -85,6 +84,7 @@ public sealed class WaveService
             .Take(HistoryLimit).ToArrayAsync(cancellationToken);
         var feedback = owner.Guest ? session.GuestFeedback : await database.WaveFeedback.AsNoTracking()
             .Where(row => row.UserId == owner.Id).ToArrayAsync(cancellationToken);
+        ResolveHistoryKinds(history);
         var likes = request.LikedTrackIds ?? [];
         var profile = new WaveProfile(history, feedback, likes, session.Skipped.Select(Candidate), clock.GetUtcNow());
         var known = history.Select(FromHistory).Concat(session.Recent).Concat(likes.Select(catalog.Find).OfType<Track>())
@@ -95,7 +95,7 @@ public sealed class WaveService
         if (start)
             session = await StartAsync(session, request, known, profile, cancellationToken);
 
-        return await FillAsync(session, known, profile, start, cancellationToken);
+        return await FillAsync(session, known, profile, start || target.Type == "list", cancellationToken);
     }
 
     private async Task<PlaybackSession> StartAsync(
@@ -148,9 +148,9 @@ public sealed class WaveService
     {
         var queue = session.Queue;
         var current = queue.Current!.Track;
-        var remaining = Ahead - queue.Upcoming.Count(item => item.Origin == "wave");
+        var remaining = Math.Max(0, Ahead - queue.Upcoming.Count(item => item.Origin == "wave"));
         var recent = session.Recent.Append(current).Select(Candidate).ToArray();
-        var upcoming = queue.Upcoming.Select(item => Candidate(item.Track)).ToArray();
+        var upcoming = queue.Upcoming.Select(item => Candidate(item.Track) with { Manual = item.Origin == "manual" }).ToArray();
         var pool = session.Pool;
         var used = recent.Concat(upcoming).Select(track => track.TrackId).Concat(session.Omitted).ToHashSet();
         var previous = queue.Previous?.Track;
@@ -199,7 +199,6 @@ public sealed class WaveService
         {
             Queue = new PlaybackQueue(queue.Revision, list[0], queue.Current, [.. manual, .. list.Skip(1)], true),
             Pool = [],
-            Alternatives = WaveCatalog.Reserve.Skip(list.Length).ToArray(),
             Omitted = [],
             MoodId = null
         };
@@ -232,17 +231,19 @@ public sealed class WaveService
     private Track TrackForPreparation(string id) => catalog.Find(id)
         ?? TrackFactory.Create(id, "", "", TimeSpan.Zero, TrackKinds.Uncertain);
 
-    private Track FromHistory(Listening row)
+    private void ResolveHistoryKinds(IEnumerable<Listening> history)
     {
-        var duration = TimeSpan.FromMilliseconds(row.DurationMs);
-        var kind = row.Kind;
-        // До MX-005 история не хранила тип публикации. Для старых записей применяем тот же фильтр.
-        if (kind == TrackKinds.Uncertain)
-            kind = catalog.Find(row.TrackId)?.Kind
+        // До MX-005 тип не сохранялся. Узнаём миксы до оценки времени прослушивания.
+        foreach (var row in history.Where(row => row.Kind == TrackKinds.Uncertain))
+        {
+            var duration = TimeSpan.FromMilliseconds(row.DurationMs);
+            row.Kind = catalog.Find(row.TrackId)?.Kind
                 ?? YouTubeMusicFilter.Classify("", row.Title, row.Artist, "", duration) ?? TrackKinds.Uncertain;
-
-        return TrackFactory.Create(row.TrackId, row.Title, row.Artist, duration, kind);
+        }
     }
+
+    private static Track FromHistory(Listening row) =>
+        TrackFactory.Create(row.TrackId, row.Title, row.Artist, TimeSpan.FromMilliseconds(row.DurationMs), row.Kind);
 
     private static WaveRanking Ranking(double weight, Track[] tracks, PlaybackSession session) =>
         new(weight, tracks.Where(track => !session.Omitted.Contains(track.TrackId)).Select(Candidate));

@@ -6,6 +6,7 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Exceptions;
+using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using WaveFeedback = Musx.Core.Entities.WaveFeedback;
 
@@ -166,8 +167,9 @@ public sealed class QueueService
         var used = session.Queue.Upcoming.Select(item => item.Track.TrackId)
             .Concat(session.Recent.Select(track => track.TrackId)).Concat(session.Omitted).ToHashSet();
 
+        var artist = WaveCandidate.NormalizeArtist(current.Artist);
         return session.Alternatives.FirstOrDefault(track => !used.Contains(track.TrackId)
-            && !string.Equals(track.Artist, current.Artist, StringComparison.OrdinalIgnoreCase));
+            && !string.Equals(WaveCandidate.NormalizeArtist(track.Artist), artist, StringComparison.OrdinalIgnoreCase));
     }
 
     private static PlaybackSession Replace(PlaybackSession session, int index, Entry item)

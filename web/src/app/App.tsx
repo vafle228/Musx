@@ -42,6 +42,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const tab = page === 'seed' ? 'home' : page === 'history' ? 'collection' : page
 
   function go(next: Page) {
+    if (next !== 'home' && player.restart) player.dismissRestart()
     if (next === 'history' && (page !== 'profile' || profileParent.current !== 'history')) historyParent.current = page
     if (next === 'profile' && (page !== 'history' || historyParent.current !== 'profile')) profileParent.current = page
     setPage(next)

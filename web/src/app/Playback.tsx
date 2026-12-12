@@ -51,17 +51,19 @@ function PlayerCover({ song }: { song: Song }) {
 function WaveFeedback() {
   const { player } = useMusic()
   if (!player.feedback) return null
-  const { replacement } = player.feedback
+  const { replacement, entry } = player.feedback
   return <div className="wave-feedback">
     <div role="status">
-      {replacement ? <>
+      {!player.feedbackForCurrent ? <span title={entry.song.title}>
+        Меньше такого <span>«{entry.song.title}»</span>
+      </span> : replacement ? <>
         <strong>Рекомендация заменена</strong>
         <span title={`${replacement.removed.track.title} → ${replacement.inserted.track.title}`}>
           <span>{replacement.removed.track.title}</span> → <span>{replacement.inserted.track.title}</span>
         </span>
       </> : 'Будем реже предлагать похожее'}
     </div>
-    <Button variant="secondary" disabled={player.sendingFeedback} onClick={player.lessLikeThis}>Отменить</Button>
+    <Button variant="secondary" disabled={player.sendingFeedback} onClick={player.undoFeedback}>Отменить</Button>
   </div>
 }
 
@@ -149,7 +151,7 @@ export function Queue({ back }: { back: () => void }) {
   return <div className="content queue">
     <div className="toolbar">
       <Button variant="quiet" className="back" onClick={back}><Icon name="down" />К плееру</Button>
-      {player.waveActive && !player.feedback && <Button variant="secondary"
+      {player.waveActive && !player.feedbackForCurrent && <Button variant="secondary"
         disabled={player.sendingFeedback} onClick={player.lessLikeThis}>Меньше такого</Button>}
       <Volume />
     </div>
