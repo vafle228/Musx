@@ -47,15 +47,21 @@ public sealed class WaveCatalog
     private readonly IMemoryCache cache;
     private readonly IYouTubeSearch search;
     private readonly ConcurrencyLimiter limiter;
+    private readonly ILogger<WaveCatalog> logger;
+    private readonly CancellationToken stopping;
 
     public WaveCatalog(
         IMemoryCache cache,
         IYouTubeSearch search,
-        [FromKeyedServices(SearchService.LimiterKey)] ConcurrencyLimiter limiter)
+        [FromKeyedServices(SearchService.LimiterKey)] ConcurrencyLimiter limiter,
+        ILogger<WaveCatalog> logger,
+        IHostApplicationLifetime lifetime)
     {
         this.cache = cache;
         this.search = search;
         this.limiter = limiter;
+        this.logger = logger;
+        stopping = lifetime.ApplicationStopping;
     }
 
     internal void Remember(IEnumerable<Track> tracks)
@@ -66,6 +72,23 @@ public sealed class WaveCatalog
 
     internal Track? Find(string id) =>
         cache.Get<Track>((typeof(Track), id)) ?? Reserve.FirstOrDefault(track => track.TrackId == id);
+
+    internal async Task<Track[]> DiscoverInBackgroundAsync(string? moodId, string seed)
+    {
+        try
+        {
+            return await DiscoverAsync(moodId, seed, stopping);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            return [];
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Не удалось пополнить волну в фоне ({Type})", exception.GetType().Name);
+            return [];
+        }
+    }
 
     internal async Task<Track[]> DiscoverAsync(string? moodId, string? seed, CancellationToken cancellationToken)
     {

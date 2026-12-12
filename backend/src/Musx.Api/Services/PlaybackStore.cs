@@ -24,7 +24,14 @@ public sealed class PlaybackStore
         this.clock = clock;
     }
 
-    internal PlaybackSession GetSession(PlaybackOwner owner) => cache.Get<PlaybackSession>(owner) ?? PlaybackSession.Empty;
+    internal PlaybackSession GetSession(PlaybackOwner owner, long? revision = null)
+    {
+        var session = cache.Get<PlaybackSession>(owner) ?? PlaybackSession.Empty;
+        if (revision is not null && session.Queue.Revision != revision)
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+
+        return session;
+    }
 
     public PlaybackQueue GetQueue(PlaybackOwner owner) => GetSession(owner).Queue;
 
@@ -42,8 +49,7 @@ public sealed class PlaybackStore
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var item = GetReservation(owner, id);
-            item.State.EnsurePending(clock.GetUtcNow());
+            var item = GetPending(owner, id);
 
             cache.Remove(id);
             item.Activation.TrySetResult(false);
@@ -54,9 +60,24 @@ public sealed class PlaybackStore
         }
     }
 
-    public Task<PlaybackQueue> ActivateAsync(
-        PlaybackOwner owner, string id, long revision, CancellationToken cancellationToken) =>
-        UpdateAsync(owner, revision, session => Task.FromResult(Activate(owner, id, session)), cancellationToken);
+    internal Reservation GetPendingPreload(PlaybackOwner owner, string id)
+    {
+        var item = GetPending(owner, id);
+
+        return item.Preload is null ? throw new ApiException(ApiErrors.InvalidRequest) : item;
+    }
+
+    internal Reservation GetPending(PlaybackOwner owner, string id)
+    {
+        var item = GetReservation(owner, id);
+        item.State.EnsurePending(clock.GetUtcNow());
+
+        return item;
+    }
+
+    internal Task<PlaybackQueue> ActivateAsync(
+        PlaybackOwner owner, string id, long revision, PlaybackSession next, CancellationToken cancellationToken) =>
+        UpdateAsync(owner, revision, session => Task.FromResult(Activate(owner, id, session, next)), cancellationToken);
 
     internal async Task<PlaybackQueue> UpdateAsync(
         PlaybackOwner owner,
@@ -71,10 +92,7 @@ public sealed class PlaybackStore
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var session = GetSession(owner);
-            if (session.Queue.Revision != revision)
-                throw new PlaybackException(PlaybackErrorCode.QueueChanged);
-
+            var session = GetSession(owner, revision);
             var next = await update(session);
             var queue = next.Queue with { Revision = revision + 1 };
             cache.Set(owner, next with { Queue = queue }, QueueLifetime);
@@ -89,20 +107,21 @@ public sealed class PlaybackStore
 
     private SemaphoreSlim Gate(PlaybackOwner owner) => gates[(uint)owner.GetHashCode() % gates.Length];
 
-    private PlaybackSession Activate(PlaybackOwner owner, string id, PlaybackSession session)
+    private PlaybackSession Activate(PlaybackOwner owner, string id, PlaybackSession session, PlaybackSession next)
     {
         var item = GetReservation(owner, id);
-        var now = clock.GetUtcNow();
-        item.State.EnsurePending(now);
-        var next = item.Next!;
-        var active = item.State.Activate(now, next.Queue.Revision, session.Queue.Revision);
+        var active = item.State.Activate(clock.GetUtcNow(), next.Queue.Revision, session.Queue.Revision);
         var ready = item.Preparation;
         var selected = next.Queue.Current!;
+        if (item.Preload is { } preload && (selected.EntryId != preload.EntryId
+            || selected.Track.TrackId != ready.Track.TrackId || selected.SourceId != ready.SourceId))
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+
         var resume = selected.EntryId == session.Queue.Current?.EntryId;
         var entry = selected with { Track = ready.Track, EntryId = resume ? selected.EntryId : id };
         var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
 
-        cache.Set(id, item with { State = active, Next = null }, active.MediaExpiresAt);
+        cache.Set(id, item with { State = active, Next = null, Preload = null }, active.MediaExpiresAt);
         item.Activation.TrySetResult(true);
         if (!owner.Guest)
             cache.Set((owner.Id, ready.Track.TrackId), ready.Track, QueueLifetime);

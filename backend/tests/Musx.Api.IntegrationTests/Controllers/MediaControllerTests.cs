@@ -11,12 +11,17 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class MediaControllerTests : PlaybackFixture
 {
-    [Test]
-    public async Task GetMedia_ContinuesAfterActivation_WhenPreloadingAnOpenRange()
+    [TestCase(null, 512)]
+    [TestCase(160, 160)]
+    [TestCase(256, 256)]
+    [TestCase(512, 512)]
+    [TestCase(8192, 512)]
+    public async Task GetMedia_ContinuesAfterActivation_WhenPreloadingAnOpenRange(int? requestedKiB, int expectedKiB)
     {
-        const int prefixSize = 512 * 1024;
+        var prefixSize = expectedKiB * 1024;
         var ready = await PrepareAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Get, ready.Media.Url + "&preload=true");
+        var suffix = requestedKiB.HasValue ? $"&prefixKiB={requestedKiB}" : "";
+        using var request = new HttpRequestMessage(HttpMethod.Get, ready.Media.Url + "&preload=true" + suffix);
         request.Headers.Range = new RangeHeaderValue(0, null);
 
         using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);

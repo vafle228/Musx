@@ -10,7 +10,8 @@ internal sealed record Reservation(
     Preparation Preparation,
     PreparationState State,
     PreparedAudio Audio,
-    PlaybackSession? Next = null)
+    PlaybackSession? Next = null,
+    PreloadedEntry? Preload = null)
 {
     public TaskCompletionSource<bool> Activation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

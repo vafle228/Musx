@@ -57,10 +57,13 @@ test('подборка YouTube, смена после буферизации и 
     const activation = page.waitForResponse(r => r.request().method() === 'PUT'
       && r.url().includes('/queue/current'), { timeout: 95_000 })
     const position = index && Number(await seek.inputValue())
+    const previous = index && await seek.getAttribute('max')
     await button(index ? 'Следующий трек' : 'Включить подборку YouTube').click()
     if (index) {
-      // Старый плеер продолжает отсчёт во время подготовки следующего.
-      await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(position)
+      // При медленной подготовке продолжает звучать прежний трек. Готовый
+      // резерв может сменить его раньше, чем счётчик успеет прибавить секунду.
+      await expect.poll(async () => await seek.getAttribute('max') !== previous ||
+        Number(await seek.inputValue()) > position).toBeTruthy()
     }
     const response = await activation
     expect(response.status()).toBe(200)

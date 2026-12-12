@@ -20,7 +20,9 @@ type Session = {
   version?: number
   position: number
   playing: boolean
+  earlySkips?: number
 }
+type Transition = { id?: string; controller: AbortController; steps?: number; committing?: boolean; extra?: number }
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
 type Request = { song?: Song; wave?: boolean; failure?: { message: string; retry: () => void } }
 
@@ -54,7 +56,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const [sources, setSources] = useState(() => new Map<Song, SourceName>())
   const [volume, setVolume] = useState(70)
   const { current, queue, playing, past, audio, position } = session
-  const pending = useRef<{ id?: string; controller: AbortController } | null>(null)
+  const pending = useRef<Transition | null>(null)
+  const followUp = useRef(0)
   const [request, setRequest] = useState<Request>()
   const [restart, setRestart] = useState<{ target: Target; song?: Song }>()
   const [needsTap, setNeedsTap] = useState(false)
@@ -64,8 +67,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const revision = useRef<number | undefined>(undefined)
   const likedTrackIds = token ? [] : likes.flatMap(item => item.videoId ?? []).slice(0, 100)
   const duration = audio && Number.isFinite(audio.duration) ? Math.ceil(audio.duration) : current?.song.seconds
-  const takePreload = usePreload(audio, (duration ?? 0) - position, playing,
-    !request && queue[0]?.song.videoId ? queue[0].id : undefined, session.version, likedTrackIds)
+  const preload = usePreload(audio, playing, position, duration ?? 0, queue, likedTrackIds,
+    !!pending.current, (session.earlySkips ?? 0) >= 2)
 
   useEffect(() => {
     const controller = lifetime.current = new AbortController()
@@ -76,6 +79,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }, [])
 
   function cancel() {
+    followUp.current = 0
     pending.current?.controller.abort()
     pending.current = null
     setRequest(undefined)
@@ -153,16 +157,18 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function switchTo(target: Target, song?: Song, intent?: 'skip' | 'restart' | 'advance') {
+  function switchTo(target: Target, song?: Song, intent?: 'skip' | 'restart' | 'advance', steps?: number) {
     const checkRestart = target.type === 'wave' && intent !== 'restart'
     if (checkRestart && current) return setRestart({ target, song })
     cancel()
     const controller = new AbortController()
-    const id = target.type === 'entry' ? target.entryId ?? queue[0]?.id : undefined
-    pending.current = { id, controller }
+    const id = target.type === 'entry' ? target.entryId ?? queue[(steps ?? 1) - 1]?.id : undefined
+    const command: Transition = { id, controller, steps }
+    pending.current = command
+    const onCommit = () => { command.committing = true }
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
     const skippedEntryId = intent === 'skip' && audio && history.earlySkip(audio) ? current?.id : undefined
-    const prepared = id && !skippedEntryId ? takePreload(id, controller.signal) : undefined
+    const prepared = id && session.version !== undefined ? preload.take(id, session.version, controller.signal) : undefined
     if (prepared) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
       window.setTimeout(() => {
@@ -172,8 +178,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     run(async token => {
       if (controller.signal.aborted) return
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
-      let result = await prepared?.(signal)
+      let result = await prepared?.(signal, { skippedEntryId, advanceCount: steps }, onCommit)
       if (!result) {
+        command.committing = false
         signal.throwIfAborted()
         const snapshot = await readQueue(signal, token)
         if (controller.signal.aborted) return
@@ -191,18 +198,20 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
           return
         }
         result = await prepareAudio({
-          target, sourceId, skippedEntryId, likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
-        }, signal, token, snapshot, current)
+          target, sourceId, skippedEntryId, advanceCount: steps, likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
+        }, signal, token, snapshot, current, onCommit)
       }
       const { audio, queue } = result
       if (controller.signal.aborted) return release(audio)
       const next = asEntry(queue.current)
       revision.current = queue.revision
+      followUp.current = Math.min(command.extra ?? 0, queue.upcoming.length)
       pending.current = null
       setRequest(undefined)
       setNeedsTap(false)
       setSession(s => ({
         ...order(queue), current: next, audio, playing: false,
+        earlySkips: skippedEntryId ? (s.earlySkips ?? 0) + (steps ?? 1) : 0,
         position: target.type === 'current' ? s.position : 0,
         feedback: s.feedback,
       }))
@@ -210,7 +219,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }, message => {
       if (controller.signal.aborted) return
       pending.current = null
-      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent) } })
+      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent, steps) } })
     })
   }
 
@@ -273,7 +282,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     audio.ontimeupdate = () => {
       play.update(audio, true)
       const position = Math.floor(audio.currentTime)
-      setSession(s => s.audio !== audio || s.position === position ? s : { ...s, position })
+      setSession(s => s.audio !== audio || s.position === position ? s :
+        { ...s, position, earlySkips: play.playedMinute() ? 0 : s.earlySkips })
     }
     audio.onended = () => {
       play.end(audio)
@@ -281,7 +291,10 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }
     audio.onerror = () => failed(audio)
     if (position) audio.currentTime = position
-    resume(audio)
+    // Следующее нажатие могло прийти, когда PUT уже ушёл. Используем ответ как
+    // основу для следующего шага, не запуская промежуточную запись.
+    if (followUp.current) advance(followUp.current)
+    else resume(audio)
     return () => {
       window.removeEventListener('pagehide', flush)
       document.removeEventListener('visibilitychange', onHide)
@@ -374,12 +387,24 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }))
   }
 
+  function advance(steps: number, ended = false) {
+    const next = queue[steps - 1]
+    if (next) switchTo({ type: 'entry' }, next.song, ended ? 'advance' : 'skip', steps)
+  }
+
   function skip(index?: number, ended = false) {
     const next = queue[index ?? 0]
     if (!next) return
     if (next.song.videoId) {
-      const entryId = index === undefined ? undefined : next.id
-      return switchTo({ type: 'entry', entryId }, next.song, ended ? 'advance' : 'skip')
+      if (index !== undefined) return switchTo({ type: 'entry', entryId: next.id }, next.song, 'skip')
+      const command = pending.current
+      if (command?.committing && command.steps) {
+        command.extra = (command.extra ?? 0) + 1
+        return
+      }
+      const steps = (command?.steps ?? 0) + 1
+      if (steps <= queue.length) advance(steps, ended)
+      return
     }
     demo(next, s => ({ queue: s.queue.filter(e => e !== next), past: pastWithCurrent(s) }))
   }

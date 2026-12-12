@@ -83,6 +83,8 @@ npm --prefix desktop run dev
 npm --prefix web run test:e2e -- --workers=1 accounts.spec.ts collection.spec.ts preload.spec.ts
 ```
 
+Чтобы повторить замер [MX-017](youtube.md#предзагрузка-следующего-трека), при включённом `MUSX_LIVE_YOUTUBE=1` запустите `npm --prefix web run test:e2e -- --workers=1 preload.spec.ts`. В одном сценарии тест дожидается готовых буферов. В другом нажимает «Дальше» через 5, 3 и 3 секунды воспроизведения независимо от готовности очереди. В выводе указаны время от клика до события `playing` и состояние буфера на момент клика. Сетевые задержки зависят от источника и нагрузки на стенд.
+
 ## Контракт HTTP API
 
 Для проектирования используем [черновик OpenAPI](contracts/openapi.draft.yaml) и [блок-схемы сценариев](contracts/README.md). В [openapi.json](contracts/openapi.json) попадают только реализованные операции.

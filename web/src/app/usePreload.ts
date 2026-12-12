@@ -1,92 +1,46 @@
-import { useEffect, useRef } from 'react'
-import { ApiError, getToken } from './api'
-import { activate, stageAudio, type Prepared } from './youtube'
+import { useEffect, useState } from 'react'
+import { getToken } from './api'
+import { PreloadWindow } from './preload'
+import type { Entry } from './usePlayer'
 
-const leadSeconds = 40
-const bufferGraceMs = 2500
-type Slot = {
-  id: string
-  revision: number
-  cancel: () => void
-  claim: () => Promise<Prepared | undefined>
+const longMixSeconds = 15 * 60
+const releaseAfterPauseMs = 20_000
+
+function bufferedSeconds(audio: HTMLAudioElement) {
+  const { buffered, currentTime, duration } = audio
+  for (let i = 0; i < buffered.length; i++) {
+    if (buffered.start(i) <= currentTime && buffered.end(i) >= currentTime)
+      return buffered.end(i) >= duration - 0.5 ? Infinity : buffered.end(i) - currentTime
+  }
+  // В WebKit список диапазонов может быть пуст даже при непрерывном воспроизведении.
+  return audio.readyState >= 3 ? 4 : 0
 }
 
-// Один резерв на текущую вкладку. При смене позиции или аккаунта его нельзя подтвердить повторно.
 export function usePreload(
-  audio: HTMLAudioElement | undefined, remaining: number, playing: boolean,
-  id: string | undefined, revision: number | undefined, likedTrackIds: string[],
+  audio: HTMLAudioElement | undefined, playing: boolean, position: number, duration: number,
+  queue: Entry[], likedTrackIds: string[], busy: boolean, rapid: boolean,
 ) {
-  const slot = useRef<Slot | undefined>(undefined)
-  // Браузер ставит звук на паузу непосредственно перед событием ended.
-  const eligible = id && audio && (playing || audio.ended) && remaining >= 0 && remaining <= leadSeconds
+  const [pool] = useState(() => new PreloadWindow())
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  const economy = !!connection?.saveData || ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
+  const single = economy || (duration >= longMixSeconds && duration - position > 60)
+  const ids = queue.slice(0, single ? 1 : 5).filter(e => e.song.videoId).map(e => e.id).join(',')
   const likes = likedTrackIds.join(',')
+  const token = getToken()
+
+  useEffect(() => () => pool.clear(), [pool, token, likes, economy])
 
   useEffect(() => {
-    if (!eligible || !id || revision === undefined || !playing) return
-    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-    if (connection?.saveData) return
-
-    const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)])
-    // Браузер может ждать больше байтов, чем разрешено до подтверждения. Даём ему
-    // немного времени после конца трека, не прерывая ещё идущий запрос к yt-dlp.
-    let buffering = false
-    let claimed = false
-    let deadline: number | undefined
-    function limitBuffer() {
-      if (claimed && buffering) deadline = window.setTimeout(() => controller.abort(), bufferGraceMs)
+    if (!audio || !ids) return pool.clear()
+    // Короткая пауза и смена элемента Audio при переходе сохраняют резерв.
+    if (!playing) {
+      pool.pause()
+      const timer = window.setTimeout(() => pool.clear(), releaseAfterPauseMs)
+      return () => clearTimeout(timer)
     }
-    const ready = stageAudio({
-      target: { type: 'entry', entryId: id },
-      likedTrackIds: likes ? likes.split(',') : undefined,
-    }, signal, getToken(), () => {
-      buffering = true
-      limitBuffer()
-    }).catch(() => undefined).finally(() => {
-      buffering = false
-      clearTimeout(deadline)
-    })
-    const item = {
-      id, revision,
-      claim() {
-        claimed = true
-        limitBuffer()
-        return ready
-      },
-      cancel() {
-        controller.abort()
-        void ready.then(value => value?.discard())
-      },
-    }
-    slot.current = item
-    return () => {
-      if (slot.current !== item) return
-      slot.current = undefined
-      item.cancel()
-    }
-  }, [audio, eligible, id, revision, likes])
-
-  // С момента выбора ответственность за отмену переходит от эффекта к команде плеера.
-  return (entryId: string, signal: AbortSignal) => {
-    const item = slot.current
-    if (!item || item.id !== entryId) return
-    slot.current = undefined
-    signal.addEventListener('abort', item.cancel, { once: true })
-    return async (timeout: AbortSignal) => {
-      const prepared = await item.claim()
-      signal.removeEventListener('abort', item.cancel)
-      if (signal.aborted || !prepared) return
-      if (prepared.audio.error || prepared.expiresAt <= Date.now() + 1000) {
-        prepared.discard()
-        return
-      }
-      try {
-        return await activate(prepared, item.revision, timeout)
-      } catch (error) {
-        // При конфликте, отмене или истечении билета безопасно заново выбрать первый трек.
-        // После обрыва сети неизвестно, успел ли сервер переключиться. Не перескакиваем ещё раз.
-        if (!(error instanceof ApiError && [404, 409, 410].includes(error.status))) throw error
-      }
-    }
-  }
+    const buffered = bufferedSeconds(audio)
+    if (busy || buffered < 4) return pool.pause()
+    pool.sync({ ids: ids.split(','), token, likes, economy, rapid: rapid && !single, buffered })
+  }, [pool, audio, playing, position, busy, ids, token, likes, economy, rapid, single])
+  return pool
 }

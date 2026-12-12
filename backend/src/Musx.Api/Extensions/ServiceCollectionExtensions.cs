@@ -115,13 +115,19 @@ public static class ServiceCollectionExtensions
             .Configure<PlaybackSettings>(configuration.GetSection(PlaybackSettings.SectionName))
             .AddMemoryCache()
             .AddSingleton<PlaybackStore>()
+            .AddSingleton<PrefixCache>()
             .AddSingleton(_ => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
             {
                 PermitLimit = 4,
                 QueueLimit = 0
             }))
+            .AddKeyedSingleton(PreparationService.PreloadLimiterKey, (_, _) => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
+            {
+                PermitLimit = 3,
+                QueueLimit = 0
+            }))
             .AddScoped<PlayerSession>()
-            .AddScoped<WaveCatalog>()
+            .AddSingleton<WaveCatalog>()
             .AddScoped<WaveService>()
             .AddScoped<QueueService>()
             .AddScoped<PreparationService>();

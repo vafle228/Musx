@@ -76,6 +76,7 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
       count(audio)
       return !!play && listened < 30
     },
+    playedMinute: () => listened >= 60,
     playing(audio: HTMLAudioElement) {
       if (!play) {
         play = record(entry)

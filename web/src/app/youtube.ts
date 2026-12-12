@@ -25,6 +25,8 @@ type PrepareRequest = {
   sourceId?: string
   likedTrackIds?: string[]
   skippedEntryId?: string
+  advanceCount?: number
+  preload?: boolean
 }
 
 export function trackSong({ trackId, title, artist, kind, sources, defaultSourceId }: TrackData) {
@@ -65,12 +67,13 @@ function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {
 
 export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, token: string,
   { revision, upcoming, current, previous }: PlaybackQueue,
-  local?: { id: string; song: Song }) {
-  let { target, skippedEntryId, sourceId } = input
+  local?: { id: string; song: Song }, onCommit?: () => void) {
+  let { target, skippedEntryId, advanceCount, sourceId } = input
   // «Дальше» учитывает изменения с других устройств. Явный выбор относится к конкретной позиции.
   if (target.type === 'entry' && !target.entryId) {
     if (!upcoming[0]) throw new ApiError('Очередь изменилась', 409, 'queue_changed')
-    target = { type: 'entry', entryId: upcoming[0].entryId }
+    if (advanceCount) advanceCount = Math.min(advanceCount, upcoming.length)
+    target = { type: 'entry', entryId: upcoming[(advanceCount ?? 1) - 1].entryId }
   }
   if (target.type === 'previous' && !previous)
     throw new ApiError('Очередь изменилась', 409, 'queue_changed')
@@ -81,26 +84,44 @@ export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, t
     sourceId = local.song.sourceId
   }
 
-  const prepared = await stageAudio({ ...input, target, sourceId, skippedEntryId }, signal, token)
+  const ticket = await reserveAudio({ ...input, target, sourceId, skippedEntryId, advanceCount }, signal, token)
+  const prepared = await stageAudio(ticket, signal)
+  onCommit?.()
   return activate(prepared, revision, signal)
 }
 
-export async function stageAudio(input: PrepareRequest, signal: AbortSignal, token: string, onPreloadBuffer?: () => void) {
+export async function reserveAudio(input: PrepareRequest, signal: AbortSignal, token: string) {
   const response = await request('/preparations', signal, 'POST', input, token)
   const { preparationId, expiresAt, media } = await response.json()
+  let cancelled = false
+  const cancel = () => {
+    if (cancelled) return
+    cancelled = true
+    void request(`/preparations/${preparationId}`, AbortSignal.timeout(10_000), 'DELETE', undefined, token).catch(() => {})
+  }
+  if (signal.aborted) {
+    cancel()
+    throw signal.reason
+  }
+  return { token, preparationId: String(preparationId), expiresAt: Date.parse(expiresAt), url: String(media.url), cancel }
+}
+
+export type Ticket = Awaited<ReturnType<typeof reserveAudio>>
+
+export async function stageAudio(ticket: Ticket, signal: AbortSignal, prefixKiB?: number) {
   const audio = new Audio()
   const discard = () => {
     release(audio)
-    void request(`/preparations/${preparationId}`, AbortSignal.timeout(10_000), 'DELETE', undefined, token).catch(() => {})
+    ticket.cancel()
   }
   try {
-    const url = new URL(media.url, location.href)
-    if (onPreloadBuffer) {
+    const url = new URL(ticket.url, location.href)
+    if (prefixKiB) {
       url.searchParams.set('preload', 'true')
-      onPreloadBuffer()
+      url.searchParams.set('prefixKiB', String(prefixKiB))
     }
     await buffer(audio, url.href, signal)
-    return { audio, token, preparationId, expiresAt: Date.parse(expiresAt), discard }
+    return { ...ticket, audio, discard }
   } catch (error) {
     discard()
     throw error
@@ -109,10 +130,11 @@ export async function stageAudio(input: PrepareRequest, signal: AbortSignal, tok
 
 export type Prepared = Awaited<ReturnType<typeof stageAudio>>
 
-export async function activate({ audio, token, preparationId, discard }: Prepared, revision: number, signal: AbortSignal) {
+export async function activate({ audio, token, preparationId, discard }: Prepared, revision: number, signal: AbortSignal,
+  step?: Pick<PrepareRequest, 'skippedEntryId' | 'advanceCount'>) {
   try {
     signal.throwIfAborted()
-    const activation = await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId }, token)
+    const activation = await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId, ...step }, token)
     const queue: PlaybackQueue & { current: QueueEntry } = await activation.json()
     if (signal.aborted) throw signal.reason
     return { audio, queue }
