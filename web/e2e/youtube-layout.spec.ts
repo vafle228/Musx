@@ -15,6 +15,8 @@ test.beforeEach(async ({ page }) => {
     track: { title: 'Undress Rehearsal', artist: 'Timeflies', sources: [{ durationMs: 215000 }] },
   } }))
   await page.addInitScript(() => {
+    // WebKit иначе пытается декодировать пустой MP4 и присылает error уже после тестового playing.
+    Object.defineProperty(HTMLAudioElement.prototype, 'src', { writable: true, value: '' })
     HTMLMediaElement.prototype.load = function () { this.dispatchEvent(new Event('canplay')) }
     HTMLMediaElement.prototype.play = async function () { this.dispatchEvent(new Event('playing')) }
   })

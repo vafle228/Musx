@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Musx.Api.Exceptions;
@@ -7,6 +8,7 @@ using Musx.Api.Mappers;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
 using Musx.Api.Settings;
+using Musx.Core.Entities;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
@@ -30,8 +32,11 @@ public static class ServiceCollectionExtensions
         return services
             .AddSingleton<ExceptionMapper>()
             .AddDbContext<AppDbContext>(options => options.UseNpgsql(PostgresConnection.FromConfiguration(configuration)))
+            .AddSingleton(TimeProvider.System)
             .AddDesktopCors()
+            .AddAccounts()
             .AddPlayback(configuration)
+            .AddScoped<HistoryService>()
             .AddSearch()
             .AddYouTube(configuration);
     }
@@ -42,11 +47,34 @@ public static class ServiceCollectionExtensions
             .WithMethods("GET", "HEAD", "POST", "PUT", "DELETE")
             .WithHeaders("Authorization", "Content-Type", "Range")));
 
+    private static IServiceCollection AddAccounts(this IServiceCollection services) =>
+        services
+            .Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000)
+            .AddScoped<IPasswordHasher<Account>, PasswordHasher<Account>>()
+            .AddSingleton(_ => CreateAccountLimiter())
+            .AddScoped<AccountSession>()
+            .AddScoped<AccountService>()
+            .AddScoped<SessionService>();
+
+    private static PartitionedRateLimiter<string> CreateAccountLimiter() =>
+        PartitionedRateLimiter.CreateChained(
+            PartitionedRateLimiter.Create<string, string>(_ =>
+                RateLimitPartition.GetConcurrencyLimiter("accounts", _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 4,
+                    QueueLimit = 0
+                })),
+            PartitionedRateLimiter.Create<string, string>(email =>
+                RateLimitPartition.GetFixedWindowLimiter(email, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(1)
+                })));
+
     private static IServiceCollection AddPlayback(this IServiceCollection services, IConfiguration configuration) =>
         services
             .Configure<PlaybackSettings>(configuration.GetSection(PlaybackSettings.SectionName))
             .AddMemoryCache()
-            .AddSingleton(TimeProvider.System)
             .AddSingleton<PlaybackStore>()
             .AddSingleton(_ => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
             {

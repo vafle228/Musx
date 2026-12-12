@@ -7,7 +7,7 @@ using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Services;
 
-// До MX-004 очередь принадлежит сеансу открытого плеера и живёт в одном процессе API.
+// Подтверждённая очередь общая для устройств одного аккаунта в пределах процесса API.
 public sealed class PlaybackStore
 {
     private static readonly PlaybackQueue Empty = new(0, null, null, []);
@@ -16,7 +16,7 @@ public sealed class PlaybackStore
     private readonly IMemoryCache cache;
     private readonly TimeProvider clock;
 
-    // Проверка версии и обновление двух записей кэша должны быть неделимы для подтверждения
+    // Проверка версии и обновление записей кэша должны быть неделимы для подтверждения
     // и отмены. Внутри секции нет сетевых операций. Читатели получают неизменяемые снимки.
     private readonly Lock gate = new();
 
@@ -26,7 +26,9 @@ public sealed class PlaybackStore
         this.clock = clock;
     }
 
-    public PlaybackQueue GetQueue(Guid owner) => cache.Get<PlaybackQueue>(owner) ?? Empty;
+    public PlaybackQueue GetQueue(PlaybackOwner owner) => cache.Get<PlaybackQueue>(owner) ?? Empty;
+
+    public Track? GetActivatedTrack(Guid userId, string trackId) => cache.Get<Track>((userId, trackId));
 
     internal void Save(Reservation item)
     {
@@ -34,7 +36,7 @@ public sealed class PlaybackStore
         cache.Set(item.Preparation.PreparationId, item, item.State.ExpiresAt.AddMinutes(1));
     }
 
-    public void Cancel(Guid owner, string id)
+    public void Cancel(PlaybackOwner owner, string id)
     {
         lock (gate)
         {
@@ -45,7 +47,7 @@ public sealed class PlaybackStore
         }
     }
 
-    public PlaybackQueue Activate(Guid owner, string id, long revision)
+    public PlaybackQueue Activate(PlaybackOwner owner, string id, long revision)
     {
         lock (gate)
         {
@@ -58,6 +60,9 @@ public sealed class PlaybackStore
             var next = new PlaybackQueue(queue.Revision + 1, entry, queue.Current, []);
 
             cache.Set(id, item with { State = active }, active.MediaExpiresAt);
+            if (!owner.Guest)
+                cache.Set((owner.Id, ready.Track.TrackId), ready.Track, QueueLifetime);
+
             cache.Set(owner, next, QueueLifetime);
 
             return next;
@@ -73,7 +78,7 @@ public sealed class PlaybackStore
         return item.Audio;
     }
 
-    private Reservation GetReservation(Guid owner, string id)
+    private Reservation GetReservation(PlaybackOwner owner, string id)
     {
         var item = cache.Get<Reservation>(id);
         if (item is null || item.Owner != owner)

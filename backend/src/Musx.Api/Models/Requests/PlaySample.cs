@@ -1,0 +1,13 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+
+namespace Musx.Api.Models.Requests;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PlaySample(
+    [property: JsonRequired] [Range(0, int.MaxValue)] int Sample,
+    [Required] string TrackId,
+    [Required] string SourceId,
+    [property: JsonRequired] DateTimeOffset StartedAt,
+    [property: JsonRequired] long PositionMs,
+    [property: JsonRequired] long ListenedMs);

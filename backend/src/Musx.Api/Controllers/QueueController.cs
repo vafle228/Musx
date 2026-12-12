@@ -28,9 +28,9 @@ public sealed class QueueController : ControllerBase
     }
 
     [HttpGet(Name = "GetQueue")]
-    [EndpointSummary("Прочитать подтверждённую запись и версию очереди сеанса")]
+    [EndpointSummary("Прочитать подтверждённую запись и версию очереди")]
     [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
-    public PlaybackQueue GetQueue() => store.GetQueue(session.Id);
+    public PlaybackQueue GetQueue() => store.GetQueue(session.Owner);
 
     [HttpPut("current", Name = "ActivatePreparation")]
     [Consumes(MediaTypeNames.Application.Json)]
@@ -45,6 +45,6 @@ public sealed class QueueController : ControllerBase
         if (revision < 0 || string.IsNullOrWhiteSpace(request.PreparationId))
             throw new ApiException(ApiErrors.InvalidActivation);
 
-        return store.Activate(session.Id, request.PreparationId, revision);
+        return store.Activate(session.Owner, request.PreparationId, revision);
     }
 }

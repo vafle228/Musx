@@ -5,7 +5,7 @@ using Musx.Infrastructure.Providers.YouTube.Models;
 namespace Musx.Api.Models;
 
 internal sealed record Reservation(
-    Guid Owner,
+    PlaybackOwner Owner,
     string Ticket,
     Preparation Preparation,
     PreparationState State,

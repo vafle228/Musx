@@ -1166,15 +1166,15 @@ components:
       required: [name, email, password]
       properties:
         name: { $ref: '#/components/schemas/DisplayName' }
-        email: { type: string, format: email }
-        password: { $ref: '#/components/schemas/Secret' }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128, writeOnly: true }
     Credentials:
       type: object
       additionalProperties: false
       required: [email, password]
       properties:
-        email: { type: string, format: email }
-        password: { $ref: '#/components/schemas/Secret' }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 128, writeOnly: true }
     Secret:
       type: string
       minLength: 1

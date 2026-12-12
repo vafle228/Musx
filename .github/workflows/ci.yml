@@ -12,6 +12,19 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: musx_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d musx_tests"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      MUSX_TEST_POSTGRES: Host=localhost;Database=musx_tests;Username=postgres;Password=ci-test-password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -48,6 +61,7 @@ jobs:
         working-directory: web
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
+          MUSX_TEST_ACCOUNTS: '1'
       - if: failure()
         run: docker compose logs --no-color
       - if: always()

@@ -6,7 +6,13 @@ namespace Musx.Api.Exceptions;
 internal static class ApiErrors
 {
     public static readonly ApiError Unauthorized =
-        new(Status401Unauthorized, ApiErrorCodes.Unauthorized, "Нужен идентификатор сеанса.");
+        new(Status401Unauthorized, ApiErrorCodes.Unauthorized, "Сеанс недействителен. Войдите снова.");
+
+    public static readonly ApiError InvalidCredentials =
+        new(Status401Unauthorized, ApiErrorCodes.InvalidCredentials, "Неверная почта или пароль.");
+
+    public static readonly ApiError AccountExists =
+        new(Status409Conflict, ApiErrorCodes.AccountExists, "Аккаунт с этой почтой уже есть.");
 
     public static readonly ApiError InvalidRequest =
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте параметры запроса.");
@@ -31,6 +37,12 @@ internal static class ApiErrors
 
     public static readonly ApiError InvalidSource =
         new(Status422UnprocessableEntity, ApiErrorCodes.InvalidSource, "Источник не соответствует записи.");
+
+    public static readonly ApiError UnknownPlayback =
+        new(Status404NotFound, ApiErrorCodes.NotFound, "У этого слушателя нет подтверждённого трека.");
+
+    public static readonly ApiError SampleConflict =
+        new(Status409Conflict, ApiErrorCodes.SampleConflict, "Данные противоречат сохранённому прослушиванию.");
 
     public static readonly ApiError InvalidTicket =
         new(Status401Unauthorized, ApiErrorCodes.InvalidTicket, "Ссылка недействительна или истекла.");

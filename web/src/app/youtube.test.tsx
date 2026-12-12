@@ -26,6 +26,8 @@ beforeEach(() => {
   })
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
     calls.push(`${options.method} ${url}`)
+    if (url.startsWith('/api/history?')) return Response.json({ items: [] })
+    if (url.startsWith('/api/history/')) return new Response(null, { status: 204 })
     if (options.method === 'GET') return Response.json({ revision: 7 })
     if (options.method === 'POST') {
       const { target } = JSON.parse(String(options.body))
@@ -168,4 +170,125 @@ test('повтор после обрыва восстанавливает поз
   await act(async () => { fireEvent.canPlay(players[1]) })
   expect(players[1].currentTime).toBe(3972)
   expect(result.current.history).toHaveLength(1)
+})
+
+function writes() {
+  return vi.mocked(fetch).mock.calls.flatMap(([url, options]) =>
+    String(url).startsWith('/api/history/') && options?.method === 'PUT'
+      ? [{ url, headers: options.headers, ...JSON.parse(String(options.body)) }] : [])
+}
+
+test('история аккаунта считает звучание, исключая перемотку и паузу', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[5]))
+  const audio = players[0]
+  vi.mocked(audio.play).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  await act(async () => { fireEvent.canPlay(audio) })
+  expect(writes()).toHaveLength(0)
+
+  await act(async () => result.current.controls.onToggle())
+  const [start] = writes()
+  expect(start.url).toMatch(/^\/api\/history\/[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+  expect(start).toMatchObject({
+    headers: { Authorization: 'Bearer account' }, sample: 0, trackId: youtube[5].videoId,
+    sourceId: youtube[5].sourceId, positionMs: 0, listenedMs: 0,
+  })
+  audio.currentTime = 20
+  await act(async () => { fireEvent.timeUpdate(audio) })
+  expect(writes().at(-1)).toMatchObject({ sample: 1, positionMs: 20_000, listenedMs: 20_000 })
+
+  audio.currentTime = 30
+  await act(async () => {
+    result.current.seek(3972)
+    fireEvent.seeked(audio)
+    result.current.controls.onToggle()
+  })
+  expect(writes().at(-1)).toMatchObject({ sample: 2, positionMs: 3_972_000, listenedMs: 30_000 })
+  act(() => result.current.seek(10))
+  act(() => result.current.controls.onToggle())
+  audio.currentTime = 12.5
+  await act(async () => result.current.flushHistory())
+  expect(writes().at(-1)).toMatchObject({
+    url: start.url, startedAt: start.startedAt, sample: 3, positionMs: 12_500, listenedMs: 32_500,
+  })
+  expect(result.current.history).toHaveLength(1)
+})
+
+test('восстановление звука продолжает запуск, «Назад» и повтор после конца создают новые', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 6
+  await act(async () => {
+    fireEvent.timeUpdate(players[0])
+    fireEvent.error(players[0])
+  })
+  await act(async () => result.current.request!.failure!.retry())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  players[1].currentTime = 9
+  await act(async () => result.current.play(youtube[1]))
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(writes()[2]).toMatchObject({ url: writes()[0].url, sample: 2, listenedMs: 9000 })
+
+  await act(async () => result.current.controls.onPrevious!())
+  await act(async () => { fireEvent.canPlay(players[3]) })
+  act(() => result.current.remove(result.current.queue[0]))
+  await act(async () => {
+    players[3].pause()
+    fireEvent.ended(players[3])
+  })
+  await act(async () => result.current.controls.onToggle())
+  const starts = writes().filter(item => item.sample === 0)
+  expect(starts.map(item => item.trackId)).toEqual([youtube[0], youtube[1], youtube[0], youtube[0]].map(s => s.videoId))
+  expect(new Set(starts.map(item => item.url)).size).toBe(4)
+})
+
+test('после потери связи повторная отправка сохраняет идентификатор и номер обновления', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+  players[0].currentTime = 8
+  await act(async () => result.current.controls.onToggle())
+  expect(result.current.historyStatus.saveError).toBe(true)
+  await act(async () => result.current.historyStatus.retry())
+
+  expect(writes()[2]).toEqual(writes()[1])
+  expect(result.current.historyStatus.saveError).toBe(false)
+  expect(result.current.history).toHaveLength(1)
+})
+
+test('перед выходом плеер сообщает о несохранённом запуске и позволяет повторить отправку', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 5
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+
+  await act(async () => { expect(await result.current.flushHistory()).toBe(false) })
+  await act(async () => { expect(await result.current.flushHistory()).toBe(true) })
+
+  expect(writes()[2]).toEqual(writes()[1])
+  expect(writes()[2].listenedMs).toBe(5000)
+})
+
+test('запоздалый ответ истории не теряет новый трек и не дублирует его', async () => {
+  let respond!: (response: Response) => void
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { respond = resolve }))
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[1]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const [current] = result.current.history
+  const sourceId = youtube[1].sourceId
+  const track = { trackId: youtube[1].videoId, title: 'Песня', artist: 'Группа', sources: [{ durationMs: 125000 }] }
+  await act(async () => respond(Response.json({ items: [
+    { playId: current.playId, startedAt: new Date(current.time), track, sourceId },
+    { playId: 'older', startedAt: new Date(current.time - 60_000), track, sourceId },
+  ] })))
+
+  expect(result.current.history.map(item => item.playId)).toEqual([current.playId, 'older'])
+  expect(result.current.history[0]).toBe(current)
+  expect(result.current.history[1].song).toMatchObject({ seconds: 125, sourceId })
 })

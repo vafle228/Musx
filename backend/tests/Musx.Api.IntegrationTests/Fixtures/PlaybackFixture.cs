@@ -26,6 +26,8 @@ public abstract class PlaybackFixture
     protected ConcurrencyLimiter Limiter => application.Services.GetRequiredService<ConcurrencyLimiter>();
     protected ConcurrencyLimiter SearchLimiter =>
         application.Services.GetRequiredKeyedService<ConcurrencyLimiter>(SearchService.LimiterKey);
+    protected PartitionedRateLimiter<string> AccountLimiter =>
+        application.Services.GetRequiredService<PartitionedRateLimiter<string>>();
     protected PlaybackClock Clock { get; private set; } = null!;
     protected FakeCdnHandler Cdn { get; private set; } = null!;
     protected FakeYouTubeResolver Resolver { get; private set; } = null!;
@@ -39,11 +41,14 @@ public abstract class PlaybackFixture
         Resolver = new FakeYouTubeResolver(Clock, Cdn);
         Search = new FakeYouTubeSearch();
 
-        application = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.ConfigureServices(ConfigureServices));
+        application = CreateApplication();
         Client = application.CreateClient();
         StartNewSession();
     }
+
+    protected WebApplicationFactory<Program> CreateApplication() =>
+        new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder => builder.ConfigureServices(ConfigureServices));
 
     [TearDown]
     public async Task StopAsync()
@@ -95,7 +100,7 @@ public abstract class PlaybackFixture
         return problem;
     }
 
-    private void ConfigureServices(IServiceCollection services)
+    protected virtual void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IYouTubeResolver>(Resolver);

@@ -20,7 +20,13 @@ internal sealed class MusxDocumentTransformer : IOpenApiDocumentTransformer
         {
             Type = SecuritySchemeType.Http,
             Scheme = "bearer",
-            Description = "Случайный 32-значный шестнадцатеричный идентификатор сеанса плеера до появления аккаунтов."
+            Description = "Токен аккаунта или случайный 32-значный шестнадцатеричный идентификатор гостевого плеера."
+        };
+        document.Components.SecuritySchemes[PlaybackOperationTransformer.AccountScheme] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            Description = "Токен аккаунта из ответа на регистрацию или вход. После выхода или истечения срока войдите снова."
         };
 
         return Task.CompletedTask;

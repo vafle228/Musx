@@ -5,7 +5,7 @@ namespace Musx.Core.Entities;
 public class User
 {
     public Guid Id { get; set; }
-    public Uri Avatar { get; set; } = null!;
+    public Uri? Avatar { get; set; }
     public string Username { get; set; } = null!;
 
     public List<Album> OwnedAlbums { get; set; } = [];

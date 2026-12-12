@@ -8,6 +8,7 @@ namespace Musx.Api.OpenApi;
 internal sealed class PlaybackOperationTransformer : IOpenApiOperationTransformer
 {
     public const string SessionScheme = "playerSession";
+    public const string AccountScheme = "accountSession";
 
     public Task TransformAsync(
         OpenApiOperation operation,
@@ -16,9 +17,12 @@ internal sealed class PlaybackOperationTransformer : IOpenApiOperationTransforme
     {
         var metadata = context.Description.ActionDescriptor.EndpointMetadata;
 
-        if (metadata.OfType<ServiceFilterAttribute>().Any(filter => filter.ServiceType == typeof(PlayerSession)))
+        var filters = metadata.OfType<ServiceFilterAttribute>().Select(filter => filter.ServiceType);
+        var accountOnly = filters.Contains(typeof(AccountSession));
+        if (accountOnly || filters.Contains(typeof(PlayerSession)))
         {
-            var reference = new OpenApiSecuritySchemeReference(SessionScheme, context.Document!);
+            var scheme = accountOnly ? AccountScheme : SessionScheme;
+            var reference = new OpenApiSecuritySchemeReference(scheme, context.Document!);
             operation.Security = [new OpenApiSecurityRequirement { [reference] = [] }];
         }
 

@@ -47,7 +47,7 @@ public sealed class PreparationsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var baseUrl = GetPublicBaseUrl();
-        var preparation = await preparations.PrepareAsync(session.Id, baseUrl, request, cancellationToken);
+        var preparation = await preparations.PrepareAsync(session.Owner, baseUrl, request, cancellationToken);
 
         return Created($"{baseUrl}/preparations/{preparation.PreparationId}", preparation);
     }
@@ -60,7 +60,7 @@ public sealed class PreparationsController : ControllerBase
     [ProducesProblem(Status410Gone)]
     public IActionResult CancelPreparation([FromRoute] string preparationId)
     {
-        store.Cancel(session.Id, preparationId);
+        store.Cancel(session.Owner, preparationId);
 
         return NoContent();
     }

@@ -1,25 +1,29 @@
 using Microsoft.AspNetCore.Mvc.Filters;
-using Musx.Api.Exceptions;
+using Musx.Api.Models;
 
 namespace Musx.Api.Filters;
 
-// До появления аккаунтов клиент создаёт отдельный идентификатор для каждой вкладки.
-public sealed class PlayerSession : IAuthorizationFilter
+public sealed class PlayerSession : IAsyncAuthorizationFilter
 {
-    private const string Prefix = "Bearer ";
+    private readonly AccountSession account;
 
-    public Guid Id { get; private set; }
-
-    public void OnAuthorization(AuthorizationFilterContext context)
+    public PlayerSession(AccountSession account)
     {
-        var http = context.HttpContext;
-        var authorization = http.Request.Headers.Authorization.ToString();
+        this.account = account;
+    }
 
-        if (!authorization.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-            || !Guid.TryParseExact(authorization.AsSpan(Prefix.Length), "N", out var id))
-            throw new ApiException(ApiErrors.Unauthorized);
+    public PlaybackOwner Owner { get; private set; }
 
-        Id = id;
-        http.Response.Headers.CacheControl = "no-store";
+    public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        var token = AccountSession.ReadToken(context.HttpContext);
+        if (token.Length == 32 && Guid.TryParseExact(token, "N", out var guest))
+        {
+            Owner = new PlaybackOwner(guest, Guest: true);
+            return;
+        }
+
+        await account.AuthenticateAsync(token, context.HttpContext.RequestAborted);
+        Owner = new PlaybackOwner(account.Id);
     }
 }

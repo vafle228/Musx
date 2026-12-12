@@ -3,6 +3,8 @@ namespace Musx.Api.Exceptions;
 internal static class ApiErrorCodes
 {
     public const string Unauthorized = "unauthorized";
+    public const string InvalidCredentials = "invalid_credentials";
+    public const string AccountExists = "account_exists";
     public const string Invalid = "invalid";
     public const string InvalidLink = "invalid_link";
     public const string TrackUnavailable = "track_unavailable";
@@ -20,4 +22,5 @@ internal static class ApiErrorCodes
     public const string AlreadyActive = "already_active";
     public const string Expired = "expired";
     public const string QueueChanged = "queue_changed";
+    public const string SampleConflict = "sample_conflict";
 }
