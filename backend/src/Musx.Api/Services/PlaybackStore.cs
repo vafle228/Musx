@@ -30,13 +30,18 @@ public sealed class PlaybackStore
     internal PlaybackSession GetSession(PlaybackOwner owner, long? revision = null)
     {
         var session = cache.Get<PlaybackSession>(owner) ?? PlaybackSession.Empty;
+
+        // После истечения токена новая авторизация не должна вернуть старую очередь даже до первой записи.
+        if (session.YandexConnectionId is { } id && id != connections.Find(owner)?.Id)
+            session = RemoveYandex(session);
+
         if (revision is not null && session.Queue.Revision != revision)
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
-        return WithoutDisconnectedSources(owner, session);
+        return session;
     }
 
-    public async Task DisconnectYandexAsync(Guid userId)
+    public async Task DisconnectYandexAsync(Guid userId, Guid? connectionId = null)
     {
         var owner = new PlaybackOwner(userId);
         var gate = Gate(owner);
@@ -44,12 +49,9 @@ public sealed class PlaybackStore
         try
         {
             // Отзываем билеты и меняем версию вместе, чтобы старый план не вернул треки при повторном входе.
-            if (!connections.Disconnect(userId))
-                return;
-
             var session = GetSession(owner);
-            var queue = session.Queue with { Revision = session.Queue.Revision + 1 };
-            cache.Set(owner, session with { Queue = queue, Discovery = null }, QueueLifetime);
+            if (connections.Disconnect(userId, connectionId))
+                cache.Set(owner, RemoveYandex(session), QueueLifetime);
         }
         finally
         {
@@ -57,21 +59,16 @@ public sealed class PlaybackStore
         }
     }
 
-    private PlaybackSession WithoutDisconnectedSources(PlaybackOwner owner, PlaybackSession session)
+    private static PlaybackSession RemoveYandex(PlaybackSession session)
     {
-        if (owner.Guest || connections.Find(owner) is not null)
-            return session;
-
         var queue = session.Queue;
-        if (!queue.Upcoming.Any(IsYandex) && !IsYandex(queue.Previous) && !IsYandex(queue.Current)
-            && !session.Pool.Any(track => TrackFactory.IsYandex(track.TrackId))
-            && !session.Alternatives.Any(track => TrackFactory.IsYandex(track.TrackId)))
-            return session;
 
         return session with
         {
+            YandexConnectionId = null,
             Queue = queue with
             {
+                Revision = queue.Revision + 1,
                 Current = IsYandex(queue.Current) ? null : queue.Current,
                 Previous = IsYandex(queue.Previous) ? null : queue.Previous,
                 Upcoming = queue.Upcoming.Where(entry => !IsYandex(entry)).ToArray()
@@ -81,6 +78,11 @@ public sealed class PlaybackStore
             Discovery = null
         };
     }
+
+    private static bool ContainsYandex(PlaybackSession session) =>
+        IsYandex(session.Queue.Current) || IsYandex(session.Queue.Previous) || session.Queue.Upcoming.Any(IsYandex)
+        || session.Pool.Any(track => TrackFactory.IsYandex(track.TrackId))
+        || session.Alternatives.Any(track => TrackFactory.IsYandex(track.TrackId));
 
     private static bool IsYandex(Entry? entry) => entry is not null && TrackFactory.IsYandex(entry.Track.TrackId);
 
@@ -144,9 +146,14 @@ public sealed class PlaybackStore
         try
         {
             var session = GetSession(owner, revision);
-            var next = WithoutDisconnectedSources(owner, await update(session));
+            var next = await update(session);
+            var connectionId = connections.Find(owner)?.Id;
+            if (session.YandexConnectionId is not null && session.YandexConnectionId != connectionId
+                || !owner.Guest && connectionId is null && ContainsYandex(next))
+                next = RemoveYandex(next);
+
             var queue = next.Queue with { Revision = revision + 1 };
-            cache.Set(owner, next with { Queue = queue }, QueueLifetime);
+            cache.Set(owner, next with { Queue = queue, YandexConnectionId = connectionId }, QueueLifetime);
 
             return queue;
         }

@@ -2,9 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Core.Entities;
+using Musx.Core.Playback;
+using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using NUnit.Framework;
 
@@ -15,6 +19,7 @@ public sealed class CollectionControllerTests : AccountFixture
 {
     private const string MixId = "uhC9fC6YXfk";
     private const string SearchId = "newTrack001";
+    private const string YandexId = "ym:42";
     private const string PlaylistId = "PLabcdefghijklmnop";
     private const string AlbumKey = "yt_" + PlaylistId;
     private const string AlbumPath = "/collection/albums/" + AlbumKey;
@@ -41,6 +46,46 @@ public sealed class CollectionControllerTests : AccountFixture
         track.Kind.Should().Be("mix");
         track.Sources.Should().ContainSingle().Which.Should().Be(new Source($"yt_{SearchId}", 7_200_000));
         Resolver.RequestCount.Should().Be(0);
+    }
+
+    [Test]
+    public async Task AddPlaylistTrack_UsesSavedLike_WhenYandexIsDisconnected()
+    {
+        var session = await RegisterAsync();
+        await SaveYandexTrackAsync(session.Profile.UserId);
+        var id = await CreatePlaylistAsync();
+
+        var result = await PutAsync($"/collection/playlists/{id}/tracks/{YandexId}");
+
+        var track = result.Playlists.Single().Tracks.Should().ContainSingle().Which;
+        track.Should().BeEquivalentTo(result.Likes.Single());
+        track.TrackId.Should().Be(YandexId);
+    }
+
+    [Test]
+    public async Task LikeTrack_UsesSavedPlaylist_WhenYandexIsDisconnected()
+    {
+        var session = await RegisterAsync();
+        var id = await CreatePlaylistAsync();
+        await SaveYandexTrackAsync(session.Profile.UserId, id);
+
+        var result = await PutAsync($"/collection/likes/{YandexId}");
+
+        var track = result.Likes.Should().ContainSingle().Which;
+        track.Should().BeEquivalentTo(result.Playlists.Single().Tracks.Single());
+        track.TrackId.Should().Be(YandexId);
+    }
+
+    [Test]
+    public async Task LikeTrack_RequiresConnection_WhenYandexTrackBelongsOnlyToAnotherListener()
+    {
+        var session = await RegisterAsync();
+        await SaveYandexTrackAsync(session.Profile.UserId);
+        await RegisterAsync();
+
+        using var response = await Client.PutAsync($"/collection/likes/{YandexId}", null);
+
+        await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "invalid_source");
     }
 
     [Test]
@@ -345,6 +390,31 @@ public sealed class CollectionControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task PrepareLikes_RequiresConnection_WhenAllLikedTracksAreOnYandex()
+    {
+        var session = await RegisterAsync();
+        await SaveYandexTrackAsync(session.Profile.UserId);
+        var request = new PrepareRequest(new Target("list", ListId: "likes"));
+
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+
+        await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "invalid_source");
+    }
+
+    [Test]
+    public async Task ActivateLikes_SkipsDisconnectedYandex_WhenYouTubeIsAvailable()
+    {
+        var session = await RegisterAsync();
+        await PutAsync($"/collection/likes/{VideoId}");
+        await SaveYandexTrackAsync(session.Profile.UserId);
+
+        var queue = await StartAsync(new Target("list", ListId: "likes"));
+
+        queue.Current!.Track.TrackId.Should().Be(VideoId);
+        queue.Upcoming.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task ActivateLikes_StartsWithNewest_WhenPlayingLikedTracks()
     {
         await RegisterAsync();
@@ -367,6 +437,25 @@ public sealed class CollectionControllerTests : AccountFixture
         var queue = await StartAsync(new Target("wave"));
 
         queue.Current!.Track.TrackId.Should().Be(MixId);
+    }
+
+    private async Task SaveYandexTrackAsync(Guid userId, Guid? playlistId = null)
+    {
+        await using var host = CreateApplication();
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        database.CollectionTracks.Add(new CollectionTrack
+        {
+            UserId = userId,
+            PlaylistId = playlistId,
+            TrackId = YandexId,
+            Title = "Песня",
+            Artist = "Артист",
+            CoverUrl = "https://avatars.yandex.net/cover",
+            Kind = TrackKinds.Music,
+            DurationMs = 180_000
+        });
+        await database.SaveChangesAsync();
     }
 
     private async Task<Guid> CreatePlaylistAsync()

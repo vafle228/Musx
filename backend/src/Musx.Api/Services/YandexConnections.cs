@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Musx.Api.Exceptions;
 using Musx.Api.Models;
 using Musx.Api.Models.Responses;
@@ -54,6 +55,7 @@ public sealed class YandexConnections
         try
         {
             var challenge = await authorization.StartAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             var pending = new PendingConnection(sessionHash, challenge, clock.GetUtcNow());
             lock (gate)
             {
@@ -102,6 +104,7 @@ public sealed class YandexConnections
             var access = await authorization.PollAsync(pending.Challenge.DeviceCode, cancellationToken);
             lock (gate)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (cache.Get<PendingConnection>(key) != pending || pending.ExpiresAt <= clock.GetUtcNow())
                     throw new ApiException(ApiErrors.ConnectionExpired);
 
@@ -109,7 +112,12 @@ public sealed class YandexConnections
                     return new YandexConnection(enabled, false);
 
                 cache.Remove(key);
-                cache.Set((typeof(YandexSession), userId), new YandexSession(id, access.Client), access.Lifetime);
+                var session = new YandexSession(id, access.Client);
+                var options = new MemoryCacheEntryOptions()
+                    .SetAbsoluteExpiration(access.Lifetime)
+                    .AddExpirationToken(new CancellationChangeToken(session.Disconnected))
+                    .RegisterPostEvictionCallback(static (_, value, _, _) => ((YandexSession)value!).Disconnect());
+                cache.Set((typeof(YandexSession), userId), session, options);
             }
 
             return new YandexConnection(enabled, true);
@@ -121,12 +129,17 @@ public sealed class YandexConnections
         }
     }
 
-    internal bool Disconnect(Guid userId)
+    internal bool Disconnect(Guid userId, Guid? connectionId)
     {
         YandexSession? session;
         lock (gate)
         {
+            // Отмена может прийти после выдачи токена или после нового входа с другого устройства.
             session = Find(new PlaybackOwner(userId));
+            if (connectionId is not null && connectionId != session?.Id
+                && connectionId != cache.Get<PendingConnection>((typeof(PendingConnection), userId))?.Id)
+                return false;
+
             cache.Remove((typeof(DeviceLogin), userId));
             cache.Remove((typeof(PendingConnection), userId));
             cache.Remove((typeof(YandexSession), userId));

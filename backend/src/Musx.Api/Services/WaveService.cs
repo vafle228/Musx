@@ -264,10 +264,15 @@ public sealed class WaveService
             _ when Guid.TryParse(listId, out var id) => await collection.GetPlaylistAsync(owner.Id, id, cancellationToken),
             _ => await collection.GetAlbumAsync(owner.Id, listId, cancellationToken)
         };
-        if (connections.Find(owner) is null)
-            tracks = tracks.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray();
         if (tracks.Length == 0)
             throw new ApiException(ApiErrors.MissingEntry);
+
+        if (connections.Find(owner) is null)
+        {
+            tracks = tracks.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray();
+            if (tracks.Length == 0)
+                throw new ApiException(ApiErrors.YandexNotConnected);
+        }
 
         var queue = session.Queue;
         var manual = queue.Upcoming.Where(entry => entry.Origin == "manual");

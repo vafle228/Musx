@@ -202,8 +202,10 @@ public sealed class CollectionService
         if (activated is { Kind: not TrackKinds.Uncertain })
             return activated;
 
-        var track = catalog.Find(new PlaybackOwner(userId), trackId)
-            ?? playback.GetQueue(new PlaybackOwner(userId)).Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
+        // Каталог Яндекса требует подключения. Сохранённые треки доступны в своей коллекции и без него.
+        var owner = new PlaybackOwner(userId);
+        var track = TrackFactory.IsYandex(trackId) ? null : catalog.Find(owner, trackId);
+        track ??= playback.GetQueue(owner).Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
         if (track is { Kind: not TrackKinds.Uncertain })
             return track;
 
@@ -231,7 +233,7 @@ public sealed class CollectionService
             return TrackFactory.Create(trackId, previous.Title, previous.Artist,
                 TimeSpan.FromMilliseconds(previous.DurationMs), previous.Kind) with { CoverUrl = previous.CoverUrl };
 
-        return await search.LookupAsync(new PlaybackOwner(userId), trackId, cancellationToken);
+        return await search.LookupAsync(owner, trackId, cancellationToken);
     }
 
     private async Task<Playlist> RequirePlaylistAsync(Guid userId, Guid id, CancellationToken cancellationToken) =>

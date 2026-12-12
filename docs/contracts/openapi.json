@@ -2586,11 +2586,31 @@
         "tags": [
           "Account"
         ],
-        "summary": "Отключить Яндекс Музыку для всего аккаунта MusX",
+        "summary": "Отменить указанный вход или отключить Яндекс Музыку для аккаунта MusX",
         "operationId": "DisconnectYandex",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {

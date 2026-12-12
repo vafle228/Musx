@@ -117,9 +117,12 @@ public sealed class YandexMusicProvider : IYandexMusic
                                           && exception is YandexMusic.YandexMusicException or HttpRequestException
                                               or IOException or OperationCanceledException)
         {
-            var unavailable = trackRequest && exception is YandexMusicApiException { StatusCode: HttpStatusCode.NotFound };
+            var status = (exception as YandexMusicApiException)?.StatusCode;
 
-            throw new YandexMusicException(unavailable, exception);
+            throw new YandexMusicException(
+                unavailable: trackRequest && status == HttpStatusCode.NotFound,
+                unauthorized: status == HttpStatusCode.Unauthorized,
+                innerException: exception);
         }
     }
 

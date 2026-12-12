@@ -13,6 +13,10 @@ test('код устройства, выбор площадки и переход
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))
   let connected = false
   await page.route('**/api/connections/yandex', route => {
+    if (route.request().method() === 'DELETE') {
+      connected = false
+      return route.fulfill({ status: 204 })
+    }
     if (route.request().method() === 'POST') return route.fulfill({ json: {
       connectionId: 'pairing-test', verificationUrl: 'https://ya.ru/device', userCode: 'ABCDE123',
       intervalSeconds: 1, expiresInSeconds: 60,
@@ -68,9 +72,13 @@ test('код устройства, выбор площадки и переход
   await expect(page.locator('.details .source')).toContainText('YouTube')
   await click(/Свернуть плеер/)
   await click('Профиль')
+  const refreshed = page.waitForRequest('**/api/queue')
+  await click('Отключить Яндекс Музыку')
+  await refreshed
+  await expect(page.getByRole('button', { name: 'Подключить Яндекс Музыку' })).toBeVisible()
+  await expect(mini).toContainText('YouTube')
   await click('Выйти')
   await expect(mini).toHaveCount(0)
-  connected = false
   await click('Поиск')
   await page.getByRole('searchbox').fill('Мира')
   await expect(page.locator('.search .mx-track')).toHaveCount(1)

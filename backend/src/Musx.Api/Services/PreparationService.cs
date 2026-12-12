@@ -163,8 +163,8 @@ public sealed class PreparationService
         string trackId, YandexSession? yandex, CancellationToken cancellationToken)
     {
         var source = TrackFactory.IsYandex(trackId)
-            ? await (yandex ?? throw new ApiException(ApiErrors.YandexNotConnected)).Client
-                .ResolveAsync(trackId[TrackFactory.YandexPrefix.Length..], cancellationToken)
+            ? await (yandex ?? throw new ApiException(ApiErrors.YandexNotConnected)).RequestAsync(
+                client => client.ResolveAsync(trackId[TrackFactory.YandexPrefix.Length..], cancellationToken))
             : await resolver.ResolveAsync(trackId, cancellationToken);
 
         return await audioClient.PrepareAsync(source, cancellationToken);

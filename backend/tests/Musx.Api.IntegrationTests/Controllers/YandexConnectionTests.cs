@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.IntegrationTests.Fixtures;
@@ -25,6 +26,7 @@ public sealed class YandexConnectionTests : AccountFixture
     protected override void ConfigureServices(IServiceCollection services)
     {
         base.ConfigureServices(services);
+        services.Configure<MemoryCacheOptions>(options => options.Clock = Clock);
         login = new FakeYandexAuthorization();
         services.AddSingleton<IYandexAuthorization>(login);
         services.Configure<YandexSettings>(options => options.Enabled = true);
@@ -59,8 +61,9 @@ public sealed class YandexConnectionTests : AccountFixture
         login.Polls.Should().Be(0);
     }
 
-    [Test]
-    public async Task Confirm_CannotReconnect_AfterConcurrentDisconnect()
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Confirm_CannotReconnect_AfterConcurrentDisconnect(bool cancelAttempt)
     {
         await RegisterAsync();
         var code = await StartAsync();
@@ -69,12 +72,82 @@ public sealed class YandexConnectionTests : AccountFixture
 
         var confirmation = ConfirmAsync(code);
         await login.Pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        using var disconnect = await Client.DeleteAsync(Path);
+        var path = cancelAttempt ? $"{Path}?connectionId={code.ConnectionId}" : Path;
+        using var disconnect = await Client.DeleteAsync(path);
         login.Resume.SetResult();
         using var response = await confirmation;
 
         await AssertProblemAsync(response, HttpStatusCode.Gone, "expired");
         (await Client.GetFromJsonAsync<YandexConnection>(Path))!.Connected.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Cancel_RevokesConfirmedAttempt_WithoutDisconnectingNextLogin()
+    {
+        await RegisterAsync();
+        var code = await StartAsync();
+        using var confirmed = await ConfirmAsync(code);
+        confirmed.EnsureSuccessStatusCode();
+        var path = $"{Path}?connectionId={code.ConnectionId}";
+
+        using var cancel = await Client.DeleteAsync(path);
+        var disconnected = await Client.GetFromJsonAsync<YandexConnection>(Path);
+        using var reconnect = await ConfirmAsync(await StartAsync());
+        using var retry = await Client.DeleteAsync(path);
+
+        cancel.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        disconnected!.Connected.Should().BeFalse();
+        retry.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Client.GetFromJsonAsync<YandexConnection>(Path))!.Connected.Should().BeTrue();
+    }
+
+    [TestCase("")]
+    [TestCase("not-a-guid")]
+    public async Task Cancel_RejectsMalformedId_WithoutDisconnectingCurrentSession(string id)
+    {
+        await ConnectAsync();
+
+        using var response = await Client.DeleteAsync($"{Path}?connectionId={id}");
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        (await Client.GetFromJsonAsync<YandexConnection>(Path))!.Connected.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Search_RequiresNewConnection_WhenYandexRevokesAccess()
+    {
+        await ConnectAsync();
+        login.Music.Unauthorized = true;
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "mix", provider = "yandex" });
+
+        await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "invalid_source");
+        (await Client.GetFromJsonAsync<YandexConnection>(Path))!.Connected.Should().BeFalse();
+        using var reconnect = await ConfirmAsync(await StartAsync());
+        (await reconnect.Content.ReadFromJsonAsync<YandexConnection>())!.Connected.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Queue_DropsExpiredEntries_EvenAfterReconnectingBeforeNextWrite()
+    {
+        await ConnectAsync();
+        await PrepareAndActivateAsync();
+        var request = new EnqueueRequest(TrackId, "next");
+        using var queued = await Client.PostAsJsonAsync("/queue/entries?revision=1", request);
+        queued.EnsureSuccessStatusCode();
+
+        Clock.Now += TimeSpan.FromHours(1);
+        var expired = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        using var reconnect = await ConfirmAsync(await StartAsync());
+        var current = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        using var stale = await Client.PostAsJsonAsync("/queue/entries?revision=2", request);
+        using var updated = await Client.PostAsJsonAsync("/queue/entries?revision=3", request);
+
+        expired!.Revision.Should().Be(3);
+        expired.Upcoming.Should().NotContain(entry => entry.Track.TrackId == TrackId);
+        current.Should().BeEquivalentTo(expired);
+        await AssertProblemAsync(stale, HttpStatusCode.Conflict, "queue_changed");
+        (await updated.Content.ReadFromJsonAsync<PlaybackQueue>())!.Revision.Should().Be(4);
     }
 
     [Test]

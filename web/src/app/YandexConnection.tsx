@@ -35,35 +35,54 @@ function Copy({ value, label }: { value: string; label: string }) {
   }}>{message || label}</Button>
 }
 
-export function YandexConnection() {
+export function YandexConnection({ onChange }: { onChange: () => void }) {
   const desktop = 'isTauri' in window && window.isTauri === true
   const [status, setStatus] = useState<Status>()
   const [pairing, setPairing] = useState<Pairing>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const lifetime = useRef<AbortController>(null)
+  const poll = useRef<AbortController>(null)
 
   useEffect(() => {
     const controller = lifetime.current = new AbortController()
-    request(path, timeout(controller.signal)).then(response => response.json()).then(state => {
-      if (!controller.signal.aborted) setStatus(state)
-    }).catch(() => {})
+    void checkStatus(controller.signal)
     return () => controller.abort()
   }, [])
+
+  // Ответ мог потеряться уже после сохранения или отзыва доступа на сервере.
+  async function checkStatus(signal: AbortSignal, afterAction?: string) {
+    setPending(true)
+    try {
+      const response = await request(path, timeout(signal))
+      const state: Status = await response.json()
+      if (signal.aborted) return
+      setStatus(state)
+      setError(state.connected === status?.connected ? afterAction ?? '' : '')
+      if (afterAction !== undefined) onChange()
+    } catch {
+      if (signal.aborted) return
+      setStatus(undefined)
+      setError('Не удалось проверить подключение Яндекс Музыки.')
+    } finally {
+      if (!signal.aborted) setPending(false)
+    }
+  }
 
   useEffect(() => {
     if (!pairing) return
     const { intervalSeconds, expiresInSeconds, connectionId } = pairing
-    const controller = new AbortController()
+    const controller = poll.current = new AbortController()
     const { signal } = controller
     const interval = Math.max(1, intervalSeconds) * 1000
     const expiresAt = Date.now() + expiresInSeconds * 1000
     let next = window.setTimeout(confirm, interval)
     const expiry = window.setTimeout(expire, expiresInSeconds * 1000)
     function expire() {
+      if (signal.aborted) return
       controller.abort()
       setPairing(undefined)
-      setError('Срок действия кода истёк. Подключи Яндекс Музыку ещё раз.')
+      void checkStatus(lifetime.current!.signal, 'Срок действия кода истёк. Подключи Яндекс Музыку ещё раз.')
     }
     async function confirm() {
       if (Date.now() >= expiresAt) return expire()
@@ -76,9 +95,11 @@ export function YandexConnection() {
           return
         }
         setStatus(state)
+        onChange()
       } catch (error) {
         if (signal.aborted) return
-        setError(error instanceof ApiError ? error.message : 'Не удалось подтвердить вход. Попробуй ещё раз.')
+        void checkStatus(lifetime.current!.signal,
+          error instanceof ApiError ? error.message : 'Не удалось подтвердить вход. Попробуй ещё раз.')
       }
       setPairing(undefined)
     }
@@ -91,28 +112,39 @@ export function YandexConnection() {
 
   async function toggle() {
     const { signal } = lifetime.current!
+    if (!status) return checkStatus(signal, '')
     setPending(true)
     setError('')
     try {
-      if (status?.connected) {
+      if (pairing) {
+        poll.current?.abort()
+        setPairing(undefined)
+        // Другая попытка входа на этом аккаунте могла уже завершиться.
+        await request(path + '?connectionId=' + encodeURIComponent(pairing.connectionId), timeout(signal), 'DELETE')
+        if (!signal.aborted) await checkStatus(signal, '')
+      } else if (status.connected) {
         await request(path, timeout(signal), 'DELETE')
-        if (!signal.aborted) setStatus({ enabled: true, connected: false })
+        if (signal.aborted) return
+        setStatus({ enabled: true, connected: false })
+        onChange()
       } else {
         const response = await request(path, timeout(signal), 'POST')
         const data: Pairing = await response.json()
         if (!signal.aborted) setPairing({ ...data, verificationUrl: verificationPage(data.verificationUrl) })
       }
     } catch (error) {
-      if (!signal.aborted) setError(error instanceof ApiError ? error.message : 'Нет связи с Яндекс Музыкой. Попробуй ещё раз.')
+      if (!signal.aborted) await checkStatus(signal,
+        error instanceof ApiError ? error.message : 'Нет связи с Яндекс Музыкой. Попробуй ещё раз.')
     } finally {
       if (!signal.aborted) setPending(false)
     }
   }
 
-  if (!status?.enabled) return null
+  if (status ? !status.enabled : !error) return null
   return <section className="yandex-connection" aria-label="Яндекс Музыка">
     <h2><SourceMark name="Яндекс Музыка" size={28} />Яндекс Музыка</h2>
-    {pairing ? <>
+    {!status ? <Button variant="secondary" disabled={pending} onClick={toggle}>Проверить подключение</Button>
+    : pairing ? <>
       <p>Открой {desktop ? <strong>{pairing.verificationUrl}</strong> :
         <a target="_blank" rel="noreferrer" href={pairing.verificationUrl}>{pairing.verificationUrl}</a>} и введи код.
         Оставь профиль открытым до подтверждения.</p>
@@ -120,7 +152,7 @@ export function YandexConnection() {
         <code>{pairing.userCode}</code>
         <Copy value={pairing.userCode} label="Скопировать код" />
         {desktop && <Copy value={pairing.verificationUrl} label="Скопировать адрес" />}
-        <Button variant="quiet" onClick={() => setPairing(undefined)}>Отмена</Button>
+        <Button variant="quiet" onClick={toggle}>Отмена</Button>
       </div>
     </> : <>
       <p role="status">{status.connected ? 'Подключена до перезапуска сервера MusX.' :

@@ -158,15 +158,21 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function refreshQueue(advance = false) {
-    if (!token || !audio) return
+  function refreshQueue(reason: 'open' | 'advance' | 'connection') {
+    if (!token || (!audio && reason !== 'connection')) return
+    if (reason === 'connection') {
+      // Отключение меняет версию и отзывает билеты. Текущий звук не прерываем.
+      revision.current = undefined
+      preload.clear()
+    }
+    const advance = reason === 'advance'
     const controller = new AbortController()
     if (advance) pending.current = { controller }
     run(async (token, signal) => {
       const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(10_000)])
       const latest = await readQueue(timeout, token)
       if (controller.signal.aborted) return
-      if (latest.revision !== revision.current) update(latest)
+      if (reason === 'connection' || latest.revision !== revision.current) update(latest)
       if (!advance) return
       pending.current = null
       if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', 1)
@@ -279,7 +285,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     if (pending.current) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
-    else refreshQueue(true)
+    else refreshQueue('advance')
   })
 
   const failed = useEffectEvent((element: HTMLAudioElement) => {
@@ -523,7 +529,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
     restart: !!restart, dismissRestart: () => setRestart(undefined),
     confirmRestart: () => restart && switchTo(restart.target, restart.song, 'restart'),
-    refreshQueue: () => refreshQueue(),
+    refreshQueue: () => refreshQueue('open'),
+    connectionChanged: () => refreshQueue('connection'),
     playYouTubeList: () => switchTo({ type: 'list', listId: 'youtube' }, youtube[0]),
     playCollection: (listId: string, song: Song) => switchTo({ type: 'list', listId }, song),
     history: history.rows, historyStatus: history.status,

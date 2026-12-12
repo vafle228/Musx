@@ -65,8 +65,8 @@ public sealed class SearchService
         if (!TrackFactory.IsYandex(id))
             return TrackFactory.Create(id, await resolver.ResolveAsync(id, cancellationToken));
 
-        var client = connections.Require(owner).Client;
-        var track = await client.GetAsync(id[TrackFactory.YandexPrefix.Length..], cancellationToken);
+        var track = await connections.Require(owner).RequestAsync(
+            client => client.GetAsync(id[TrackFactory.YandexPrefix.Length..], cancellationToken));
 
         return TrackFactory.Create(track);
     }

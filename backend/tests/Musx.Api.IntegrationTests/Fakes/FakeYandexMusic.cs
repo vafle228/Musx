@@ -8,12 +8,16 @@ namespace Musx.Api.IntegrationTests.Fakes;
 public sealed class FakeYandexMusic : IYandexMusic
 {
     public bool Preview { get; set; }
+    public bool Unauthorized { get; set; }
     public bool Offline { get; set; }
     public string? Query { get; private set; }
 
     public Task<YandexTrack[]> SearchAsync(string query, int limit, CancellationToken cancellationToken)
     {
         Query = query;
+        if (Unauthorized)
+            throw new YandexMusicException(unauthorized: true);
+
         if (Offline)
             throw new YandexMusicException(innerException: new IOException("secret"));
 

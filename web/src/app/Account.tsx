@@ -74,7 +74,7 @@ export function AccountPanel({ account, open, preferences }: {
     {profileSave === 'saving' && <p role="status">Сохраняем профиль…</p>}
     {profileSave === 'failed' && <p role="alert">Не удалось сохранить профиль. Повтори попытку в настройках.</p>}
     {preferences.status === 'failed' && <p role="alert">Оформление не сохранено. Повтори попытку в настройках.</p>}
-    <YandexConnection />
+    <YandexConnection onChange={player.connectionChanged} />
   </>
 }
 

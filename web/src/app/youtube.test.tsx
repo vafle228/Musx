@@ -202,8 +202,8 @@ test('заранее выбирает пять ссылок и три аудио
   expect(result.current.request).toBeUndefined()
 })
 
-async function startWithYandexNext(origin: QueueEntry['origin'] = 'wave') {
-  const hook = renderHook(usePlayer)
+async function startWithYandexNext(origin: QueueEntry['origin'] = 'wave', token?: string) {
+  const hook = renderHook(() => usePlayer(token))
   const next = entry(1, origin)
   next.sourceId = 'ym_123'
   next.track = { ...next.track, trackId: 'ym:123', defaultSourceId: next.sourceId,
@@ -213,6 +213,40 @@ async function startWithYandexNext(origin: QueueEntry['origin'] = 'wave') {
   await act(async () => { fireEvent.canPlay(players[0]) })
   return hook.result
 }
+
+test('отключение Яндекса снимает предзагрузку и обновляет версию до следующей правки без паузы в YouTube', async () => {
+  const result = await startWithYandexNext('wave', 'account')
+  available(players[0])
+  players[0].currentTime = 10
+  await act(async () => { fireEvent.timeUpdate(players[0]) })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.queue[0].song.trackId).toBe('ym:123')
+  server.upcoming.shift()
+  server.revision++
+  const before = calls.length
+  await act(async () => {
+    result.current.connectionChanged()
+    result.current.enqueue(youtube[4], true)
+  })
+  expect(calls.slice(before).filter(call => call.includes('/queue'))).toEqual([
+    'GET /api/queue', 'POST /api/queue/entries?revision=9',
+  ])
+  expect(result.current.queue.map(item => item.id)).toEqual(['manual-4', 'manual-2', 'wave-3'])
+  expect(players[1].hasAttribute('src')).toBe(false)
+  expect(players[0].pause).not.toHaveBeenCalled()
+  expect(result.current.playing).toBe(true)
+  expect(result.current.position).toBe(10)
+})
+
+test('без активного плеера смена подключения сбрасывает старую версию даже при сбое чтения очереди', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.enqueue(youtube[0], true))
+  server.revision++
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError())
+  await act(async () => result.current.connectionChanged())
+  await act(async () => result.current.enqueue(youtube[1], true))
+  expect(calls.slice(-2)).toEqual(['GET /api/queue', 'POST /api/queue/entries?revision=9'])
+})
 
 test.each(['track_unavailable', 'invalid_source', 'provider_unavailable', 'media_unavailable', 'buffer'])(
   'автопереход пропускает недоступную рекомендацию Яндекса без дизлайка (%s)', async code => {

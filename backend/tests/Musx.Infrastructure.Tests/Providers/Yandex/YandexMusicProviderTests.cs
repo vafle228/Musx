@@ -63,11 +63,13 @@ public class YandexMusicProviderTests
         track.CoverUrl.Should().BeNull();
     }
 
-    [Test]
-    public async Task SearchAsync_ReportsServiceFailure_WhenTheSearchEndpointIsMissing()
+    [TestCase(HttpStatusCode.Unauthorized, true)]
+    [TestCase(HttpStatusCode.Forbidden, false)]
+    [TestCase(HttpStatusCode.NotFound, false)]
+    public async Task SearchAsync_IdentifiesRejectedToken_WhenSearchFails(HttpStatusCode status, bool unauthorized)
     {
         // Arrange
-        using var client = new HttpClient(new YandexHttpHandler(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        using var client = new HttpClient(new YandexHttpHandler(new HttpResponseMessage(status)));
         var provider = new YandexMusicProvider(client, Token, TimeProvider.System);
 
         // Act
@@ -76,6 +78,7 @@ public class YandexMusicProviderTests
         // Assert
         var error = await search.Should().ThrowAsync<YandexMusicException>();
         error.Which.Unavailable.Should().BeFalse();
+        error.Which.Unauthorized.Should().Be(unauthorized);
     }
 
     [Test]
@@ -185,6 +188,7 @@ public class YandexMusicProviderTests
         handler.Requests.Should().HaveCount(2);
     }
 
+    [TestCase(HttpStatusCode.Unauthorized, "bytes 0-0/4200000", 1)]
     [TestCase(HttpStatusCode.OK, "bytes 0-0/4200000", 1)]
     [TestCase(HttpStatusCode.PartialContent, "bytes 0-0/*", 1)]
     [TestCase(HttpStatusCode.PartialContent, "bytes 1-1/4200000", 1)]
@@ -201,14 +205,16 @@ public class YandexMusicProviderTests
         // Assert
         var error = await resolve.Should().ThrowAsync<YandexMusicException>();
         error.Which.Unavailable.Should().BeFalse();
+        error.Which.Unauthorized.Should().BeFalse();
     }
 
-    [TestCase(HttpStatusCode.Unauthorized, false)]
-    [TestCase(HttpStatusCode.TooManyRequests, false)]
-    [TestCase(HttpStatusCode.ServiceUnavailable, false)]
-    [TestCase(HttpStatusCode.NotFound, true)]
-    public async Task GetAsync_DistinguishesMissingTrackFromServiceErrors_WhenApiRejectsRequest(
-        HttpStatusCode status, bool unavailable)
+    [TestCase(HttpStatusCode.Unauthorized, false, true)]
+    [TestCase(HttpStatusCode.Forbidden, false, false)]
+    [TestCase(HttpStatusCode.TooManyRequests, false, false)]
+    [TestCase(HttpStatusCode.ServiceUnavailable, false, false)]
+    [TestCase(HttpStatusCode.NotFound, true, false)]
+    public async Task GetAsync_ClassifiesFailure_WhenApiRejectsRequest(
+        HttpStatusCode status, bool unavailable, bool unauthorized)
     {
         // Arrange
         var failure = new HttpResponseMessage(status) { Content = new StringContent(Token) };
@@ -221,6 +227,7 @@ public class YandexMusicProviderTests
         // Assert
         var error = await get.Should().ThrowAsync<YandexMusicException>();
         error.Which.Unavailable.Should().Be(unavailable);
+        error.Which.Unauthorized.Should().Be(unauthorized);
         error.Which.Message.Should().NotContain(Token);
         error.Which.InnerException.Should().NotBeNull();
     }
@@ -241,6 +248,19 @@ public class YandexMusicProviderTests
         var error = await resolve.Should().ThrowAsync<OperationCanceledException>();
         error.Which.CancellationToken.Should().Be(cancellation);
         handler.Requests.Should().BeEmpty();
+    }
+
+    [Test]
+    public void Constructor_ReportsInvalidTokenAsSetupFailure_BeforeSendingRequest()
+    {
+        // Arrange
+        using var client = new HttpClient();
+
+        // Act
+        var create = () => new YandexMusicProvider(client, "invalid token", TimeProvider.System);
+
+        // Assert
+        create.Should().Throw<YandexMusicException>().Which.Unauthorized.Should().BeFalse();
     }
 
     [Test]

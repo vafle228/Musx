@@ -5,7 +5,6 @@ using Musx.Api.Models;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Providers.Yandex.Exceptions;
-using Musx.Infrastructure.Providers.Yandex.Interfaces;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using static Musx.Api.Factories.TrackFactory;
@@ -92,17 +91,17 @@ public sealed class WaveCatalog
         var yandexId = seedId is not null && IsYandex(seedId) ? seedId[YandexPrefix.Length..] : null;
         var videoId = yandexId is null ? seedId : null;
         if (provider == "yandex")
-            return await SearchYandexAsync(connections.Require(owner).Client, query, limit, yandexId, cancellationToken);
+            return await SearchYandexAsync(connections.Require(owner), query, limit, yandexId, cancellationToken);
 
         var yandex = connections.Find(owner);
         if (provider == "youtube" || yandex is null || query.Length == 0 && videoId is not null)
             return await SearchYouTubeAsync(query, limit, videoId, cancellationToken);
 
         if (query.Length == 0)
-            return await SearchYandexAsync(yandex.Client, query, limit, yandexId, cancellationToken);
+            return await SearchYandexAsync(yandex, query, limit, yandexId, cancellationToken);
 
         var youtubeTask = SearchYouTubeAsync(query, limit, videoId, cancellationToken);
-        var yandexTask = SearchYandexAsync(yandex.Client, query, limit, yandexId, cancellationToken);
+        var yandexTask = SearchYandexAsync(yandex, query, limit, yandexId, cancellationToken);
         try
         {
             await Task.WhenAll(youtubeTask, yandexTask);
@@ -132,11 +131,11 @@ public sealed class WaveCatalog
     }
 
     private static async Task<Track[]> SearchYandexAsync(
-        IYandexMusic client, string query, int limit, string? seedId, CancellationToken cancellationToken)
+        YandexSession session, string query, int limit, string? seedId, CancellationToken cancellationToken)
     {
-        var results = seedId is null
-            ? await client.SearchAsync(query, limit, cancellationToken)
-            : await client.SimilarAsync(seedId, limit, cancellationToken);
+        var results = await session.RequestAsync(client => seedId is null
+            ? client.SearchAsync(query, limit, cancellationToken)
+            : client.SimilarAsync(seedId, limit, cancellationToken));
 
         return results.Select(Create).ToArray();
     }

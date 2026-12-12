@@ -17,8 +17,12 @@ internal sealed class ExceptionMapper
         Register<ApiException>(exception => exception.Error);
         Register<PlaybackException>(MapPlayback);
         Register<BadHttpRequestException>(exception => ApiErrors.InvalidRequest with { Status = exception.StatusCode });
-        Register<YandexMusicException>(exception =>
-            exception.Unavailable ? ApiErrors.YandexTrackUnavailable : ApiErrors.YandexUnavailable);
+        Register<YandexMusicException>(exception => exception switch
+        {
+            { Unauthorized: true } => ApiErrors.YandexNotConnected,
+            { Unavailable: true } => ApiErrors.YandexTrackUnavailable,
+            _ => ApiErrors.YandexUnavailable
+        });
         Register<YouTubeException>(exception =>
             new ApiError(Status503ServiceUnavailable, ApiErrorCodes.Unavailable, exception.Message));
         Register<MediaException>(exception =>
