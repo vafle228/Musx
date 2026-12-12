@@ -6,7 +6,6 @@ export const MusicContext = createContext<{
   player: Player
   go: (page: Page) => void
   openPlayer: () => void
-  notify: (message: string) => void
 } | null>(null)
 
 export function useMusic() {

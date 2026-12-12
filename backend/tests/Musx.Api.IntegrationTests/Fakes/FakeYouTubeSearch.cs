@@ -11,6 +11,10 @@ public sealed class FakeYouTubeSearch : IYouTubeSearch
     public Exception? Failure { get; set; }
     public TaskCompletionSource<CancellationToken>? Pending { get; set; }
 
+    public Task<IReadOnlyList<YouTubeSearchResult>> RadioAsync(
+        string videoId, int limit, CancellationToken cancellationToken) =>
+        SearchAsync(videoId, limit, cancellationToken);
+
     public async Task<IReadOnlyList<YouTubeSearchResult>> SearchAsync(
         string query,
         int limit,

@@ -12,6 +12,7 @@
   text-shadow: 0 2px 16px #faf0ff;
 }
 .wave .mx-wave .mx-icon { width: 1.2em; height: 1.2em; }
+.wave .mx-wave[aria-busy="true"] { font-size: clamp(22px, 5vw, 44px); gap: 12px; }
 .wave .choose {
   position: absolute;
   top: calc(50% + clamp(42px, 4vw, 58px));

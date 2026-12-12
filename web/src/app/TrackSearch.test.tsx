@@ -78,8 +78,9 @@ test('карточка открывает треки демоальбома, а 
 test('повтор после ошибки сохраняет запрос и звучащий трек, пустая выдача не подменяется демо', async () => {
   api.mockResolvedValueOnce(Response.json({ title: 'YouTube не отвечает' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [] }))
-  click('Своя волна')
   click('Поиск')
+  click(/Resonance/)
+  click(/Включить Signal Bend/)
   type('Afterglow')
   await wait()
   expect(screen.getByRole('alert').textContent).toBe('YouTube не отвечает')
@@ -106,8 +107,43 @@ test('«Начать с песни» передаёт выбранный ID в �
   await act(async () => { click(/Включить Ночной сет/) })
   expect(api.mock.calls[2][0]).toBe('/api/preparations')
   expect(JSON.parse(String(api.mock.calls[2][1]!.body))).toEqual({
-    target: { type: 'track', trackId: mix.trackId }, sourceId: mix.defaultSourceId,
+    target: { type: 'wave', trackId: mix.trackId }, sourceId: mix.defaultSourceId,
   })
+})
+
+test.each([
+  { mode: 'Своя волна', button: 'Своя волна', target: { type: 'wave' } },
+  { mode: 'настроение', button: /Для фокуса/, target: { type: 'wave', moodId: 'focus' } },
+  { mode: 'песня', button: /Включить Ночной сет/, target: { type: 'wave', trackId: mix.trackId } },
+])('новая вкладка запрашивает подтверждение перезапуска общей волны ($mode)', async ({ button, target }) => {
+  if ('trackId' in target) {
+    api.mockResolvedValueOnce(Response.json({ items: [mix] }))
+    click('Начать с песни')
+    type('ночной сет')
+    await wait()
+  }
+  const snapshot = { current: { entryId: 'other' }, revision: 7, waveActive: true }
+  api.mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ ...snapshot, revision: 8 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Нет доступа к треку' }, { status: 422 }))
+  await act(async () => { click(button) })
+  expect(screen.getByRole('region', { name: 'Перезапуск волны' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Начать с песни' })).toBeNull()
+  expect(api.mock.calls.at(-1)?.[0]).toBe('/api/queue')
+  expect(api.mock.calls.some(([url]) => url === '/api/preparations')).toBe(false)
+  await act(async () => { click('Запустить волну') })
+  expect(api.mock.calls.slice(-2).map(([url]) => url)).toEqual(['/api/queue', '/api/preparations'])
+  const input = JSON.parse(String(api.mock.calls.at(-1)![1]!.body))
+  expect(input.target).toEqual(target)
+  if ('trackId' in target) expect(input.sourceId).toBe(mix.defaultSourceId)
+})
+
+test('отмена перезапуска во второй вкладке оставляет общую очередь без изменений', async () => {
+  api.mockResolvedValueOnce(Response.json({ current: { entryId: 'other' }, revision: 4 }))
+  await act(async () => { click('Своя волна') })
+  click('Отмена')
+  expect(screen.getByRole('button', { name: 'Своя волна' })).toBeTruthy()
+  expect(api.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([['/api/queue', 'GET']])
 })
 
 test('Enter сразу после вставки прямой ссылки не дожидается поиска и не запускает его следом', async () => {

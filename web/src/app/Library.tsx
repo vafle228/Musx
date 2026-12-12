@@ -13,7 +13,7 @@ export function Search() {
       <section className="youtube">
         <div className="heading">
           <h2>Слушать на YouTube</h2>
-          <IconButton icon="play" label="Включить подборку YouTube" emphasized onClick={() => player.startWave(youtube[0])} />
+          <IconButton icon="play" label="Включить подборку YouTube" emphasized onClick={player.playYouTubeList} />
         </div>
         {youtube.map(song => <Track key={song.videoId} song={song} />)}
       </section>
@@ -27,7 +27,7 @@ export function Search() {
         <section>
           <div className="heading">
             <h2>Для тебя сегодня</h2>
-            <IconButton icon="play" label="Включить подборку" emphasized onClick={() => player.startWave(today[0], today.slice(1))} />
+            <IconButton icon="play" label="Включить подборку" emphasized onClick={() => player.startDemo(today[0], today.slice(1))} />
           </div>
           {today.map(song => <Track key={song.title} song={song} />)}
         </section>

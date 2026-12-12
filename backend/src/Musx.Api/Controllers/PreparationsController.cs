@@ -37,9 +37,11 @@ public sealed class PreparationsController : ControllerBase
 
     [HttpPost(Name = "PrepareAudio")]
     [Consumes(MediaTypeNames.Application.Json)]
-    [EndpointSummary("Подготовить звук по идентификатору видео YouTube")]
+    [EndpointSummary("Подготовить звук для трека, волны, подборки или перехода по очереди")]
     [ProducesResponseType<Preparation>(Status201Created, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status404NotFound)]
+    [ProducesProblem(Status409Conflict)]
     [ProducesProblem(Status422UnprocessableEntity)]
     [ProducesProblem(Status503ServiceUnavailable)]
     public async Task<ActionResult<Preparation>> PrepareAudioAsync(
@@ -58,9 +60,9 @@ public sealed class PreparationsController : ControllerBase
     [ProducesProblem(Status404NotFound)]
     [ProducesProblem(Status409Conflict)]
     [ProducesProblem(Status410Gone)]
-    public IActionResult CancelPreparation([FromRoute] string preparationId)
+    public async Task<IActionResult> CancelPreparationAsync([FromRoute] string preparationId, CancellationToken cancellationToken)
     {
-        store.Cancel(session.Owner, preparationId);
+        await store.CancelAsync(session.Owner, preparationId, cancellationToken);
 
         return NoContent();
     }

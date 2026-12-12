@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Artwork, Button, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import { moods, songKey, type Song } from './catalog'
@@ -9,7 +9,7 @@ import { TrackSearch } from './TrackSearch'
 
 export function Home() {
   const { player, go } = useMusic()
-  const [restart, setRestart] = useState<{ seed?: Song }>()
+  const { restart } = player
   const trigger = useRef<HTMLElement | null>(null)
   const recent = new Map<string, Song>()
   for (const { song } of player.history) {
@@ -18,15 +18,17 @@ export function Home() {
     if (recent.size === 4) break
   }
 
-  function start(seed?: Song) {
-    if (!player.current) return player.startWave(seed)
+  function start(moodId?: string) {
     trigger.current = document.activeElement as HTMLElement
-    setRestart({ seed })
-    document.querySelector('.wave')?.scrollIntoView({ block: 'nearest' })
+    player.startWave(undefined, moodId)
   }
 
+  useLayoutEffect(() => {
+    if (restart) document.querySelector('.wave')?.scrollIntoView?.({ block: 'nearest' })
+  }, [restart])
+
   function dismiss() {
-    setRestart(undefined)
+    player.dismissRestart()
     requestAnimationFrame(() => {
       if (trigger.current?.isConnected) trigger.current.focus()
       else document.querySelector<HTMLButtonElement>('.mx-wave')?.focus()
@@ -40,13 +42,15 @@ export function Home() {
         if (event.key === 'Escape') dismiss()
       }}>
         <h2>Запустить новую волну?</h2>
-        <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>
+        {player.current && !player.current.song.videoId
+          ? <p>Зазвучит музыка с YouTube.<br />Демотреки исчезнут из очереди.</p>
+          : <p>Обновятся только рекомендации.<br />Твои треки останутся в очереди.</p>}
         <div>
           <Button variant="quiet" autoFocus onClick={dismiss}>Отмена</Button>
-          <Button onClick={() => { player.startWave(restart.seed); dismiss() }}>Запустить волну</Button>
+          <Button onClick={() => { player.confirmRestart(); dismiss() }}>Запустить волну</Button>
         </div>
-      </section> : <WaveButton onClick={() => start()} />}
-      {!player.current && <Button className="choose" variant="quiet" onClick={() => go('seed')}>
+      </section> : <WaveButton loading={player.request?.wave} onClick={() => start()} />}
+      {!player.current && !restart && <Button className="choose" variant="quiet" onClick={() => go('seed')}>
         Начать с песни <span aria-hidden="true">→</span>
       </Button>}
     </div>
@@ -54,7 +58,7 @@ export function Home() {
     <section className="content moods">
       <h2>Под настроение</h2>
       <div className="shelf">
-        {moods.map(mood => <button type="button" key={mood.title} onClick={() => start(mood.first)}>
+        {moods.map(mood => <button type="button" key={mood.title} onClick={() => start(mood.id)}>
           <Artwork src={mood.cover} loading="eager" />
           <strong>{mood.title}</strong>
           <small>{mood.genre}</small>
@@ -78,8 +82,7 @@ export function ChooseFirst() {
   const { go, player } = useMusic()
 
   function start(song?: Song) {
-    if (song) player.play(song)
-    else player.startWave()
+    player.startWave(song)
     go('home')
   }
 

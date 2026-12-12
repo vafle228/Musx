@@ -104,6 +104,12 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("uncertain");
+
                     b.Property<long>("ListenedMs")
                         .HasColumnType("bigint");
 
@@ -198,6 +204,27 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Musx.Core.Entities.WaveFeedback", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FeedbackId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Artist")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TrackId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId", "FeedbackId");
+
+                    b.ToTable("WaveFeedback");
+                });
+
             modelBuilder.Entity("Musx.Core.Entities.Account", b =>
                 {
                     b.HasOne("Musx.Core.Entities.User", "User")
@@ -268,6 +295,15 @@ namespace Musx.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Album");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.WaveFeedback", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.Album", b =>

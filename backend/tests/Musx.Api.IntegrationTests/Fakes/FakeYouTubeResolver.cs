@@ -17,11 +17,15 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
     public int RequestCount { get; private set; }
     public string? VideoId { get; private set; }
     public Exception? Failure { get; set; }
+    public Exception? FirstFailure { get; set; }
 
     public Task<YouTubeAudio> ResolveAsync(string videoId, CancellationToken cancellationToken)
     {
         RequestCount++;
         VideoId = videoId;
+        if (RequestCount == 1 && FirstFailure is not null)
+            throw FirstFailure;
+
         if (Failure is not null)
             throw Failure;
 

@@ -1,3 +1,5 @@
+using System.Globalization;
+using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using Musx.Infrastructure.Providers.YouTube.Models;
 
@@ -29,5 +31,20 @@ public sealed class YouTubeSearch : IYouTubeSearch
         var output = await YtDlp.ReadAsync(executable, Arguments, target, cancellationToken);
 
         return YouTubeSearchParser.Parse(query, output);
+    }
+
+    public async Task<IReadOnlyList<YouTubeSearchResult>> RadioAsync(
+        string videoId, int limit, CancellationToken cancellationToken)
+    {
+        if (!YouTubeResolver.IsValidId(videoId))
+            throw new YouTubeException(YouTubeErrorCode.InvalidVideoId);
+
+        // У радио YouTube нет фиксированного конца. Ограничиваем чтение до запуска yt-dlp.
+        var target = $"https://www.youtube.com/watch?v={videoId}&list=RD{videoId}";
+        string[] arguments = ["--flat-playlist", "--playlist-end", limit.ToString(CultureInfo.InvariantCulture),
+            "--print", MetadataTemplate];
+        var output = await YtDlp.ReadAsync(executable, arguments, target, cancellationToken);
+
+        return YouTubeSearchParser.Parse("", output);
     }
 }

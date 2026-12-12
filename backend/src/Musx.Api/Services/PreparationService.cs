@@ -7,6 +7,7 @@ using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Providers.YouTube;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
+using Musx.Infrastructure.Providers.YouTube.Models;
 
 namespace Musx.Api.Services;
 
@@ -18,6 +19,7 @@ public sealed class PreparationService
     private readonly IYouTubeResolver resolver;
     private readonly YouTubeAudioClient audioClient;
     private readonly PlaybackStore store;
+    private readonly WaveService wave;
     private readonly TimeProvider clock;
 
     public PreparationService(
@@ -25,12 +27,14 @@ public sealed class PreparationService
         IYouTubeResolver resolver,
         YouTubeAudioClient audioClient,
         PlaybackStore store,
+        WaveService wave,
         TimeProvider clock)
     {
         this.limiter = limiter;
         this.resolver = resolver;
         this.audioClient = audioClient;
         this.store = store;
+        this.wave = wave;
         this.clock = clock;
     }
 
@@ -40,12 +44,6 @@ public sealed class PreparationService
         PrepareRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.Target is not { Type: "track", TrackId: var id } || !YouTubeResolver.IsValidId(id))
-            throw new ApiException(ApiErrors.InvalidTrack);
-
-        if (request.SourceId is not null && request.SourceId != TrackFactory.YouTubeSourceId(id))
-            throw new ApiException(ApiErrors.InvalidSource);
-
         cancellationToken.ThrowIfCancellationRequested();
         using var lease = limiter.AttemptAcquire();
         if (!lease.IsAcquired)
@@ -56,15 +54,16 @@ public sealed class PreparationService
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(PreparationTimeout);
 
-            var source = await resolver.ResolveAsync(id, timeout.Token);
-            var audio = await audioClient.PrepareAsync(source, timeout.Token);
+            var session = store.GetSession(owner);
+            var next = await wave.PlanAsync(owner, session, request, timeout.Token);
+            var (plan, prepared) = await PrepareSelectionAsync(next, request.Target, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
 
             var now = clock.GetUtcNow();
-            if (source.ExpiresAt <= now)
+            if (prepared.Audio.ExpiresAt <= now)
                 throw new YouTubeException(YouTubeErrorCode.InvalidLink);
 
-            var item = PreparationFactory.Create(owner, baseUrl, id, request.SourceId is not null, audio, now);
+            var item = PreparationFactory.Create(owner, baseUrl, plan, prepared, now);
             store.Save(item);
 
             return item.Preparation;
@@ -73,5 +72,38 @@ public sealed class PreparationService
         {
             throw new ApiException(ApiErrors.Timeout, exception);
         }
+    }
+
+    private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(
+        PlaybackSession session, Target target, CancellationToken cancellationToken)
+    {
+        var queue = session.Queue;
+        var id = queue.Current!.Track.TrackId;
+        try
+        {
+            return (session, await PrepareTrackAsync(id, cancellationToken));
+        }
+        catch (Exception exception) when (target is { Type: "wave", TrackId: null }
+            && exception is MediaException or YouTubeException
+                { Code: YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream })
+        {
+            // Один запасной вариант для автоматического старта. Явный выбор слушателя не подменяем.
+            cancellationToken.ThrowIfCancellationRequested();
+            var alternative = queue.Upcoming.FirstOrDefault(item => item.Origin == "wave");
+            if (alternative is null)
+                throw;
+
+            var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
+            var plan = session.Omit(id) with { Queue = queue with { Current = alternative, Upcoming = rest } };
+
+            return (plan, await PrepareTrackAsync(alternative.Track.TrackId, cancellationToken));
+        }
+    }
+
+    private async Task<PreparedAudio> PrepareTrackAsync(string trackId, CancellationToken cancellationToken)
+    {
+        var source = await resolver.ResolveAsync(trackId, cancellationToken);
+
+        return await audioClient.PrepareAsync(source, cancellationToken);
     }
 }

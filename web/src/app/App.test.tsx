@@ -21,7 +21,10 @@ const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'По�
 test('первый вход, запуск, пауза и общая позиция длинного сета', () => {
   render(<App />)
   expect(screen.queryByText('Недавно слушали')).toBeNull()
-  click(/Для фокуса/)
+  click('Поиск')
+  click(/Undercurrent/)
+  click(/Включить Tidal Forms/)
+  click('Моя волна')
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Предыдущий трек' }).disabled).toBe(true)
   act(() => vi.advanceTimersByTime(2000))
   expect(slider().value).toBe('2')
@@ -60,7 +63,7 @@ test('при недоступном сервере можно выбрать и�
 
 test('вперёд, назад, автоматическое переключение и завершение очереди', () => {
   const { result } = renderHook(usePlayer)
-  act(() => result.current.startWave())
+  act(() => result.current.startDemo(catalog[0]))
   const first = result.current.current
   const next = result.current.queue[0]
   act(() => result.current.skip())
@@ -85,13 +88,13 @@ test('вперёд, назад, автоматическое переключе�
 test('добавление до старта, дубли и порядок после перезапуска волны', () => {
   const { result } = renderHook(usePlayer)
   act(() => result.current.enqueue(catalog[2], false))
-  act(() => result.current.startWave())
+  act(() => result.current.startDemo(catalog[0]))
   act(() => result.current.enqueue(catalog[2], true))
   act(() => result.current.enqueue(catalog[4], false))
   const added = result.current.queue.filter(item => item.manual)
   expect(new Set(added.map(item => item.id)).size).toBe(3)
   act(() => result.current.move(0, 1))
-  act(() => result.current.startWave())
+  act(() => result.current.startDemo(catalog[0]))
   expect(result.current.queue.slice(0, 3)).toEqual([added[1], added[0], added[2]])
   act(() => result.current.remove(added[1]))
   expect(result.current.queue.slice(0, 2)).toEqual([added[0], added[2]])

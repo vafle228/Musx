@@ -36,17 +36,20 @@ export function Actions({ label, children, close }: {
 type TrackProps = { song: Song; source?: SourceName; active?: boolean }
 
 export function SongActions({ song, source, active = true, close }: TrackProps & { close: () => void }) {
-  const { player, notify } = useMusic()
-  function enqueue(first: boolean) {
-    player.enqueue(song, first, source)
-    notify(first ? `«${song.title}» сыграет следующим` : `«${song.title}» в конце очереди`)
-  }
+  const { player, openPlayer } = useMusic()
+  const playing = player.current ?? player.queue[0]
 
   return <Actions label={song.title} close={close}>
     {!active &&
       <Button variant="quiet" onClick={() => player.play(song, source)}><Icon name="play" />Включить сейчас</Button>}
-    <Button variant="quiet" onClick={() => enqueue(true)}><Icon name="next" />Поставить следующим</Button>
-    <Button variant="quiet" onClick={() => enqueue(false)}><Icon name="queue" />В конец очереди</Button>
+    {(!playing || !!playing.song.videoId === !!song.videoId) && <>
+      <Button variant="quiet" onClick={() => player.enqueue(song, true, source)}><Icon name="next" />Поставить следующим</Button>
+      <Button variant="quiet" onClick={() => player.enqueue(song, false, source)}><Icon name="queue" />В конец очереди</Button>
+    </>}
+    {active && player.waveActive && <Button variant="quiet" disabled={player.sendingFeedback}
+      onClick={() => { openPlayer(); player.lessLikeThis() }}>
+      {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
+    </Button>}
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
       {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}
     </Button>

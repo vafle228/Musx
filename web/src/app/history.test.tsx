@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { youtube } from './catalog'
+import { catalog, youtube } from './catalog'
 import { History } from './Library'
 import { MusicContext } from './music'
 import { usePlayer } from './usePlayer'
@@ -12,9 +12,9 @@ afterEach(() => {
 
 function HistoryView() {
   const player = usePlayer('account')
-  return <MusicContext.Provider value={{ player, go: vi.fn(), openPlayer: vi.fn(), notify: vi.fn() }}>
+  return <MusicContext.Provider value={{ player, go: vi.fn(), openPlayer: vi.fn() }}>
     <History back={vi.fn()} />
-    <button onClick={() => player.startWave()}>Демо</button>
+    <button onClick={() => player.startDemo(catalog[0])}>Демо</button>
   </MusicContext.Provider>
 }
 

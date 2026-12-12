@@ -14,7 +14,7 @@ internal static class TrackFactory
     public static Track Create(YouTubeSearchResult result) =>
         Create(result.VideoId, result.Title, result.Artist, result.Duration, result.Kind);
 
-    private static Track Create(string videoId, string title, string artist, TimeSpan duration, string kind)
+    public static Track Create(string videoId, string title, string artist, TimeSpan duration, string kind)
     {
         var source = new Source(YouTubeSourceId(videoId), (long)duration.TotalMilliseconds);
 

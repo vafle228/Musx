@@ -9,4 +9,5 @@ internal sealed record Reservation(
     string Ticket,
     Preparation Preparation,
     PreparationState State,
-    PreparedAudio Audio);
+    PreparedAudio Audio,
+    PlaybackSession? Next = null);

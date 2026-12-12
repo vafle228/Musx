@@ -3,7 +3,7 @@ using Musx.Core.Playback;
 
 namespace Musx.Infrastructure.Providers.YouTube;
 
-internal static class YouTubeMusicFilter
+public static class YouTubeMusicFilter
 {
     private static readonly TimeSpan LongRecording = TimeSpan.FromMinutes(15);
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
