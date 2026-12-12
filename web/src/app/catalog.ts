@@ -15,16 +15,16 @@ function song(title: string, artist: string, album: string, cover: string, secon
     source: { name: source }, sources: [source, ...alternatives] }
 }
 
-export type Song = ReturnType<typeof song> & { videoId?: string; largeCover?: string }
+export type Song = ReturnType<typeof song> & { videoId?: string; sourceId?: string; largeCover?: string; kind?: string }
 
 export function songKey(song: Song) {
   return song.videoId ?? song.title
 }
 
-function video(videoId: string, title = videoId, channel = 'YouTube', seconds = 0): Song {
+export function video(videoId: string, title = videoId, channel = 'YouTube', seconds = 0, sourceId = 'yt_' + videoId): Song {
   // У hqdefault (4:3) полосы уже встроены в картинку. Обе версии ниже широкоформатные.
   const base = `https://i.ytimg.com/vi/${videoId}`
-  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), videoId,
+  return { ...song(title, channel, '', `${base}/mqdefault.jpg`, seconds, 'YouTube'), videoId, sourceId,
     largeCover: `${base}/maxresdefault.jpg`,
     duration: seconds ? formatMediaTime(seconds) : '—' }
 }
@@ -38,14 +38,18 @@ export const youtube = [
   video('uhC9fC6YXfk', 'Energized Gaming Music 2026', 'Freeme Music', 9660),
 ]
 
-function fromLink(query: string) {
+export function fromLink(query: string) {
+  const address = query.includes('://') ? query : 'https://' + query
+  if (!/^https?:\/\/[^/]/i.test(address) || /[\s\\]/.test(address)) return
   let url: URL
-  try { url = new URL(query) } catch { return [] }
-  const host = url.hostname.replace(/^(www|m|music)\./, '')
-  const id = host === 'youtu.be' ? url.pathname.slice(1)
-    : host === 'youtube.com' && url.pathname === '/watch' ? url.searchParams.get('v') : null
-  if (!id || !/^[\w-]{11}$/.test(id)) return []
-  return [youtube.find(song => song.videoId === id) ?? video(id)]
+  try { url = new URL(address) } catch { return }
+  if (url.port || url.username || url.password) return
+  const isWatch = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)
+    && url.pathname === '/watch'
+  const ids = url.hostname === 'youtu.be' ? [url.pathname.slice(1)]
+    : isWatch ? [...url.searchParams.getAll('v'), ...url.searchParams.getAll('V')] : []
+  if (ids.length !== 1 || !/^[\w-]{11}$/.test(ids[0])) return
+  return youtube.find(song => song.videoId === ids[0]) ?? video(ids[0])
 }
 
 // Демо-каталог. Порядок записей задаёт стартовую волну без истории.
@@ -74,10 +78,9 @@ export const moods = [
   { title: 'В дорогу', genre: 'Поп и рок', cover: road, first: backToBlue },
 ]
 
-export function findTracks(query: string): Song[] {
+export function findDemoTracks(query: string): Song[] {
   const term = query.trim().toLowerCase()
-  if (/^https?:/.test(term)) return fromLink(query.trim())
-  return [...youtube, ...catalog].filter(t => [t.title, t.artist, t.album].some(s => s.toLowerCase().includes(term)))
+  return catalog.filter(t => [t.title, t.artist, t.album].some(s => s.toLowerCase().includes(term)))
 }
 
 export function trackCount(count: number) {

@@ -1,3 +1,5 @@
+using Musx.Core.Playback;
+
 namespace Musx.Api.Models.Responses;
 
 public sealed record Track(
@@ -6,5 +8,5 @@ public sealed record Track(
     string Artist,
     string DefaultSourceId,
     Source[] Sources,
-    string Kind = "uncertain",
+    string Kind = TrackKinds.Uncertain,
     bool Liked = false);

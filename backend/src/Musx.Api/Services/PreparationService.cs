@@ -42,7 +42,7 @@ public sealed class PreparationService
         if (request.Target is not { Type: "track", TrackId: var id } || !YouTubeResolver.IsValidId(id))
             throw new ApiException(ApiErrors.InvalidTrack);
 
-        if (request.SourceId is not null && request.SourceId != "yt_" + id)
+        if (request.SourceId is not null && request.SourceId != TrackFactory.YouTubeSourceId(id))
             throw new ApiException(ApiErrors.InvalidSource);
 
         cancellationToken.ThrowIfCancellationRequested();

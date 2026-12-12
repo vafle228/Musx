@@ -1,0 +1,175 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { App } from './App'
+
+const mix = {
+  trackId: 'Abcde_Fg-hi', title: 'Ночной сет', artist: 'DJ Mira', kind: 'mix',
+  defaultSourceId: 'yt_Abcde_Fg-hi', sources: [{ durationMs: 9_660_000 }],
+}
+const api = vi.fn<typeof fetch>()
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const type = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+const enter = () => fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+const wait = (ms = 350) => act(async () => vi.advanceTimersByTimeAsync(ms))
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('fetch', api.mockReset())
+  render(<App />)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+test('отправляется только законченный запрос, запоздалый ответ не заменяет новую выдачу', async () => {
+  let finish!: (response: Response) => void
+  api.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(Response.json({ items: [mix] }))
+  click('Поиск')
+  type('DJ')
+  await wait(300)
+  type('  DJ set  ')
+  await wait(300)
+  expect(api).not.toHaveBeenCalled()
+  expect(screen.queryByText('Слушать на YouTube')).toBeNull()
+  expect(screen.getByText('Ищем на YouTube…')).toBeTruthy()
+  await wait(50)
+  expect(api).toHaveBeenCalledWith('/api/search', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ query: 'DJ set' }),
+    headers: expect.objectContaining({ Authorization: expect.stringMatching(/^Bearer [a-f0-9]{32}$/) }),
+  }))
+  type('Mira')
+  expect(api.mock.calls[0][1]!.signal!.aborted).toBe(true)
+  await wait()
+  expect(screen.getByRole('button', { name: /Включить Ночной сет, DJ Mira, YouTube, 2:41:00/ })).toBeTruthy()
+  expect(screen.queryByText('Afterglow')).toBeNull()
+  await act(async () => finish(Response.json({ items: [] })))
+  expect(screen.getByText('Ночной сет')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(2)
+  click('Очистить поиск')
+  expect(screen.getByText('Слушать на YouTube')).toBeTruthy()
+})
+
+test('карточка открывает треки демоальбома, а ввод того же названия ищет на YouTube', async () => {
+  api.mockResolvedValueOnce(Response.json({ items: [mix] }))
+  click('Поиск')
+  click(/Resonance/)
+  await wait()
+  expect(api).not.toHaveBeenCalled()
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('Resonance')
+  expect(screen.getByText('Демотреки без звука')).toBeTruthy()
+  expect(screen.getByText('Signal Bend')).toBeTruthy()
+  expect(screen.getByText('Afterglow')).toBeTruthy()
+  expect(screen.queryByText('Tidal Forms')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  type('Resonanc')
+  type('Resonance')
+  await wait()
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(api.mock.calls[0][1]!.body).toBe(JSON.stringify({ query: 'Resonance' }))
+  expect(screen.getByText('Ночной сет')).toBeTruthy()
+  expect(screen.queryByText('Демотреки без звука')).toBeNull()
+})
+
+test('повтор после ошибки сохраняет запрос и звучащий трек, пустая выдача не подменяется демо', async () => {
+  api.mockResolvedValueOnce(Response.json({ title: 'YouTube не отвечает' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  click('Своя волна')
+  click('Поиск')
+  type('Afterglow')
+  await wait()
+  expect(screen.getByRole('alert').textContent).toBe('YouTube не отвечает')
+  expect(screen.queryByText('Afterglow')).toBeNull()
+  click('Повторить')
+  await wait()
+  expect(api.mock.calls[1][1]!.body).toBe(api.mock.calls[0][1]!.body)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByText(/Ничего не найдено/)).toBeTruthy()
+  expect(screen.queryByText('Afterglow')).toBeNull()
+  const mini = screen.getByRole('group', { name: 'Мини-плеер' })
+  expect(mini.textContent).toContain('Signal Bend')
+  expect(within(mini).getByRole('button', { name: 'Пауза' })).toBeTruthy()
+})
+
+test('«Начать с песни» передаёт выбранный ID в подготовку только после явного выбора', async () => {
+  api.mockResolvedValueOnce(Response.json({ items: [mix] }))
+    .mockResolvedValueOnce(Response.json({ revision: 0 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Нет доступа к треку' }, { status: 422 }))
+  click('Начать с песни')
+  type('ночной сет')
+  await wait()
+  expect(api).toHaveBeenCalledTimes(1)
+  await act(async () => { click(/Включить Ночной сет/) })
+  expect(api.mock.calls[2][0]).toBe('/api/preparations')
+  expect(JSON.parse(String(api.mock.calls[2][1]!.body))).toEqual({
+    target: { type: 'track', trackId: mix.trackId }, sourceId: mix.defaultSourceId,
+  })
+})
+
+test('Enter сразу после вставки прямой ссылки не дожидается поиска и не запускает его следом', async () => {
+  api.mockResolvedValueOnce(Response.json({ revision: 0 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Нет доступа к треку' }, { status: 422 }))
+  click('Поиск')
+  type('https://music.youtube.com/watch?v=Abcde_Fg-hi')
+  await act(async () => { enter() })
+  await wait()
+  expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/queue', '/api/preparations'])
+  expect(JSON.parse(String(api.mock.calls[1][1]!.body)).sourceId).toBe(mix.defaultSourceId)
+})
+
+test('если запись по ссылке временно недоступна, можно повторить запрос', async () => {
+  api.mockResolvedValueOnce(Response.json({ title: 'Запись недоступна', code: 'track_unavailable' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ items: [mix] }))
+  click('Поиск')
+  type('https://youtu.be/Abcde_Fg-hi')
+  await wait()
+  click('Повторить')
+  await wait()
+  expect(screen.getByText('Ночной сет')).toBeTruthy()
+})
+
+test('после получения метаданных подкаст по ссылке можно включить вручную', async () => {
+  const link = 'https://youtu.be/Abcde_Fg-hi'
+  api.mockResolvedValueOnce(Response.json({ items: [{ ...mix, title: 'Подкаст', kind: 'uncertain' }] }))
+    .mockResolvedValueOnce(Response.json({ revision: 0 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Нет доступа к треку' }, { status: 422 }))
+  click('Поиск')
+  type(link)
+  await wait()
+  expect(api.mock.calls[0][1]!.body).toBe(JSON.stringify({ query: link }))
+  expect(screen.getByText('Подкаст')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(1)
+  await act(async () => { enter() })
+  expect(api.mock.calls[2][1]!.body).toContain(mix.trackId)
+})
+
+test('таймаут отменяет зависший поиск и разрешает повтор', async () => {
+  api.mockImplementationOnce(() => new Promise(() => {}))
+  click('Поиск')
+  type('долгий запрос')
+  await wait(60_000)
+  expect(api.mock.calls[0][1]!.signal!.aborted).toBe(true)
+  expect(screen.getByRole('alert').textContent).toBe('Сервер долго не отвечает')
+  expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+})
+
+test('неверная ссылка не запускает подготовку, при очистке отменяется поиск', async () => {
+  api.mockResolvedValueOnce(Response.json({ title: 'Неверная ссылка' }, { status: 422 }))
+    .mockImplementationOnce(() => new Promise(() => {}))
+  click('Поиск')
+  type('https://example.org/watch?v=Abcde_Fg-hi')
+  enter()
+  await wait()
+  expect(api).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('alert').textContent).toBe('Неверная ссылка')
+  expect(screen.queryByText('Повторить')).toBeNull()
+  type('новый запрос')
+  await wait()
+  click('Очистить поиск')
+  expect(api.mock.calls[1][1]!.signal!.aborted).toBe(true)
+  expect(screen.getByText('Слушать на YouTube')).toBeTruthy()
+})

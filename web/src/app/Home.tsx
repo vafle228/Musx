@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { Artwork, Button, Icon, SearchField, TrackRow, WaveButton } from '@musx/design'
+import { Artwork, Button, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
-import { findTracks, moods, songKey, type Song } from './catalog'
+import { moods, songKey, type Song } from './catalog'
 import { useMusic } from './music'
 import { Track } from './Track'
+import { TrackSearch } from './TrackSearch'
 
 export function Home() {
   const { player, go } = useMusic()
@@ -68,11 +69,10 @@ export function Home() {
 
 export function ChooseFirst() {
   const { go, player } = useMusic()
-  const [query, setQuery] = useState('')
-  const matches = query.trim() ? findTracks(query) : []
 
   function start(song?: Song) {
-    player.startWave(song)
+    if (song) player.play(song)
+    else player.startWave()
     go('home')
   }
 
@@ -82,17 +82,10 @@ export function ChooseFirst() {
       <Artwork src={firstCover} />
       <div>
         <h2>С какой песни начнём?</h2>
-        <p>По ней MusX подберёт следующие треки.</p>
+        <p>Найди песню или длинный микс на YouTube.</p>
       </div>
       <div className="matches">
-        <SearchField label="Песня, исполнитель или ссылка YouTube" placeholder="Песня, исполнитель или ссылка YouTube" value={query}
-          onChange={e => setQuery(e.target.value)} onClear={() => setQuery('')}
-          onKeyDown={e => { if (e.key === 'Enter' && matches.length === 1) start(matches[0]) }} />
-        {matches.map(song => <div className="match" key={songKey(song)}>
-          <TrackRow track={player.select(song)} onClick={() => start(song)} />
-          <Button onClick={() => start(song)}><Icon name="play" />Начать<span>с трека</span></Button>
-        </div>)}
-        {query.trim() && !matches.length && <p role="status">В подборке нет совпадений. Попробуй ссылку на YouTube.</p>}
+        <TrackSearch onStart={start} />
         <Button variant="quiet" className="link" onClick={() => start()}>Начать без выбора <span aria-hidden="true">→</span></Button>
       </div>
     </div>

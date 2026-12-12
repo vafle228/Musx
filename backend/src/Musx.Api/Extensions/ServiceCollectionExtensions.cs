@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
             .AddDbContext<AppDbContext>(options => options.UseNpgsql(PostgresConnection.FromConfiguration(configuration)))
             .AddDesktopCors()
             .AddPlayback(configuration)
+            .AddSearch()
             .AddYouTube(configuration);
     }
 
@@ -55,6 +56,15 @@ public static class ServiceCollectionExtensions
             .AddScoped<PlayerSession>()
             .AddScoped<PreparationService>();
 
+    private static IServiceCollection AddSearch(this IServiceCollection services) =>
+        services
+            .AddKeyedSingleton(SearchService.LimiterKey, (_, _) => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
+            {
+                PermitLimit = 2,
+                QueueLimit = 0
+            }))
+            .AddScoped<SearchService>();
+
     private static IServiceCollection AddYouTube(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<YouTubeSettings>()
@@ -63,6 +73,8 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         services.AddSingleton<IYouTubeResolver>(CreateResolver);
+        services.AddSingleton<IYouTubeSearch>(provider =>
+            new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable));
 
         services.AddHttpClient<YouTubeAudioClient>(YouTubeAudioClient.ClientName, client =>
                 client.Timeout = TimeSpan.FromSeconds(30))

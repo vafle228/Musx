@@ -58,7 +58,7 @@ npm --prefix desktop run dev
 
 Собранный Tauri обращается к `http://127.0.0.1:8081`. Для другого сервера перед сборкой задайте `VITE_MUSX_API_URL`, например `https://musx.example/api`. В браузере и режиме разработки Tauri используется прокси `/api`. При внешнем HTTPS укажите в `.env` публичный адрес API с префиксом в `MUSX_PUBLIC_API_URL`, чтобы сервер возвращал правильные ссылки на аудио. Без Compose ту же настройку задаёт `Playback__PublicBaseUrl`. Прототип предназначен для доверенной сети. До появления аккаунтов идентификатор сеанса разделяет очереди, но не ограничивает доступ к сервису.
 
-Для проверки [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- youtube.spec.ts`. Понадобится Chrome с поддержкой AAC. Без явного включения тест пропускается, чтобы CI не зависел от YouTube.
+Для проверки [поиска](youtube-search.md) и [живой подборки](youtube.md) запустите Compose, задайте `PLAYWRIGHT_BASE_URL=http://localhost:8080`, `MUSX_LIVE_YOUTUBE=1` и `PLAYWRIGHT_CHANNEL=chrome`. Выполните `npm --prefix web run test:e2e -- search.spec.ts youtube.spec.ts`. Понадобится Chrome с поддержкой AAC. Без явного включения два теста с реальным источником пропускаются, чтобы CI не зависел от YouTube.
 
 ## Контракт HTTP API
 

@@ -11,6 +11,18 @@ internal static class ApiErrors
     public static readonly ApiError InvalidRequest =
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Проверьте параметры запроса.");
 
+    public static readonly ApiError InvalidLink =
+        new(Status422UnprocessableEntity, ApiErrorCodes.InvalidLink, "Вставьте ссылку на видео YouTube.");
+
+    public static readonly ApiError TrackUnavailable =
+        new(Status422UnprocessableEntity, ApiErrorCodes.TrackUnavailable, "Запись недоступна на YouTube.");
+
+    public static readonly ApiError RateLimited =
+        new(Status429TooManyRequests, ApiErrorCodes.RateLimited, "Слишком много запросов. Попробуйте чуть позже.");
+
+    public static readonly ApiError ProviderUnavailable =
+        new(Status503ServiceUnavailable, ApiErrorCodes.ProviderUnavailable, "Поиск на YouTube временно недоступен.");
+
     public static readonly ApiError InvalidTrack =
         new(Status400BadRequest, ApiErrorCodes.Invalid, "Нужен идентификатор записи YouTube.");
 

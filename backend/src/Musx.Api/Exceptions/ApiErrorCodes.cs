@@ -4,6 +4,10 @@ internal static class ApiErrorCodes
 {
     public const string Unauthorized = "unauthorized";
     public const string Invalid = "invalid";
+    public const string InvalidLink = "invalid_link";
+    public const string TrackUnavailable = "track_unavailable";
+    public const string RateLimited = "rate_limited";
+    public const string ProviderUnavailable = "provider_unavailable";
     public const string InvalidSource = "invalid_source";
     public const string InvalidTicket = "invalid_ticket";
     public const string InvalidRange = "invalid_range";

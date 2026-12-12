@@ -44,6 +44,30 @@ public class ApiTests
     }
 
     [Test]
+    public async Task GetOpenApi_DescribesSearchRequest_WithSessionAndOptionalLimit()
+    {
+        // Arrange
+        await using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        // Act
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var search = document.RootElement.GetProperty("paths").GetProperty("/search").GetProperty("post");
+        var schema = document.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("SearchRequest");
+
+        // Assert
+        search.GetProperty("operationId").GetString().Should().Be("Search");
+        search.GetProperty("security")[0].TryGetProperty("playerSession", out _).Should().BeTrue();
+        schema.GetProperty("required").EnumerateArray().Select(item => item.GetString()).Should().Equal("query");
+        var properties = schema.GetProperty("properties");
+        properties.GetProperty("query").GetProperty("maxLength").GetInt32().Should().Be(2048);
+        var limit = properties.GetProperty("limit");
+        limit.GetProperty("default").GetInt32().Should().Be(20);
+        limit.GetProperty("minimum").GetInt32().Should().Be(1);
+        limit.GetProperty("maximum").GetInt32().Should().Be(100);
+    }
+
+    [Test]
     public async Task CheckMigrations_MatchesCurrentModel_WithRegisteredPostgresContext()
     {
         // Arrange

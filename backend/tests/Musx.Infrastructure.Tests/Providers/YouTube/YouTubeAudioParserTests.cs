@@ -13,6 +13,22 @@ public class YouTubeAudioParserTests
     private const string AudioUrl = "https://rr1.googlevideo.com/videoplayback?expire=1800007200&id=abc";
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1800000000);
 
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: This video is unavailable", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Video unavailable. Video removed", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Private video. Sign in", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Requested format is not available.", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Unable to download webpage: timed out", false)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: HTTP Error 503: Service Unavailable", false)]
+    [TestCase("WARNING: [youtube] AAAAAAAAAAA: Video unavailable", false)]
+    public void IsAudioUnavailable_RecognizesOnlyExplicitRejections_ForVideoErrors(string line, bool expected)
+    {
+        // Act
+        var unavailable = YouTubeAudioParser.IsAudioUnavailable(line);
+
+        // Assert
+        unavailable.Should().Be(expected);
+    }
+
     [Test]
     public void Parse_UsesUploaderAsArtist_WhenArtistIsMissing()
     {
