@@ -1,25 +1,121 @@
-import type { CSSProperties } from 'react'
+import { useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { Artwork, Button, IconButton } from './components'
 import { isSourceName, SourceMark } from './Brand'
 import type { TrackSummary } from './TrackRow'
 import { Icon } from './Icon'
+
+type Modes = {
+  onShuffle: (() => void) | null
+  repeat: boolean
+  onRepeat: () => void
+}
+
+export function ShuffleButton({ onShuffle }: Pick<Modes, 'onShuffle'>) {
+  return <IconButton className="mx-shuffle" icon="shuffle" label="Перемешать"
+    onClick={onShuffle ?? undefined} disabled={!onShuffle} />
+}
+
+export function RepeatButton({ repeat, onRepeat }: Pick<Modes, 'repeat' | 'onRepeat'>) {
+  return <IconButton className="mx-repeat" icon="repeat" label="Повторить трек"
+    aria-pressed={repeat} onClick={onRepeat} />
+}
 
 type PlaybackControlsProps = {
   playing: boolean
   onToggle: () => void
   onPrevious?: (() => void) | null
   onNext?: (() => void) | null
+  liked: boolean
+  onLike: () => void
+  less: boolean
+  onLess: (() => void) | null
+  modes?: Modes
   disabled?: boolean
 }
 
-export function PlaybackControls({ playing, onToggle, onPrevious, onNext, disabled }: PlaybackControlsProps) {
+export function PlaybackControls({ playing, onToggle, onPrevious, onNext, disabled,
+  liked, onLike, less, onLess, modes }: PlaybackControlsProps) {
   return <div className="mx-controls" role="group" aria-label="Управление воспроизведением">
+    <IconButton className="mx-less" icon="less" label={less ? 'Отменить оценку' : 'Меньше такого'}
+      aria-pressed={less} onClick={onLess ?? undefined} disabled={!onLess} />
+    {modes && <ShuffleButton {...modes} />}
     {onPrevious !== undefined && <IconButton icon="previous" label="Предыдущий трек"
       onClick={onPrevious ?? undefined} disabled={disabled || !onPrevious} />}
     <IconButton icon={playing ? 'pause' : 'play'} label={playing ? 'Пауза' : 'Воспроизвести'}
       onClick={onToggle} disabled={disabled} emphasized />
     {onNext !== undefined && <IconButton icon="next" label="Следующий трек"
       onClick={onNext ?? undefined} disabled={disabled || !onNext} />}
+    {modes && <RepeatButton {...modes} />}
+    <IconButton className="mx-like" icon="heart" label="Мне нравится" aria-pressed={liked} onClick={onLike} />
+  </div>
+}
+
+type VolumeProps = {
+  value: number
+  onChange: (value: number) => void
+  onMute: () => void
+}
+
+export function Volume({ value, onChange, onMute, variant }: VolumeProps & { variant: 'mini' | 'full' | 'phone' }) {
+  const speaker = useRef<HTMLButtonElement>(null)
+  const dragging = useRef(false)
+  const [open, setOpen] = useState(false)
+  const label = value ? 'Выключить звук' : 'Включить звук'
+  const icon = value ? 'volume' : 'muted'
+  if (variant === 'phone') return <IconButton icon={icon} label={label} onClick={onMute} />
+
+  function drag(event: PointerEvent<HTMLInputElement>) {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+    // WebKit перестаёт обновлять нативный range за пределами шкалы.
+    const { bottom, height } = event.currentTarget.getBoundingClientRect()
+    const percent = Math.round((bottom - event.clientY) / height * 100)
+    onChange(Math.max(0, Math.min(100, percent)))
+  }
+
+  return <div className="mx-volume"
+    onPointerEnter={() => setOpen(true)}
+    onPointerLeave={event => {
+      if (!dragging.current && !event.currentTarget.querySelector(':focus-visible')) setOpen(false)
+    }}
+    onFocus={() => setOpen(true)}
+    onBlur={event => {
+      if (!dragging.current && !event.currentTarget.matches(':hover') &&
+        !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && open) {
+        event.stopPropagation()
+        speaker.current?.focus({ preventScroll: true })
+        setOpen(false)
+      } else if (event.target === speaker.current && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault()
+        setOpen(true)
+        onChange(Math.min(100, Math.max(0, value + (event.key === 'ArrowUp' ? 1 : -1))))
+      }
+    }}>
+    <button type="button" ref={speaker} aria-label={label} aria-expanded={open}
+      className={variant === 'mini' ? 'mx-button mx-icon-button' : 'mx-button'} data-variant="quiet"
+      onClick={() => { setOpen(true); onMute() }}>
+      <Icon name={icon} size={22} />{variant === 'full' && `${value}%`}
+    </button>
+    {open && <div className="mx-volume-popup">
+      {variant === 'mini' && <span>{value}%</span>}
+      <input type="range" aria-label="Громкость" aria-orientation="vertical" aria-valuetext={`${value}%`}
+        value={value} onChange={event => onChange(event.currentTarget.valueAsNumber)}
+        onPointerDown={event => {
+          if (event.button !== 0) return
+          event.preventDefault()
+          dragging.current = true
+          event.currentTarget.focus({ preventScroll: true })
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag(event)
+        }}
+        onPointerMove={drag}
+        onLostPointerCapture={event => {
+          dragging.current = false
+          if (!event.currentTarget.closest('.mx-volume')?.matches(':hover, :focus-within')) setOpen(false)
+        }} />
+    </div>}
   </div>
 }
 
@@ -31,19 +127,18 @@ export function formatMediaTime(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
 }
 
-type MiniPlayerProps = Required<Pick<PlaybackControlsProps, 'onPrevious' | 'onNext'>> & PlaybackControlsProps & {
+type MiniPlayerProps = Required<Pick<PlaybackControlsProps, 'onPrevious' | 'onNext' | 'modes'>> & PlaybackControlsProps & {
   track: TrackSummary
-  liked: boolean
+  volume: VolumeProps
   queueOpen: boolean
   onOpen: () => void
-  onLike: () => void
   onQueue: () => void
   position: number
   duration: number
   onSeek: (seconds: number) => void
 }
 
-export function MiniPlayer({ track, liked, queueOpen, onOpen, onLike, onQueue, position,
+export function MiniPlayer({ track, volume, queueOpen, onOpen, onQueue, position,
   duration, onSeek, ...controls }: MiniPlayerProps) {
   const { title, artist, source, cover } = track
   return <div className="mx-mini-wrap">
@@ -59,10 +154,12 @@ export function MiniPlayer({ track, liked, queueOpen, onOpen, onLike, onQueue, p
           </small>
         </span>
       </button>
-      <IconButton className="mx-mini-like" icon="heart" label="Мне нравится" aria-pressed={liked} onClick={onLike} />
-      <SeekBar value={position} duration={duration} onSeek={onSeek} disabled={controls.disabled} />
       <PlaybackControls {...controls} />
-      <IconButton className="mx-mini-queue" icon="queue" label="Очередь" aria-pressed={queueOpen} onClick={onQueue} />
+      <div className="mx-mini-actions">
+        <SeekBar value={position} duration={duration} onSeek={onSeek} disabled={controls.disabled} />
+        <IconButton className="mx-mini-queue" icon="queue" label="Очередь" aria-pressed={queueOpen} onClick={onQueue} />
+        <Volume variant="mini" {...volume} />
+      </div>
     </div>
   </div>
 }

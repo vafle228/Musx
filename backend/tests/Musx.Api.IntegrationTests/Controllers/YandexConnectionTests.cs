@@ -474,6 +474,31 @@ public sealed class YandexConnectionTests : AccountFixture
     }
 
     [Test]
+    public async Task Taste_KeepsExamplesRemovableAfterDisconnect_WithoutPlayingUnavailableTracks()
+    {
+        await ConnectAsync();
+        const string Taste = "/taste";
+        var example = new { revision = 0, action = "toggle", kind = "artist", trackId = TrackId };
+        using var page = await Client.PostAsJsonAsync(Taste + "/search", new { query = "Исполнитель" });
+        page.EnsureSuccessStatusCode();
+        using var draft = await Client.PutAsJsonAsync(Taste, example);
+        draft.EnsureSuccessStatusCode();
+        using var confirmed = await Client.PutAsJsonAsync(Taste, new { revision = 1, action = "finish" });
+        confirmed.EnsureSuccessStatusCode();
+
+        using var disconnected = await Client.DeleteAsync(Path);
+        disconnected.EnsureSuccessStatusCode();
+        var wave = await PrepareAsync(new PrepareRequest(new Target("wave")));
+        using var removed = await Client.PutAsJsonAsync(Taste, example with { revision = 2 });
+        removed.EnsureSuccessStatusCode();
+        var state = await removed.Content.ReadFromJsonAsync<TasteState>();
+
+        wave.Track.TrackId.Should().NotStartWith("ym:");
+        state!.Draft!.Examples.Should().BeEmpty();
+        state.Confirmed!.Examples.Single().Track.TrackId.Should().Be(TrackId);
+    }
+
+    [Test]
     public async Task Search_DoesNotPassQueryToYandex_WhenExplicitlySelectingYouTube()
     {
         await ConnectAsync();

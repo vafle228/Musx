@@ -3,6 +3,8 @@ import { Button, IconButton, MusXLogo, type AppearanceValue } from '@musx/design
 import { ApiError, request } from './api'
 import { useMusic } from './music'
 import { AppearancePanel, Settings, Summary } from './Settings'
+import { TasteProfile } from './Taste'
+import type { Taste } from './useTaste'
 import type { Session, useAccount } from './useAccount'
 import type { useAppearance } from './useAppearance'
 import { YandexConnection } from './YandexConnection'
@@ -21,8 +23,8 @@ export function RestoreAccount({ account }: { account: Account }) {
   </main>
 }
 
-export function AccountPanel({ account, open, preferences }: {
-  account: Account; open: (mode: AccessMode) => void; preferences: ReturnType<typeof useAppearance>
+export function AccountPanel({ account, open, preferences, taste }: {
+  account: Account; open: (mode: AccessMode) => void; preferences: ReturnType<typeof useAppearance>; taste: Taste
 }) {
   const { go, player } = useMusic()
   const [settings, setSettings] = useState(false)
@@ -74,6 +76,7 @@ export function AccountPanel({ account, open, preferences }: {
     {profileSave === 'saving' && <p role="status">Сохраняем профиль…</p>}
     {profileSave === 'failed' && <p role="alert">Не удалось сохранить профиль. Повтори попытку в настройках.</p>}
     {preferences.status === 'failed' && <p role="alert">Оформление не сохранено. Повтори попытку в настройках.</p>}
+    <TasteProfile taste={taste} />
     <YandexConnection onChange={player.connectionChanged} />
   </>
 }

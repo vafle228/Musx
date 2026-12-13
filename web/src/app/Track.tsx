@@ -50,7 +50,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
       <Button variant="quiet" onClick={() => player.enqueue(song, true, source)}><Icon name="next" />Поставить следующим</Button>
       <Button variant="quiet" onClick={() => player.enqueue(song, false, source)}><Icon name="queue" />В конец очереди</Button>
     </>}
-    {active && player.waveActive && <Button variant="quiet" disabled={player.sendingFeedback}
+    {active && song.trackId && <Button variant="quiet" disabled={player.sendingFeedback}
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
       {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}

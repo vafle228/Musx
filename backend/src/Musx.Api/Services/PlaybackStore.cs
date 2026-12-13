@@ -74,15 +74,13 @@ public sealed class PlaybackStore
                 Upcoming = queue.Upcoming.Where(entry => !IsYandex(entry)).ToArray()
             },
             Pool = session.Pool.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray(),
-            Alternatives = session.Alternatives.Where(track => !TrackFactory.IsYandex(track.TrackId)).ToArray(),
             Discovery = null
         };
     }
 
     private static bool ContainsYandex(PlaybackSession session) =>
         IsYandex(session.Queue.Current) || IsYandex(session.Queue.Previous) || session.Queue.Upcoming.Any(IsYandex)
-        || session.Pool.Any(track => TrackFactory.IsYandex(track.TrackId))
-        || session.Alternatives.Any(track => TrackFactory.IsYandex(track.TrackId));
+        || session.Pool.Any(track => TrackFactory.IsYandex(track.TrackId));
 
     private static bool IsYandex(Entry? entry) => entry is not null && TrackFactory.IsYandex(entry.Track.TrackId);
 

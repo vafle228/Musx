@@ -1,13 +1,15 @@
-import { useLayoutEffect, useRef } from 'react'
-import { Artwork, Button, WaveButton } from '@musx/design'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Artwork, Button, IconButton, WaveButton } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import { moods, songKey, type Song } from './catalog'
 import { HistoryNotice } from './Library'
 import { useMusic } from './music'
+import { TasteInvitation } from './Taste'
+import type { Taste } from './useTaste'
 import { Track } from './Track'
 import { TrackSearch } from './TrackSearch'
 
-export function Home() {
+export function Home({ taste }: { taste: Taste }) {
   const { player, go } = useMusic()
   const { restart } = player
   const trigger = useRef<HTMLElement | null>(null)
@@ -54,17 +56,9 @@ export function Home() {
         Начать с песни <span aria-hidden="true">→</span>
       </Button>}
     </div>
+    <TasteInvitation taste={taste} />
 
-    <section className="content moods">
-      <h2>Под настроение</h2>
-      <div className="shelf">
-        {moods.map(mood => <button type="button" key={mood.title} onClick={() => start(mood.id)}>
-          <Artwork src={mood.cover} loading="eager" />
-          <strong>{mood.title}</strong>
-          <small>{mood.genre}</small>
-        </button>)}
-      </div>
-    </section>
+    <MoodShelf start={start} />
     {(recent.size > 0 || player.historyStatus.page.state === 'error') && <section className="content recent">
       <div className="heading">
         <h2>Недавно слушали</h2>
@@ -76,6 +70,60 @@ export function Home() {
       </div>
     </section>}
   </div>
+}
+
+function MoodShelf({ start }: { start: (id: string) => void }) {
+  const shelf = useRef<HTMLDivElement>(null)
+  const [previous, setPrevious] = useState(false)
+  const [next, setNext] = useState(false)
+  const [tabStop, setTabStop] = useState(0)
+
+  function step() {
+    const [first, second] = shelf.current!.querySelectorAll('button')
+    return second.offsetLeft - first.offsetLeft
+  }
+
+  function update() {
+    const row = shelf.current!
+    // На дробном масштабе браузер округляет размеры, но не scrollLeft.
+    setPrevious(row.scrollLeft > 1)
+    setNext(row.scrollWidth - row.clientWidth - row.scrollLeft > 1)
+    if (!row.contains(document.activeElement) && row.clientWidth) {
+      setTabStop(Math.max(0, Math.min(moods.length - 1, Math.round(row.scrollLeft / step()))))
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!window.ResizeObserver) return
+    const observer = new ResizeObserver(update)
+    observer.observe(shelf.current!)
+    observer.observe(shelf.current!.firstElementChild!)
+    return () => observer.disconnect()
+  }, [])
+
+  return <section className="content moods" aria-labelledby="moods-title">
+    <div className="heading">
+      <h2 id="moods-title">Под настроение</h2>
+      {(previous || next) && <div className="shelf-arrows">
+        <IconButton icon="left" label="Предыдущие" disabled={!previous} onClick={() => shelf.current!.scrollBy(-2 * step(), 0)} />
+        <IconButton icon="right" label="Следующие" disabled={!next} onClick={() => shelf.current!.scrollBy(2 * step(), 0)} />
+      </div>}
+    </div>
+    <div ref={shelf} className="shelf" onScroll={update}>
+      {moods.map((mood, index) => <button type="button" key={mood.id} onClick={() => start(mood.id)}
+        tabIndex={index === tabStop ? 0 : -1} onFocus={() => setTabStop(index)}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+          event.preventDefault()
+          const target = index + (event.key === 'ArrowRight' ? 1 : -1)
+          shelf.current!.querySelectorAll('button')[target]?.focus()
+        }}>
+        <Artwork src={mood.cover} loading="eager" />
+        <strong>{mood.title}</strong>
+        <small>{mood.genre}</small>
+      </button>)}
+    </div>
+  </section>
 }
 
 export function ChooseFirst() {

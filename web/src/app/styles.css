@@ -11,16 +11,20 @@ main:focus { outline: none; }
   --edge: clamp(26px, 5.28vw, 76px);
   --bottom: max(22px, env(safe-area-inset-bottom));
   --dock-space: 0px;
+  --feedback-space: 0px;
   --nav-space: 0px;
   --gap: clamp(16px, 1.6vw, 24px);
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top);
-  padding-bottom: calc(var(--nav-space) + var(--dock-space) + var(--bottom) + 24px);
+  padding-bottom: calc(var(--nav-space) + var(--dock-space) + var(--feedback-space) + var(--bottom) + 24px);
   min-height: 100dvh;
 }
-.app[data-playing="true"] { --dock-space: 88px; }
+.app[data-playing="true"] { --dock-space: 96px; }
+@media (min-width: 701px) and (max-width: 777px) {
+  .app[data-playing="true"] { --dock-space: 146px; }
+}
 .app :is(button, input) {
-  scroll-margin-block: 12px calc(var(--nav-space) + var(--dock-space) + var(--bottom) + 24px);
+  scroll-margin-block: 12px calc(var(--nav-space) + var(--dock-space) + var(--feedback-space) + var(--bottom) + 24px);
 }
 .content {
   width: min(calc(100% - var(--edge) * 2), var(--mx-content-max));
@@ -129,7 +133,7 @@ main:focus { outline: none; }
 .preparation, .notice:not(:empty) {
   position: fixed;
   z-index: 8;
-  inset: auto 0 calc(var(--nav-space) + var(--dock-space) + var(--bottom) + 6px);
+  inset: auto 0 calc(var(--nav-space) + var(--dock-space) + var(--feedback-space) + var(--bottom) + 6px);
   margin: auto;
   width: fit-content;
   max-width: 90%;

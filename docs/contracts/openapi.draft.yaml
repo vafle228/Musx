@@ -503,15 +503,32 @@ paths:
         '404': { $ref: '#/components/responses/Missing' }
         '409': { $ref: '#/components/responses/QueueConflict' }
 
+  /queue/shuffle:
+    post:
+      tags: [Queue]
+      operationId: ShuffleQueue
+      summary: Перемешать все следующие записи, включая добавленные вручную
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
+      responses:
+        '200':
+          description: Очередь с новым порядком
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+
   /queue/feedback:
     post:
       tags: [Queue]
       operationId: ReduceSimilar
       summary: Применить «Меньше такого» к текущему треку
       description: |
-        Пожелание действует и в будущих волнах без срока давности. Сервер заменяет ближайшую рекомендацию на том же месте.
+        Пожелание действует и в будущих волнах без срока давности. Порядок записей сохраняется.
         Если entryId больше не текущий, сервер возвращает 409 queue_changed.
-        Текущий трек и ручные добавления остаются на месте. Если замена невозможна, сохраняется только пожелание, без replacement.
+        Плеер использует полученную версию для перехода к следующей записи. Если очередь пуста, плеер ставит трек на паузу.
       parameters:
         - { $ref: '#/components/parameters/Revision' }
       requestBody:
@@ -535,8 +552,8 @@ paths:
       operationId: UndoFeedback
       summary: Отменить «Меньше такого»
       description: |
-        Снимает влияние реакции. Пока в текущем воспроизведении замена стоит на прежнем месте, возвращает исходную позицию.
-        После смены трека, удаления или перемещения замены сохраняет новый порядок. При конфликте ревизий сначала перечитайте очередь.
+        Снимает влияние реакции, сохраняет текущий трек и порядок записей.
+        При конфликте ревизий сначала перечитайте очередь.
       parameters:
         - { $ref: '#/components/parameters/FeedbackId' }
         - { $ref: '#/components/parameters/Revision' }
@@ -1510,12 +1527,6 @@ components:
       properties:
         feedbackId: { $ref: '#/components/schemas/Id' }
         queue: { $ref: '#/components/schemas/Queue' }
-        replacement:
-          type: object
-          required: [removed, inserted]
-          properties:
-            removed: { $ref: '#/components/schemas/Entry' }
-            inserted: { $ref: '#/components/schemas/Entry' }
 
     TrackList:
       type: object

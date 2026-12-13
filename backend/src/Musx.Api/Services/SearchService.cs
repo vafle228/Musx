@@ -63,6 +63,11 @@ public sealed class SearchService
     internal async Task<Track> LookupAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken) =>
         catalog.Find(owner, id) ?? await RunAsync(ct => ResolveAsync(owner, id, ct), cancellationToken);
 
+    // Даже если в поле знакомства вставили ссылку, для него запрашиваем только метаданные поиска.
+    internal Task<Track[]> SearchMetadataAsync(
+        PlaybackOwner owner, string query, int limit, CancellationToken cancellationToken) =>
+        RunAsync(ct => catalog.SearchAsync(owner, query, limit, null, null, ct), cancellationToken);
+
     private async Task<Track> ResolveAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
     {
         if (!TrackFactory.IsYandex(id))

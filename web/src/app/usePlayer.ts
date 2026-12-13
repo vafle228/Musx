@@ -3,6 +3,7 @@ import type { SourceName } from '@musx/design'
 import { ApiError, getToken } from './api'
 import { catalog, songKey, trackSong, youtube, type Song } from './catalog'
 import { useHistory } from './history'
+import { useMediaSession } from './useMediaSession'
 import { useCollection } from './useCollection'
 import { usePreload } from './usePreload'
 import { editQueue, readQueue, type Edit, type Feedback, type PlaybackQueue, type QueueEntry } from './queue'
@@ -15,7 +16,9 @@ type Session = {
   queue: Entry[]
   past: Entry[]
   audio?: HTMLAudioElement
-  feedback?: Feedback & { entry: Entry }
+  feedback?: Feedback & { entry: Entry; empty: boolean }
+  repeat?: boolean
+  audible?: boolean
   waveActive?: boolean
   version?: number
   position: number
@@ -64,7 +67,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const library = useCollection(token, notify)
   const { likes, liked, like } = library
   const [sources, setSources] = useState(() => new Map<Song, SourceName>())
-  const [volume, setVolume] = useState(70)
+  const [volume, changeVolume] = useState(70)
+  const lastVolume = useRef(volume)
   const { current, queue, playing, past, audio, position } = session
   const pending = useRef<Transition | null>(null)
   const followUp = useRef(0)
@@ -72,12 +76,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const [restart, setRestart] = useState<{ target: Target; song?: Song }>()
   const [needsTap, setNeedsTap] = useState(false)
   const [sendingFeedback, setSendingFeedback] = useState(false)
+  const savingFeedback = useRef<'advance' | 'pause' | 'undo' | 'superseded' | null>(null)
   const [feedbackHidden, setFeedbackHidden] = useState(false)
   const lifetime = useRef(new AbortController())
   const operations = useRef(Promise.resolve())
   const revision = useRef<number | undefined>(undefined)
   const likedTrackIds = token ? [] : likes.flatMap(item => item.trackId ?? []).slice(0, 100)
-  const duration = audio && Number.isFinite(audio.duration) ? Math.ceil(audio.duration) : current?.song.seconds
+  const duration = audio && Number.isFinite(audio.duration) ? audio.duration : current?.song.seconds
   const preload = usePreload(audio, playing, position, duration ?? 0, queue, likedTrackIds,
     !!pending.current, (session.earlySkips ?? 0) >= 2)
 
@@ -90,6 +95,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }, [])
 
   function cancel() {
+    if (savingFeedback.current) savingFeedback.current = 'superseded'
     followUp.current = 0
     pending.current?.controller.abort()
     pending.current = null
@@ -109,7 +115,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   function update(snapshot: PlaybackQueue, feedback?: Feedback | null) {
     revision.current = snapshot.revision
-    const nextFeedback = feedback && current ? { ...feedback, entry: current } : undefined
+    const nextFeedback = feedback && current ? { ...feedback, entry: current, empty: !snapshot.upcoming.length } : undefined
     if (nextFeedback) setFeedbackHidden(false)
     setSession(s => {
       // За время запроса слушатель мог открыть демоальбом без звука.
@@ -118,6 +124,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       return {
         ...s, ...order(snapshot), waveActive: active && snapshot.waveActive,
         feedback: feedback === undefined ? s.feedback : nextFeedback,
+        repeat: feedback ? false : s.repeat,
       }
     })
   }
@@ -144,19 +151,47 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
+  function advancingAfterFeedback() {
+    return savingFeedback.current === 'advance' || savingFeedback.current === 'pause'
+  }
+
+  function finishFeedback() {
+    const action = savingFeedback.current
+    savingFeedback.current = null
+    setSendingFeedback(false)
+    return action
+  }
+
   function change(edit: Edit, success?: string) {
     const isFeedback = edit.path.startsWith('feedback')
-    if (isFeedback) setSendingFeedback(true)
+    if (isFeedback) {
+      if (savingFeedback.current) return
+      savingFeedback.current = edit.path === 'feedback' ? 'advance' : 'undo'
+      setSendingFeedback(true)
+      if (!pending.current) setRequest(undefined)
+    }
     run(async (token, signal) => {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
       const version = revision.current ?? (await readQueue(timeout, token)).revision
       const { queue, feedback } = await editQueue(edit, version, timeout, token)
+      if (signal.aborted) return
       update(queue, feedback)
       if (success) notify?.(success)
-      if (isFeedback) setSendingFeedback(false)
+      if (!isFeedback) return
+      const action = finishFeedback()
+      if (feedback && action !== 'superseded' && !pending.current) {
+        const next = queue.upcoming[0]
+        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback', 1,
+          { queue, paused: action === 'pause' })
+        else {
+          audio?.pause()
+          setSession(s => ({ ...s, playing: false }))
+        }
+      }
     }, error => {
-      if (isFeedback) setSendingFeedback(false)
-      notify?.(error)
+      if (!isFeedback) return notify?.(error)
+      if (finishFeedback() === 'superseded') return notify?.(error)
+      if (!pending.current) setRequest({ song: current?.song, failure: { message: error, retry: () => change(edit) } })
     })
   }
 
@@ -185,7 +220,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
-  function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart', steps?: number) {
+  function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart' | 'feedback',
+    steps?: number, rated?: { queue: PlaybackQueue; paused: boolean }) {
     const checkRestart = target.type === 'wave' && intent !== 'restart'
     if (checkRestart && current) return setRestart({ target, song })
     cancel()
@@ -196,7 +232,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const onCommit = () => { command.committing = true }
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
     const skippedEntryId = intent === 'skip' && audio && history.earlySkip(audio) ? current?.id : undefined
-    const prepared = id && session.version !== undefined ? preload.take(id, session.version, controller.signal) : undefined
+    const version = rated?.queue.revision ?? session.version
+    const prepared = id && version !== undefined ? preload.take(id, version, controller.signal) : undefined
     if (prepared) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
       window.setTimeout(() => {
@@ -217,8 +254,14 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         }
         command.committing = false
         signal.throwIfAborted()
-        const snapshot = await readQueue(signal, token)
+        // Пока сохранялась оценка, следующая правка могла успеть изменить версию.
+        const snapshot = rated && !prepared && rated.queue.revision === revision.current
+          ? rated.queue : await readQueue(signal, token)
         if (controller.signal.aborted) return
+        // После оценки нельзя сдвигать очередь второй раз вслед за другим устройством.
+        if (intent === 'feedback' && (snapshot.current?.entryId !== current?.id
+          || target.type !== 'entry' || snapshot.upcoming[0]?.entryId !== target.entryId))
+          throw new ApiError('Очередь изменилась', 409, 'queue_changed')
         if (intent === 'advance' && !snapshot.upcoming.length) {
           pending.current = null
           setRequest(undefined)
@@ -267,10 +310,11 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       setRequest(undefined)
       setNeedsTap(false)
       setSession(s => ({
-        ...order(queue), current: next, audio, playing: false, startPaused: command.pause,
+        ...order(queue), current: next, audio, playing: false, startPaused: command.pause ?? rated?.paused,
         earlySkips: skippedEntryId || (command.continuation && s.earlySkips)
           ? (s.earlySkips ?? 0) + (command.steps ?? 1) : 0,
         position: target.type === 'current' ? s.position : 0,
+        repeat: next.id === s.current?.id && s.repeat,
         feedback: s.feedback,
       }))
       library.updateMetadata(next.song)
@@ -283,8 +327,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   const ended = useEffectEvent((element?: HTMLAudioElement) => {
     if (element !== audio) return
+    if (session.repeat && !pending.current && !advancingAfterFeedback()) {
+      setSession(s => ({ ...s, position: 0 }))
+      if (element) {
+        element.currentTime = 0
+        resume(element)
+      } else if (current) history.demo(current)
+      return
+    }
     setSession(s => s.audio !== element ? s : { ...s, position: s.current!.song.seconds, playing: false })
-    if (pending.current) return
+    if (pending.current || advancingAfterFeedback()) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
     else refreshQueue('advance')
@@ -303,6 +355,11 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       if (error.name === 'NotAllowedError') setNeedsTap(true)
       else if (error.name !== 'AbortError') failed(element)
     })
+  }
+
+  function setVolume(level: number) {
+    if (level) lastVolume.current = level
+    changeVolume(level)
   }
 
   useEffect(() => {
@@ -329,7 +386,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     audio.onplaying = () => {
       play.playing(audio)
       setNeedsTap(false)
-      setPlaying(true)
+      setSession(s => s.audio === audio ? { ...s, playing: true, audible: true } : s)
     }
     audio.onpause = () => {
       play.pause(audio)
@@ -451,6 +508,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function skip(index?: number, ended = false) {
+    if (advancingAfterFeedback()) return
     const next = queue[index ?? 0]
     if (!next) return
     if (next.song.trackId) {
@@ -468,10 +526,25 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function previous() {
+    if (advancingAfterFeedback()) return
     const last = past.at(-1)
     if (!last || !current) return
     if (last.song.trackId) return switchTo({ type: 'previous' }, last.song)
     demo(last, s => ({ queue: [current, ...s.queue], past: s.past.slice(0, -1) }))
+  }
+
+  function shuffle() {
+    if (queue.length < 2 || savingFeedback.current || pending.current) return
+    if (current?.song.trackId) return change({ method: 'POST', path: 'shuffle' }, 'Очередь перемешана')
+    const shuffled = [...queue]
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const index = Math.floor(Math.random() * (i + 1))
+      const item = shuffled[i]
+      shuffled[i] = shuffled[index]
+      shuffled[index] = item
+    }
+    if (shuffled.every((item, index) => item === queue[index])) shuffled.reverse()
+    setSession(s => ({ ...s, queue: shuffled }))
   }
 
   function move(from: number, to: number) {
@@ -509,7 +582,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function lessLikeThis() {
-    if (!current || sendingFeedback) return
+    if (!current?.song.trackId || sendingFeedback || pending.current) return
     if (feedbackForCurrent) return undoFeedback()
     change({ method: 'POST', path: 'feedback', body: { entryId: current.id, action: 'less_like_this' } })
   }
@@ -517,6 +590,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function toggle() {
     if (!audio) return setSession(s => ({ ...s, playing: !s.playing,
       position: s.position === s.current?.song.seconds ? 0 : s.position }))
+    if (advancingAfterFeedback()) savingFeedback.current = audio.paused ? 'advance' : 'pause'
     if (pending.current?.committing) {
       if (!audio.paused) return dismiss()
       pending.current.pause = false
@@ -526,6 +600,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     else audio.pause()
   }
 
+  function seek(position: number) {
+    if (!Number.isFinite(position) || !duration) return
+    position = Math.max(0, Math.min(position, duration))
+    if (audio) {
+      history.beforeSeek(audio)
+      audio.currentTime = position
+    }
+    setSession(s => ({ ...s, position }))
+  }
+
   const controls = {
     playing,
     onToggle: toggle,
@@ -533,7 +617,19 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     onNext: queue.length ? () => skip() : null,
   }
 
+  useMediaSession(session.audible ? current?.song : undefined, audio, playing, position, duration ?? 0, {
+    play: () => { if (audio?.paused) toggle() },
+    pause: () => {
+      if (advancingAfterFeedback()) savingFeedback.current = 'pause'
+      if (pending.current) dismiss()
+      audio?.pause()
+    },
+    next: controls.onNext, previous: controls.onPrevious, seek,
+  })
+
   return { ...session, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
+    seek, shuffle, toggleMute: () => setVolume(volume ? 0 : lastVolume.current),
+    repeat: !!session.repeat, toggleRepeat: () => setSession(s => ({ ...s, repeat: !s.repeat })),
     startWave, startDemo, enqueue, play, skip, move, remove, request, cancel: dismiss, needsTap,
     lessLikeThis, undoFeedback, feedbackForCurrent, sendingFeedback,
     feedbackNotice: feedbackHidden ? undefined : session.feedback,
@@ -551,13 +647,6 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         history.pause(audio)
       }
       return history.status.retry()
-    },
-    seek(position: number) {
-      if (audio) {
-        history.beforeSeek(audio)
-        audio.currentTime = position
-      }
-      setSession(s => ({ ...s, position }))
     },
   }
 }

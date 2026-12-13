@@ -137,7 +137,39 @@ public sealed class WaveQueueTests : PlaybackFixture
     }
 
     [Test]
-    public async Task ReduceSimilar_ReplacesOnlyNearestRecommendation_AfterManualEntry()
+    public async Task Shuffle_PreservesAllEntriesAndCurrentTrack_WhenManualEntriesRepeat()
+    {
+        var wave = await PlayAsync(new Target("wave"), 0);
+        var next = await PlayAsync(new Target("entry", EntryId: wave.Upcoming[0].EntryId), wave.Revision);
+        var manual = await EnqueueAsync(next.Revision, VideoId);
+        var original = await EnqueueAsync(manual.Revision, VideoId);
+
+        using var response = await Client.PostAsync($"/queue/shuffle?revision={original.Revision}", null);
+        var shuffled = await ReadQueueAsync(response);
+
+        shuffled.Current.Should().BeEquivalentTo(original.Current);
+        shuffled.Previous.Should().BeEquivalentTo(original.Previous);
+        shuffled.Revision.Should().Be(original.Revision + 1);
+        shuffled.Upcoming.Should().BeEquivalentTo(original.Upcoming);
+        shuffled.Upcoming.Select(entry => entry.EntryId).Should().NotEqual(original.Upcoming.Select(entry => entry.EntryId));
+        shuffled.Upcoming.Count(entry => entry.Origin == "manual").Should().Be(2);
+    }
+
+    [Test]
+    public async Task Shuffle_RejectsStaleRevision_AfterAnotherDeviceEditedQueue()
+    {
+        var wave = await PlayAsync(new Target("wave"), 0);
+        var changed = await EnqueueAsync(wave.Revision, VideoId);
+
+        using var stale = await Client.PostAsync($"/queue/shuffle?revision={wave.Revision}", null);
+
+        await AssertProblemAsync(stale, HttpStatusCode.Conflict, "queue_changed");
+        var actual = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        actual.Should().BeEquivalentTo(changed, options => options.WithStrictOrdering());
+    }
+
+    [Test]
+    public async Task ReduceSimilar_PreservesUpcomingTracks_UntilPlayerConfirmsTransition()
     {
         // Arrange
         var queued = await EnqueueAsync(0, VideoId);
@@ -147,37 +179,30 @@ public sealed class WaveQueueTests : PlaybackFixture
         var feedback = await ReduceAsync(wave);
 
         // Assert
-        var replacement = feedback.Replacement!;
-        replacement.Removed.EntryId.Should().Be(wave.Upcoming[1].EntryId);
-        replacement.Inserted.Origin.Should().Be("wave");
-        replacement.Inserted.Track.TrackId.Should().NotBe(replacement.Removed.Track.TrackId);
         feedback.Queue.Current!.EntryId.Should().Be(wave.Current!.EntryId);
-        feedback.Queue.Upcoming.Select(e => e.EntryId).Should().Equal(
-            wave.Upcoming.Select((e, index) => index == 1 ? replacement.Inserted.EntryId : e.EntryId));
+        feedback.Queue.Upcoming.Should().BeEquivalentTo(wave.Upcoming, options => options.WithStrictOrdering());
     }
 
     [Test]
-    public async Task UndoFeedback_RestoresOriginalRecommendation_WhenReplacementWasNotMoved()
+    public async Task UndoFeedback_PreservesNewTrack_AfterPlaybackContinues()
+    {
+        var wave = await PlayAsync(new Target("wave"), 0);
+        var feedback = await ReduceAsync(wave);
+        var next = await PlayAsync(new Target("entry", EntryId: wave.Upcoming[0].EntryId), feedback.Queue.Revision);
+
+        var restored = await UndoAsync(feedback.FeedbackId, next.Revision);
+
+        restored.Current.Should().BeEquivalentTo(next.Current);
+        restored.Upcoming.Should().BeEquivalentTo(next.Upcoming, options => options.WithStrictOrdering());
+    }
+
+    [Test]
+    public async Task UndoFeedback_PreservesNewOrder_WhenUpcomingEntryWasMoved()
     {
         // Arrange
         var wave = await PlayAsync(new Target("wave"), 0);
         var feedback = await ReduceAsync(wave);
-
-        // Act
-        var restored = await UndoAsync(feedback.FeedbackId, feedback.Queue.Revision);
-
-        // Assert
-        restored.Revision.Should().Be(wave.Revision + 2);
-        restored.Upcoming.Should().BeEquivalentTo(wave.Upcoming, options => options.WithStrictOrdering());
-    }
-
-    [Test]
-    public async Task UndoFeedback_PreservesNewOrder_WhenReplacementWasMoved()
-    {
-        // Arrange
-        var wave = await PlayAsync(new Target("wave"), 0);
-        var feedback = await ReduceAsync(wave);
-        var inserted = feedback.Replacement!.Inserted;
+        var inserted = wave.Upcoming[0];
         using var move = await Client.PatchAsJsonAsync(
             $"/queue/entries/{inserted.EntryId}?revision={feedback.Queue.Revision}", new MoveRequest(null));
         var moved = await ReadQueueAsync(move);
@@ -239,7 +264,7 @@ public sealed class WaveQueueTests : PlaybackFixture
     }
 
     [Test]
-    public async Task ActivateEntry_ReturnsConflictEvenWithFreshRevision_WhenFeedbackReplacedPreparedEntry()
+    public async Task ActivateEntry_ReturnsConflictEvenWithFreshRevision_WhenFeedbackChangedPreparationRevision()
     {
         // Arrange
         var wave = await PlayAsync(new Target("wave"), 0);
@@ -369,19 +394,19 @@ public sealed class WaveQueueTests : PlaybackFixture
     }
 
     [Test]
-    public async Task PlayEntry_OmitsRemovedAndReplacedTracks_WhenRefilling()
+    public async Task PlayEntry_OmitsRemovedAndDislikedTracks_WhenRefilling()
     {
         var queue = await PlayAsync(new Target("wave", VideoId), 0);
         var removed = queue.Upcoming[0];
         using var response = await Client.DeleteAsync($"/queue/entries/{removed.EntryId}?revision={queue.Revision}");
         var feedback = await ReduceAsync(await ReadQueueAsync(response));
-        var replaced = feedback.Replacement!.Removed;
+        var disliked = feedback.Queue.Current!;
 
         var next = await PlayAsync(new Target("entry", EntryId: feedback.Queue.Upcoming[0].EntryId), feedback.Queue.Revision);
 
         next.Upcoming.Should().HaveCount(5);
         next.Upcoming.Should().NotContain(item => item.Track.TrackId == removed.Track.TrackId
-            || item.Track.TrackId == replaced.Track.TrackId);
+            || item.Track.TrackId == disliked.Track.TrackId);
     }
 
     private async Task<Preparation> PrepareTargetAsync(Target target, string? sourceId = null)

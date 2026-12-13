@@ -20,6 +20,10 @@ export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
       currentTime: { writable: true, value: 0 },
     })
     HTMLMediaElement.prototype.load = function () { this.dispatchEvent(new Event('canplay')) }
+    HTMLMediaElement.prototype.pause = function () {
+      Object.assign(this, { paused: true })
+      this.dispatchEvent(new Event('pause'))
+    }
     HTMLMediaElement.prototype.play = async function () {
       Object.assign(this, { paused: false })
       this.dispatchEvent(new Event('play'))
@@ -49,12 +53,10 @@ export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: snapshot() })
     revision++
-    if (req.url().includes('/feedback')) {
-      const [removed, inserted] = [entries[1], entries[5]]
-      upcoming[0] = req.method() === 'POST' ? inserted : removed
-      if (req.method() === 'POST') return route.fulfill({
-        status: 201, json: { queue: snapshot(), feedbackId: 'undo', replacement: { removed, inserted } },
-      })
+    if (req.url().includes('/feedback') && req.method() === 'POST') {
+      return route.fulfill({ status: 201, json: { queue: snapshot(), feedbackId: 'undo' } })
+    } else if (req.url().includes('/shuffle')) {
+      upcoming.reverse()
     } else if (req.method() === 'PUT' && req.url().includes('/current')) {
       const { preparationId, advanceCount } = req.postDataJSON()
       const prepared = preparations.get(preparationId)!

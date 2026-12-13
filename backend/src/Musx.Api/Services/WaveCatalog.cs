@@ -174,6 +174,15 @@ public sealed class WaveCatalog
     internal async Task<Track[]> DiscoverAsync(
         PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
     {
+        var tracks = await DiscoverMetadataAsync(owner, moodId, seed, cancellationToken);
+        Remember(owner, tracks);
+
+        return tracks;
+    }
+
+    internal async Task<Track[]> DiscoverMetadataAsync(
+        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
+    {
         if (moodId is not null && !Moods.ContainsKey(moodId))
             throw new ApiException(ApiErrors.InvalidRequest);
 
@@ -188,10 +197,8 @@ public sealed class WaveCatalog
             var seedId = moodId is null ? seed?.TrackId : null;
             var query = moodId is not null ? Moods[moodId] : seed?.Artist ?? "";
             var results = await SearchAsync(owner, query, RadioLimit, null, seedId, timeout.Token);
-            var music = results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix).ToArray();
-            Remember(owner, music);
 
-            return music;
+            return results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix).ToArray();
         }
         catch (Exception exception) when (exception is YouTubeException or YandexMusicException)
         {

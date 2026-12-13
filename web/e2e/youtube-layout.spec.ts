@@ -3,25 +3,24 @@ import { mockYouTube } from './youtube-mock'
 
 test.beforeEach(async ({ page }) => { await mockYouTube(page) })
 
-test('волна на телефоне и компьютере — отмена замены и перезапуск под настроение', async ({ page }) => {
+test('волна на телефоне и компьютере — переход, отмена и перезапуск под настроение', async ({ page }) => {
   const click = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
   await click('Моя волна')
   await click('Своя волна')
   await click(/Открыть плеер/)
-  await click('Очередь')
-  const first = page.locator('.queue-row').first()
-  for (const width of [320, 390, 1440]) {
+  const current = page.locator('.details h1')
+  for (const [index, width] of [320, 390, 1440].entries()) {
     await page.setViewportSize({ width, height: width === 320 ? 640 : 844 })
-    await expect(first).toContainText('Undress Rehearsal 1')
+    await expect(current).toContainText('Undress Rehearsal ' + index)
     await click('Меньше такого')
-    await expect(first).toHaveAttribute('data-replacement', 'true')
-    await expect(first).toContainText('Undress Rehearsal 5')
+    await expect(current).toContainText('Undress Rehearsal ' + (index + 1))
+    await expect(page.locator('.wave-feedback')).toContainText('Undress Rehearsal ' + index)
     await expect(page.getByRole('button', { name: 'Отменить' })).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
     await click('Отменить')
-    await expect(first).toContainText('Undress Rehearsal 1')
+    await expect(page.locator('.wave-feedback')).toHaveCount(0)
+    await expect(current).toContainText('Undress Rehearsal ' + (index + 1))
   }
-  await click('К плееру')
   await click(/Свернуть плеер/)
   await click(/Для фокуса/)
   await click('Запустить волну')
@@ -77,10 +76,8 @@ test('после перехода длинное название не выте�
   await click(/Открыть плеер/)
   await click('Очередь')
   await click('Меньше такого')
-  const replacement = page.locator('.queue-row').first()
-  await expect(replacement).toContainText('Undress Rehearsal 5')
-  await replacement.locator('.mx-track-hit').click()
-  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 5')
+  await expect(page.locator('.queue-row').first()).toContainText('Undress Rehearsal 2')
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 1')
   await click('К плееру')
   const feedback = page.locator('.wave-feedback')
   await expect(feedback).toContainText('Меньше такого')
@@ -101,7 +98,7 @@ test('после перехода длинное название не выте�
     response.url().includes('/api/queue/feedback/undo') && response.request().method() === 'DELETE')
   await click('Отменить «Меньше такого»')
   expect((await undo).ok()).toBe(true)
-  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 5')
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 1')
 })
 
 test('обложка 1:1 в плеере, запасная картинка при ошибке и заглушке YouTube', async ({ page }) => {

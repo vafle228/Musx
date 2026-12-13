@@ -15,7 +15,6 @@ internal sealed record PlaybackSession
     public Track[] Scrolled { get; init; } = [];
     public Track[] Pool { get; init; } = [];
     public WaveDiscovery? Discovery { get; init; }
-    public Track[] Alternatives { get; init; } = [];
     public WaveFeedback[] GuestFeedback { get; init; } = [];
     public Track[] Omitted { get; init; } = [];
     public string? MoodId { get; init; }

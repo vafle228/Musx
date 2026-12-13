@@ -58,6 +58,8 @@ public static class ServiceCollectionExtensions
             .AddPlayback(configuration)
             .AddScoped<HistoryService>()
             .AddScoped<CollectionService>()
+            .AddScoped<TasteCatalog>()
+            .AddScoped<TasteService>()
             .AddSearch()
             .AddProviders(configuration);
     }
