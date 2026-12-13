@@ -17,6 +17,7 @@ function ifSupported(action: () => void) {
 export function useMediaSession(song: Song | undefined, audio: HTMLAudioElement | undefined,
   playing: boolean, position: number, duration: number, controls: MediaControls) {
   const session = navigator.mediaSession
+  const active = !!audio
   const handle = useEffectEvent(({ action, seekTime, seekOffset = 10 }: MediaSessionActionDetails) => {
     if (!audio) return
     switch (action) {
@@ -33,27 +34,34 @@ export function useMediaSession(song: Song | undefined, audio: HTMLAudioElement 
   })
 
   useEffect(() => {
+    // После паузы во время переключения новый трек ещё не звучал, но команда play уже нужна.
+    if (!session || !active) return
+    const actions: MediaSessionAction[] =
+      ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto', 'seekbackward', 'seekforward']
+    for (const action of actions) ifSupported(() => session.setActionHandler(action, event => handle(event)))
+    return () => {
+      for (const action of actions) ifSupported(() => session.setActionHandler(action, null))
+      ifSupported(() => { session.playbackState = 'none' })
+    }
+  }, [session, active])
+
+  useEffect(() => {
     if (!session || !song) return
     ifSupported(() => {
       session.metadata = new MediaMetadata({
         title: song.title, artist: song.artist, album: song.album, artwork: [{ src: song.cover }],
       })
     })
-    const actions: MediaSessionAction[] =
-      ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto', 'seekbackward', 'seekforward']
-    for (const action of actions) ifSupported(() => session.setActionHandler(action, event => handle(event)))
     return () => {
-      for (const action of actions) ifSupported(() => session.setActionHandler(action, null))
       ifSupported(() => { session.metadata = null })
-      ifSupported(() => { session.playbackState = 'none' })
       ifSupported(() => session.setPositionState())
     }
   }, [session, song])
 
   useEffect(() => {
-    if (!session || !song) return
+    if (!session || !active) return
     ifSupported(() => { session.playbackState = playing ? 'playing' : 'paused' })
-  }, [session, song, playing])
+  }, [session, active, playing])
 
   useEffect(() => {
     if (!session || !song) return

@@ -174,6 +174,18 @@ public sealed class WaveProfileTests
     }
 
     [Test]
+    public void TasteScore_PreservesArtistPreference_WhenTheExampleSongIsAlreadyLiked()
+    {
+        var liked = Song("liked", "Mira");
+        WaveTaste[] taste = [new(liked, true, ArtistOnly: true)];
+
+        var profile = new WaveProfile([], [], [liked.TrackId], [], Now, [liked], taste);
+
+        profile.TasteScore(Song("other", "Mira - Topic")).Should().BePositive();
+        profile.SeedPreference(liked).Should().Be(3);
+    }
+
+    [Test]
     public void TasteScore_FadesWithoutAddingFamiliarSongs_WhenListeningHistoryGrows()
     {
         WaveTaste[] taste = [new(Song("seed", "Mira"), true, ArtistOnly: true)];

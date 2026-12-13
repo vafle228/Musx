@@ -25,7 +25,7 @@ public sealed class TasteService
     {
         var row = await database.TastePreferences.FindAsync([userId], cancellationToken);
 
-        return TasteFactory.Create(row ?? new TastePreference { UserId = userId });
+        return VisibleState(TasteFactory.Create(row ?? new TastePreference { UserId = userId }));
     }
 
     public async Task<TasteState> ChangeAsync(Guid userId, TasteChange change, CancellationToken cancellationToken)
@@ -56,7 +56,7 @@ public sealed class TasteService
             throw new ApiException(ApiErrors.TasteChanged, exception);
         }
 
-        return updated;
+        return VisibleState(updated);
     }
 
     private async Task<TasteState> ApplyAsync(
@@ -81,26 +81,43 @@ public sealed class TasteService
                 draft = draft with { Step = "examples", Current = null };
                 break;
             case "cards" when draft.Examples.Length > 0:
-                draft = draft with { Step = "cards", Current = draft.Current
-                    ?? await catalog.NextAsync(userId, draft, cancellationToken) };
+                draft = draft with { Step = "cards" };
                 break;
             case "answer" when draft.Current is not null && change.Answer is "like" or "less_similar" or "unknown":
                 var answer = new TasteAnswer(draft.Current, change.Answer);
-                draft = draft with { Answers = [.. draft.Answers, answer] };
-                draft = draft with { Current = await catalog.NextAsync(userId, draft, cancellationToken) };
+                draft = draft with { Current = null, Answers = [.. draft.Answers, answer] };
                 break;
-            case "undo" when draft.Step == "cards" && draft.Answers.Length > 0:
-                draft = draft with { Current = draft.Answers[^1].Track, Answers = draft.Answers[..^1] };
+            case "undo" when draft.Step == "cards" && VisibleDraft(draft).Answers.LastOrDefault() is { } last:
+                draft = draft with { Current = last.Track, Answers = draft.Answers.Except([last]).ToArray() };
                 break;
             case "finish" when draft.Examples.Length > 0:
-                var answers = draft.Answers.Where(item => item.Answer != "unknown").ToArray();
+                var answers = VisibleDraft(draft).Answers.Where(item => item.Answer != "unknown").ToArray();
                 var confirmed = new TasteSelection("examples", draft.Examples, null, answers);
                 return state with { Status = "completed", Confirmed = confirmed, Draft = null };
             default:
                 throw new ApiException(ApiErrors.InvalidRequest);
         }
 
+        if (draft.Step == "cards" && draft.Current is null)
+            draft = draft with { Current = await catalog.NextAsync(userId, VisibleDraft(draft), cancellationToken) };
+
         return state with { Draft = draft };
+    }
+
+    private static TasteState VisibleState(TasteState state) =>
+        state.Draft is null ? state : state with { Draft = VisibleDraft(state.Draft) };
+
+    private static TasteSelection VisibleDraft(TasteSelection draft)
+    {
+        // До «Готово» лишь скрываем ответы на выбранные треки. Снятие примера возвращает ответ на своё место.
+        var songs = draft.Examples.Where(item => item.Kind == "track")
+            .Select(item => TrackFactory.Candidate(item.Track)).ToArray();
+        if (songs.Length == 0 || draft.Answers.Length == 0)
+            return draft;
+
+        var answers = draft.Answers.Where(item => !songs.Any(TrackFactory.Candidate(item.Track).SameRecording));
+
+        return draft with { Answers = answers.ToArray() };
     }
 
     private TasteSelection Toggle(Guid userId, TasteSelection draft, string kind, string trackId)
@@ -121,17 +138,8 @@ public sealed class TasteService
                 TrackFactory.Candidate(item.Track).ArtistKey, candidate.ArtistKey, StringComparison.OrdinalIgnoreCase)))
                 throw new ApiException(ApiErrors.InvalidRequest);
         }
-        else
-        {
-            if (examples.Any(item => item.Kind == "track" && candidate.SameRecording(TrackFactory.Candidate(item.Track))))
-                throw new ApiException(ApiErrors.InvalidRequest);
-
-            // При редактировании явно выбранный пример заменяет прежний ответ на эту песню.
-            draft = draft with
-            {
-                Answers = draft.Answers.Where(item => !candidate.SameRecording(TrackFactory.Candidate(item.Track))).ToArray()
-            };
-        }
+        else if (examples.Any(item => item.Kind == "track" && candidate.SameRecording(TrackFactory.Candidate(item.Track))))
+            throw new ApiException(ApiErrors.InvalidRequest);
 
         return draft with { Examples = [.. examples, new TasteExample(kind, track)] };
     }

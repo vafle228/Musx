@@ -79,6 +79,38 @@ public sealed class TasteControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task Toggle_UsesTheDisplayedStarter_WhenPlaybackSearchClassifiesItAsUncertain()
+    {
+        await RegisterAsync();
+        var page = await SearchAsync("");
+        Search.Results = [Song(VideoId, "Other title", "Another channel") with { Kind = TrackKinds.Uncertain }];
+        using var search = await Client.PostAsJsonAsync("/search", new { query = "music" });
+        search.EnsureSuccessStatusCode();
+
+        var state = await ToggleAsync(0, VideoId);
+
+        var example = state.Draft!.Examples.Single();
+        example.Track.Should().BeEquivalentTo(page.Items.Single(item => item.TrackId == VideoId));
+    }
+
+    [Test]
+    public async Task Toggle_UsesTheListenersOwnSearch_WhenTwoAccountsSeeDifferentMetadata()
+    {
+        var first = await RegisterAsync();
+        const string TrackId = "exampleid01";
+        Search.Results = [Song(TrackId, "First", "Mira")];
+        await SearchAsync("Mira");
+        await RegisterAsync();
+        Search.Results = [Song(TrackId, "Second", "Other")];
+        await SearchAsync("Other");
+        Authenticate(first.AccessToken);
+
+        var state = await ToggleAsync(0, TrackId, "artist");
+
+        state.Draft!.Examples.Single().Track.Artist.Should().Be("Mira");
+    }
+
+    [Test]
     public async Task Toggle_RequiresRemovingASelection_BeforeChoosingAThird()
     {
         await RegisterAsync();
@@ -156,6 +188,27 @@ public sealed class TasteControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task Cards_DemotesDeclinedArtistsUntilUndo_WhenOtherArtistsAreAvailable()
+    {
+        await RegisterAsync();
+        Search.Results =
+        [
+            Song("exampleid01", "A", "dayblo"), Song("exampleid02", "B", "Dayblo - Topic"),
+            Song("exampleid03", "C", "Mira")
+        ];
+        await ToggleAsync(0, FavoriteId);
+        var first = await ChangeAsync(1, "cards");
+
+        var declined = await AnswerAsync(2, "less_similar");
+        await ChangeAsync(3, "undo");
+        var neutral = await AnswerAsync(4, "unknown");
+
+        first.Draft!.Current!.TrackId.Should().Be("exampleid01");
+        declined.Draft!.Current!.TrackId.Should().Be("exampleid03");
+        neutral.Draft!.Current!.TrackId.Should().Be("exampleid02");
+    }
+
+    [Test]
     public async Task Cards_StopsWithoutRepeats_WhenDiscoveryRunsOut()
     {
         await RegisterAsync();
@@ -223,6 +276,45 @@ public sealed class TasteControllerTests : AccountFixture
         (await Client.GetFromJsonAsync<CollectionSnapshot>("/collection"))!.Likes
             .Should().ContainSingle().Which.TrackId.Should().Be(VideoId);
         Resolver.RequestCount.Should().Be(requests);
+    }
+
+    [Test]
+    public async Task Finish_PreservesTheAnswer_WhenATemporaryExampleIsRemovedDuringEditing()
+    {
+        await RegisterAsync();
+        Search.Results = [Song("exampleid01", "A", "Mira")];
+        await SearchAsync("Mira");
+        await ToggleAsync(0, FavoriteId);
+        await ChangeAsync(1, "cards");
+        await AnswerAsync(2, "less_similar");
+        var saved = await ChangeAsync(3, "finish");
+
+        await ToggleAsync(4, "exampleid01");
+        var cards = await ChangeAsync(5, "cards");
+        await ChangeAsync(6, "examples");
+        await ToggleAsync(7, "exampleid01");
+        var edited = await ChangeAsync(8, "finish");
+
+        cards.Draft!.Answers.Should().BeEmpty();
+        edited.Confirmed.Should().BeEquivalentTo(saved.Confirmed);
+    }
+
+    [Test]
+    public async Task Finish_ReplacesTheAnswer_WhenTheSongRemainsAnExample()
+    {
+        await RegisterAsync();
+        Search.Results = [Song("exampleid01", "A", "Mira")];
+        await SearchAsync("Mira");
+        await ToggleAsync(0, FavoriteId);
+        await ChangeAsync(1, "cards");
+        await AnswerAsync(2, "less_similar");
+        await ChangeAsync(3, "examples");
+
+        await ToggleAsync(4, "exampleid01");
+        var saved = await ChangeAsync(5, "finish");
+
+        saved.Confirmed!.Answers.Should().BeEmpty();
+        saved.Confirmed.Examples.Select(item => item.Track.TrackId).Should().Equal(FavoriteId, "exampleid01");
     }
 
     [Test]

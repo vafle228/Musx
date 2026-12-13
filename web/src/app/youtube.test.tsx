@@ -692,6 +692,71 @@ test('«Меньше такого» переходит один раз к руч
   expect(players).toHaveLength(2)
 })
 
+test.each(['пауза', 'продолжение', 'конец'])('во время сохранения оценки учитывается последнее действие — %s', async action => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.lessLikeThis())
+  if (action === 'конец') fireEvent.ended(players[0])
+  else act(() => result.current.controls.onToggle())
+  if (action === 'продолжение') act(() => result.current.controls.onToggle())
+  await act(async () => finish())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+
+  expect(result.current.feedback?.entry.id).toBe('wave-0')
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(result.current.playing).toBe(action !== 'пауза')
+  expect(players[1].play).toHaveBeenCalledTimes(action === 'пауза' ? 0 : 1)
+})
+
+test.each([true, false])('ответ на оценку не прерывает выбранный демоальбом (есть следующая запись — %s)', async wave => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => wave ? result.current.startWave() : result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.lessLikeThis())
+  act(() => result.current.startDemo(catalog[1]))
+  await act(async () => finish())
+
+  expect(result.current.current?.song).toBe(catalog[1])
+  expect(result.current.playing).toBe(true)
+  expect(result.current.request).toBeUndefined()
+  expect(players).toHaveLength(1)
+})
+
+test('после оценки переход учитывает удаление из хвоста во время запроса', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.lessLikeThis())
+  act(() => result.current.remove(result.current.queue.at(-1)!))
+  await act(async () => finish())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+
+  expect(result.current.request).toBeUndefined()
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(result.current.queue.map(entry => entry.id)).toEqual(['wave-2', 'wave-3', 'wave-4'])
+})
+
+test('после оценки конфликт готового буфера не сдвигает очередь повторно за другим устройством', async () => {
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const finish = delayNextResponse()
+  await act(async () => result.current.lessLikeThis())
+  server.current = server.upcoming.shift()
+  server.revision++
+  const before = calls.length
+  await act(async () => finish())
+
+  expect(result.current.feedback?.entry.id).toBe('wave-0')
+  expect(result.current.request?.failure?.message).toBe('Очередь изменилась')
+  expect(result.current.queue[0].id).toBe('wave-2')
+  expect(calls.slice(before).filter(call => call.startsWith('PUT'))).toHaveLength(1)
+  expect(players[1].play).not.toHaveBeenCalled()
+})
+
 test('последняя оценка ставит на паузу и сохраняет позицию даже после отмены', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.play(youtube[1]))
@@ -810,7 +875,7 @@ test('выключение звука сохраняет последний ур
   expect(result.current.volume).toBe(36)
 })
 
-test('Media Session управляет только звучащей записью, поддерживает частичный API и очищается при выходе', async () => {
+function stubMediaSession() {
   const handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>()
   const media = {
     metadata: null, playbackState: 'none', setPositionState: vi.fn(),
@@ -821,6 +886,40 @@ test('Media Session управляет только звучащей запис�
   }
   vi.stubGlobal('navigator', { mediaSession: media })
   vi.stubGlobal('MediaMetadata', class { constructor(data: MediaMetadataInit) { Object.assign(this, data) } })
+  const send = (action: MediaSessionAction, details = {}) => handlers.get(action)!({ action, ...details })
+  return { handlers, media, send }
+}
+
+test.each(['оценка', 'переход'])('после системной паузы во время запроса (%s) можно продолжить с гарнитуры', async action => {
+  const { media, send } = stubMediaSession()
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const finish = delayNextResponse()
+  await act(async () => action === 'оценка' ? result.current.lessLikeThis() : send('nexttrack'))
+  act(() => send('pause'))
+  await act(async () => finish())
+
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(media.playbackState).toBe('paused')
+  expect(media.metadata).toBeNull()
+  expect(media.setPositionState).toHaveBeenLastCalledWith()
+  act(() => send('play'))
+  expect(players[1].play).toHaveBeenCalledTimes(1)
+  expect(media.metadata).toMatchObject({ title: result.current.current!.song.title })
+})
+
+test('при переходе на демоальбом системные команды и метаданные очищаются', async () => {
+  const { handlers, media } = stubMediaSession()
+  const { result } = await startBuffered()
+  act(() => result.current.startDemo(catalog[1]))
+  expect([...handlers.values()].every(handler => !handler)).toBe(true)
+  expect(media.metadata).toBeNull()
+  expect(media.playbackState).toBe('none')
+})
+
+test('Media Session управляет только звучащей записью, поддерживает частичный API и очищается при выходе', async () => {
+  const { handlers, media, send } = stubMediaSession()
   const { result, unmount } = renderHook(usePlayer)
   await act(async () => result.current.startWave())
   expect(media.metadata).toBeNull()
@@ -829,7 +928,6 @@ test('Media Session управляет только звучащей запис�
   expect(first).toMatchObject({ title: result.current.current!.song.title, artist: youtube[0].artist,
     artwork: [{ src: youtube[0].cover }] })
   expect(media.playbackState).toBe('playing')
-  const send = (action: MediaSessionAction, details = {}) => handlers.get(action)!({ action, ...details })
   act(() => { send('pause'); send('pause') })
   expect(media.playbackState).toBe('paused')
   act(() => { send('play'); send('play') })

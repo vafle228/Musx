@@ -114,7 +114,9 @@ function ExampleButton({ item, taste, grid, detail }: {
   </button>
 }
 
-function Examples({ taste, close, done }: { taste: Taste; close: () => void; done: () => void }) {
+type StepProps = { taste: Taste; close: () => void; done: () => void }
+
+function Examples({ taste, close, done }: StepProps) {
   const { data, saving, change } = taste
   const examples = taste.selection?.examples ?? []
   const { query, setQuery, term, items, error, retry } = useTasteSearch()
@@ -178,7 +180,7 @@ const reactions = [
   ['like', 'heart', 'Нравится'],
 ] as const
 
-function Cards({ taste, done }: { taste: Taste; done: () => void }) {
+function Cards({ taste, close, done }: StepProps) {
   const { data, saving, change, error } = taste
   const track = data?.draft?.current
   const back = () => change({ action: 'examples' })
@@ -187,7 +189,8 @@ function Cards({ taste, done }: { taste: Taste; done: () => void }) {
     <div className="taste-toolbar">
       <IconButton icon="down" label="К примерам" disabled={saving} onClick={back} />
       <h1>Настроить волну</h1>
-      <Button disabled={saving} onClick={done}>Готово</Button>
+      <Button className="taste-done" disabled={saving} onClick={done}>Готово</Button>
+      <IconButton icon="close" label="Закрыть настройку" onClick={close} />
     </div>
     {track ? <div className="taste-card">
       <h2>Тебе нравится эта песня?</h2>
@@ -215,11 +218,11 @@ export function TasteEditor({ taste, close }: { taste: Taste; close: () => void 
   const { go } = useMusic()
   const editor = useRef<HTMLElement>(null)
   const { selection } = taste
-  const cards = selection?.step === 'cards'
+  const Step = selection?.step === 'cards' ? Cards : Examples
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
     editor.current?.focus({ preventScroll: true })
-  }, [cards])
+  }, [Step])
 
   async function done() {
     const action = selection?.examples.length ? 'finish' : 'skip'
@@ -231,7 +234,6 @@ export function TasteEditor({ taste, close }: { taste: Taste; close: () => void 
       <p role="alert">{taste.error}</p>
       <Button onClick={taste.retry}>Повторить</Button>
       <Button variant="quiet" onClick={close}>Закрыть</Button>
-    </div> : cards ? <Cards taste={taste} done={done} /> :
-      <Examples taste={taste} close={close} done={done} />}
+    </div> : <Step taste={taste} close={close} done={done} />}
   </section>
 }

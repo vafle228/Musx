@@ -80,7 +80,7 @@ public sealed class WaveProfile
         foreach (var signal in taste ?? [])
         {
             var track = signal.Track;
-            if (!Allows(track) || IsLiked(track) || artists.GetValueOrDefault(track.ArtistKey) < 0)
+            if (!Allows(track) || artists.GetValueOrDefault(track.ArtistKey) < 0 || !signal.ArtistOnly && IsLiked(track))
                 continue;
 
             tasteArtists[track.ArtistKey] = tasteArtists.GetValueOrDefault(track.ArtistKey)

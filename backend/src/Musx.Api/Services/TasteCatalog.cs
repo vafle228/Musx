@@ -34,6 +34,7 @@ public sealed class TasteCatalog
             throw new ApiException(ApiErrors.InvalidRequest);
 
         var owner = new PlaybackOwner(userId);
+        var sessionId = connections.Find(owner)?.Id;
         var items = WaveCatalog.Reserve;
         if (query.Length > 0)
         {
@@ -50,20 +51,26 @@ public sealed class TasteCatalog
             }
 
             items = results.ToArray();
-            catalog.Remember(owner, items);
         }
+
+        // Обычный поиск и радио могут вернуть для того же ID другой канал или тип записи.
+        foreach (var item in items)
+            cache.Set(ExampleKey(userId, sessionId, item.TrackId), item, CacheLifetime);
 
         return new SearchPage(items, connections.Find(owner) is not null);
     }
 
     internal Track GetExample(Guid userId, string trackId)
     {
-        var track = catalog.Find(new PlaybackOwner(userId), trackId);
-        if (track is null || !HasCover(track))
-            throw new ApiException(ApiErrors.ExampleExpired);
+        Guid? sessionId = IsYandex(trackId) ? connections.Require(new PlaybackOwner(userId)).Id : null;
 
-        return track;
+        return cache.Get<Track>(ExampleKey(userId, sessionId, trackId))
+            ?? WaveCatalog.Reserve.FirstOrDefault(item => item.TrackId == trackId)
+            ?? throw new ApiException(ApiErrors.ExampleExpired);
     }
+
+    private static (Type, Guid, Guid?, string) ExampleKey(Guid userId, Guid? sessionId, string trackId) =>
+        (typeof(TasteCatalog), userId, IsYandex(trackId) ? sessionId : null, trackId);
 
     internal async Task<Track?> NextAsync(Guid userId, TasteSelection draft, CancellationToken cancellationToken)
     {
@@ -71,6 +78,8 @@ public sealed class TasteCatalog
         var sessionId = connections.Find(owner)?.Id;
         var shown = draft.Examples.Select(item => Candidate(item.Track))
             .Concat(draft.Answers.Select(item => Candidate(item.Track))).ToArray();
+        var declined = draft.Answers.Where(item => item.Answer == "less_similar")
+            .Select(item => WaveCandidate.NormalizeArtist(item.Track.Artist)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var count = draft.Answers.Length;
         var unknown = count >= 2 && draft.Answers.TakeLast(2).All(item => item.Answer == "unknown");
         var discover = !unknown && (count + 1) % DiscoveryInterval == 0;
@@ -79,12 +88,12 @@ public sealed class TasteCatalog
         foreach (var (slot, seed) in seeds.DistinctBy(item => item.Seed.TrackId))
         {
             var pool = await LoadAsync(owner, sessionId, slot, seed, cancellationToken);
-            var card = Pick(pool, shown, seed, discover);
+            var card = Pick(pool, shown, declined, seed, discover);
             if (card is not null)
                 return card;
         }
 
-        return Pick(WaveCatalog.Reserve, shown, draft.Examples[0].Track, discover);
+        return Pick(WaveCatalog.Reserve, shown, declined, draft.Examples[0].Track, discover);
     }
 
     private static IEnumerable<(int Slot, Track Seed)> Seeds(TasteSelection draft, bool discover)
@@ -119,12 +128,14 @@ public sealed class TasteCatalog
         return pool;
     }
 
-    private static Track? Pick(Track[] pool, WaveCandidate[] shown, Track seed, bool discover)
+    private static Track? Pick(
+        Track[] pool, WaveCandidate[] shown, HashSet<string> declined, Track seed, bool discover)
     {
         var artist = WaveCandidate.NormalizeArtist(seed.Artist);
         return pool.Where(track => track.Kind == TrackKinds.Music && HasCover(track))
             .Where(track => !shown.Any(Candidate(track).SameRecording))
-            .OrderByDescending(track => discover != string.Equals(artist,
+            .OrderBy(track => declined.Contains(WaveCandidate.NormalizeArtist(track.Artist)))
+            .ThenByDescending(track => discover != string.Equals(artist,
                 WaveCandidate.NormalizeArtist(track.Artist), StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
     }

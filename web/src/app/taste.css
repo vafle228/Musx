@@ -187,9 +187,9 @@
 .taste-editor p[role="alert"], .taste-invitation p[role="alert"] { color: var(--mx-danger); }
 .taste-empty { display: grid; gap: var(--mx-space-8); margin: auto; justify-items: center; text-align: center; }
 .taste-empty .mx-button { margin-top: var(--mx-space-4); }
-.taste-toolbar .mx-icon { transform: rotate(90deg); }
+.taste-toolbar button:first-child .mx-icon { transform: rotate(90deg); }
 .taste-toolbar h1, .taste-card h2 { font-size: clamp(22px, 2vw, 28px); font-weight: var(--mx-weight-medium); }
-.taste-toolbar .mx-button:last-child { margin-left: auto; min-height: 48px; padding-inline: 36px; font-size: 18px; }
+.taste-toolbar .taste-done { margin-left: auto; min-height: 48px; padding-inline: 36px; font-size: 18px; }
 .taste-editor:has(.taste-toolbar) { position: relative; padding-top: 26px; gap: var(--mx-space-6); }
 .taste-card { display: grid; justify-items: center; text-align: center; gap: var(--mx-space-5); }
 .taste-card h2 { position: absolute; top: 34px; }
@@ -267,9 +267,9 @@
   .taste-actions p { grid-column: 1 / -1; }
   .taste-actions .mx-button { padding-inline: 8px; min-height: 54px; gap: 4px; }
   .taste-actions > div button { font-size: 15px; }
-  .taste-toolbar { gap: 12px; }
+  .taste-toolbar { gap: var(--mx-space-2); }
   .taste-toolbar h1 { font-size: clamp(16px, 4.9vw, 19px); }
-  .taste-toolbar .mx-button:last-child { padding-inline: 14px; font-size: 16px; }
+  .taste-toolbar .taste-done { padding-inline: 14px; font-size: 16px; }
   .taste-card { gap: 22px; }
   .taste-card h2 { font-size: clamp(20px, 6.2vw, 24px); margin-bottom: 10px; }
   .taste-card .mx-artwork { width: min(300px, 41dvh, 77vw); }

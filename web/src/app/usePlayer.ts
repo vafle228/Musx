@@ -76,7 +76,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const [restart, setRestart] = useState<{ target: Target; song?: Song }>()
   const [needsTap, setNeedsTap] = useState(false)
   const [sendingFeedback, setSendingFeedback] = useState(false)
-  const savingFeedback = useRef<Edit['path'] | null>(null)
+  const savingFeedback = useRef<'advance' | 'pause' | 'undo' | 'superseded' | null>(null)
   const [feedbackHidden, setFeedbackHidden] = useState(false)
   const lifetime = useRef(new AbortController())
   const operations = useRef(Promise.resolve())
@@ -95,6 +95,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }, [])
 
   function cancel() {
+    if (savingFeedback.current) savingFeedback.current = 'superseded'
     followUp.current = 0
     pending.current?.controller.abort()
     pending.current = null
@@ -150,16 +151,22 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     })
   }
 
+  function advancingAfterFeedback() {
+    return savingFeedback.current === 'advance' || savingFeedback.current === 'pause'
+  }
+
   function finishFeedback() {
+    const action = savingFeedback.current
     savingFeedback.current = null
     setSendingFeedback(false)
+    return action
   }
 
   function change(edit: Edit, success?: string) {
     const isFeedback = edit.path.startsWith('feedback')
     if (isFeedback) {
       if (savingFeedback.current) return
-      savingFeedback.current = edit.path
+      savingFeedback.current = edit.path === 'feedback' ? 'advance' : 'undo'
       setSendingFeedback(true)
       if (!pending.current) setRequest(undefined)
     }
@@ -170,10 +177,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       if (signal.aborted) return
       update(queue, feedback)
       if (success) notify?.(success)
-      if (isFeedback) finishFeedback()
-      if (feedback && !pending.current) {
+      if (!isFeedback) return
+      const action = finishFeedback()
+      if (feedback && action !== 'superseded' && !pending.current) {
         const next = queue.upcoming[0]
-        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback', 1, queue)
+        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback', 1,
+          { queue, paused: action === 'pause' })
         else {
           audio?.pause()
           setSession(s => ({ ...s, playing: false }))
@@ -181,7 +190,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       }
     }, error => {
       if (!isFeedback) return notify?.(error)
-      finishFeedback()
+      if (finishFeedback() === 'superseded') return notify?.(error)
       if (!pending.current) setRequest({ song: current?.song, failure: { message: error, retry: () => change(edit) } })
     })
   }
@@ -212,7 +221,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart' | 'feedback',
-    steps?: number, ratedQueue?: PlaybackQueue) {
+    steps?: number, rated?: { queue: PlaybackQueue; paused: boolean }) {
     const checkRestart = target.type === 'wave' && intent !== 'restart'
     if (checkRestart && current) return setRestart({ target, song })
     cancel()
@@ -223,7 +232,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const onCommit = () => { command.committing = true }
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
     const skippedEntryId = intent === 'skip' && audio && history.earlySkip(audio) ? current?.id : undefined
-    const version = ratedQueue?.revision ?? session.version
+    const version = rated?.queue.revision ?? session.version
     const prepared = id && version !== undefined ? preload.take(id, version, controller.signal) : undefined
     if (prepared) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
@@ -245,7 +254,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         }
         command.committing = false
         signal.throwIfAborted()
-        const snapshot = ratedQueue ?? await readQueue(signal, token)
+        // Пока сохранялась оценка, следующая правка могла успеть изменить версию.
+        const snapshot = rated && !prepared && rated.queue.revision === revision.current
+          ? rated.queue : await readQueue(signal, token)
         if (controller.signal.aborted) return
         // После оценки нельзя сдвигать очередь второй раз вслед за другим устройством.
         if (intent === 'feedback' && (snapshot.current?.entryId !== current?.id
@@ -299,7 +310,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       setRequest(undefined)
       setNeedsTap(false)
       setSession(s => ({
-        ...order(queue), current: next, audio, playing: false, startPaused: command.pause,
+        ...order(queue), current: next, audio, playing: false, startPaused: command.pause ?? rated?.paused,
         earlySkips: skippedEntryId || (command.continuation && s.earlySkips)
           ? (s.earlySkips ?? 0) + (command.steps ?? 1) : 0,
         position: target.type === 'current' ? s.position : 0,
@@ -316,7 +327,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   const ended = useEffectEvent((element?: HTMLAudioElement) => {
     if (element !== audio) return
-    if (session.repeat && !pending.current && savingFeedback.current !== 'feedback') {
+    if (session.repeat && !pending.current && !advancingAfterFeedback()) {
       setSession(s => ({ ...s, position: 0 }))
       if (element) {
         element.currentTime = 0
@@ -325,7 +336,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       return
     }
     setSession(s => s.audio !== element ? s : { ...s, position: s.current!.song.seconds, playing: false })
-    if (pending.current || savingFeedback.current === 'feedback') return
+    if (pending.current || advancingAfterFeedback()) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
     else refreshQueue('advance')
@@ -497,7 +508,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function skip(index?: number, ended = false) {
-    if (savingFeedback.current === 'feedback') return
+    if (advancingAfterFeedback()) return
     const next = queue[index ?? 0]
     if (!next) return
     if (next.song.trackId) {
@@ -515,7 +526,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function previous() {
-    if (savingFeedback.current === 'feedback') return
+    if (advancingAfterFeedback()) return
     const last = past.at(-1)
     if (!last || !current) return
     if (last.song.trackId) return switchTo({ type: 'previous' }, last.song)
@@ -579,6 +590,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   function toggle() {
     if (!audio) return setSession(s => ({ ...s, playing: !s.playing,
       position: s.position === s.current?.song.seconds ? 0 : s.position }))
+    if (advancingAfterFeedback()) savingFeedback.current = audio.paused ? 'advance' : 'pause'
     if (pending.current?.committing) {
       if (!audio.paused) return dismiss()
       pending.current.pause = false
@@ -608,6 +620,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   useMediaSession(session.audible ? current?.song : undefined, audio, playing, position, duration ?? 0, {
     play: () => { if (audio?.paused) toggle() },
     pause: () => {
+      if (advancingAfterFeedback()) savingFeedback.current = 'pause'
       if (pending.current) dismiss()
       audio?.pause()
     },
