@@ -82,11 +82,19 @@ test('Своя волна — переход к ручной записи, от�
   const { current, upcoming } = await (await activated).json()
   expect(current.track.trackId).toBe(manual.track.trackId)
   await expect(rows.first()).toContainText(next.track.title)
-  const restored = await change('Отменить', 'feedback/' + feedbackId)
+  await playing(manual.track.trackId)
+
+  // На живом источнике буферизация может занять дольше шести секунд показа плашки.
+  await button('Очередь').click()
+  await button('Вся история').click()
+  const original = page.locator('.history-row').filter({ hasText: wave.current.track.title })
+  await original.getByRole('button', { name: /Ещё о треке/ }).click()
+  const restored = await change('Отменить «Меньше такого»', 'feedback/' + feedbackId)
   expect(restored.current).toEqual(current)
   expect(restored.upcoming).toEqual(upcoming)
   await playing(manual.track.trackId)
 
+  await button('Очередь').click()
   await expect(rows.first()).toContainText(next.track.title)
   const advanced = await change('Следующий трек', 'current')
   expect(advanced.current.track.trackId).toBe(next.track.trackId)
