@@ -143,6 +143,52 @@ public sealed class WaveProfileTests
     }
 
     [Test]
+    public void Pick_DemotesSimilarSongsWithoutExcludingThem_WhenTasteIsNegative()
+    {
+        var example = RecordingCandidate("first");
+        var similar = Song("similar", "first - Topic");
+        var copy = example with { TrackId = "copy" };
+        var profile = new WaveProfile([], [], [], [], Now, taste: [new WaveTaste(example, false)]);
+        var source = new WaveRanking(1, [copy, similar, Song("other")]);
+
+        var tracks = profile.Pick([source], [], [], 2);
+
+        tracks.Should().Equal("other", "similar");
+        profile.TasteScore(copy).Should().BeLessThan(profile.TasteScore(similar));
+        profile.Allows(copy).Should().BeTrue();
+    }
+
+    [Test]
+    public void Pick_PrioritizesExplicitReactions_WhenTheyContradictTaste()
+    {
+        var liked = RecordingCandidate("liked");
+        var refused = Song("refused");
+        var feedback = new WaveFeedback { TrackId = refused.TrackId, Artist = refused.Artist };
+        WaveTaste[] taste = [new(liked, false), new(refused, true)];
+        var profile = new WaveProfile([], [feedback], [liked.TrackId], [], Now, [liked], taste);
+        var copy = liked with { TrackId = "copy" };
+
+        profile.Allows(refused).Should().BeFalse();
+        profile.TasteScore(copy).Should().Be(0);
+        profile.SeedPreference(liked).Should().Be(3);
+    }
+
+    [Test]
+    public void TasteScore_FadesWithoutAddingFamiliarSongs_WhenListeningHistoryGrows()
+    {
+        WaveTaste[] taste = [new(Song("seed", "Mira"), true, ArtistOnly: true)];
+        var history = Enumerable.Range(0, 10).Select(i => Listen($"recent{i}", 120_000)).ToArray();
+        var first = new WaveProfile([], [], [], [], Now, taste: taste);
+        var later = new WaveProfile(history, [], [], [], Now, taste: taste);
+        var related = Song("discovery", "Mira - Topic");
+
+        first.TasteScore(related).Should().BePositive();
+        later.TasteScore(related).Should().Be(first.TasteScore(related) / 2);
+        first.Preference(related.TrackId).Should().Be(0);
+        first.Preference("seed").Should().Be(0);
+    }
+
+    [Test]
     public void Preference_UsesElapsedAudioAndRecency_InsteadOfSeekPosition()
     {
         var almostSkipped = Listen("a", 29_999);

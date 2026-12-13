@@ -18,10 +18,10 @@ export type PlaybackQueue = {
 
 export type Feedback = {
   feedbackId: string
-  replacement?: { removed: QueueEntry; inserted: QueueEntry }
 }
 
 export type Edit =
+  | { method: 'POST'; path: 'shuffle'; body?: never }
   | { method: 'POST'; path: 'entries'; body: { trackId: string; sourceId?: string; placement: 'next' | 'last' } }
   | { method: 'PATCH'; path: `entries/${string}`; body: { beforeEntryId: string | null } }
   | { method: 'DELETE'; path: `entries/${string}` | `feedback/${string}`; body?: never }

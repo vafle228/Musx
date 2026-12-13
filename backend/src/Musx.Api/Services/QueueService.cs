@@ -1,12 +1,10 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 using Musx.Api.Exceptions;
 using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Exceptions;
-using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using WaveFeedback = Musx.Core.Entities.WaveFeedback;
 
@@ -17,15 +15,12 @@ public sealed class QueueService
     private readonly PlaybackStore store;
     private readonly SearchService search;
     private readonly AppDbContext database;
-    private readonly IMemoryCache cache;
 
-    public QueueService(
-        PlaybackStore store, SearchService search, AppDbContext database, IMemoryCache cache)
+    public QueueService(PlaybackStore store, SearchService search, AppDbContext database)
     {
         this.store = store;
         this.search = search;
         this.database = database;
-        this.cache = cache;
     }
 
     public async Task<PlaybackQueue> EnqueueAsync(
@@ -77,6 +72,24 @@ public sealed class QueueService
             return Task.FromResult(session with { Queue = queue });
         }, cancellationToken);
 
+    public Task<PlaybackQueue> ShuffleAsync(PlaybackOwner owner, long revision, CancellationToken cancellationToken) =>
+        store.UpdateAsync(owner, revision, session =>
+        {
+            var original = session.Queue.Upcoming;
+            var shuffled = original.ToArray();
+            if (shuffled.Length > 1)
+            {
+                do
+                {
+                    Random.Shared.Shuffle(shuffled);
+                } while (shuffled.SequenceEqual(original));
+            }
+
+            var queue = session.Queue with { Upcoming = shuffled };
+
+            return Task.FromResult(session with { Queue = queue });
+        }, cancellationToken);
+
     public async Task<Feedback> ReduceSimilarAsync(
         PlaybackOwner owner, long revision, FeedbackRequest request, CancellationToken cancellationToken)
     {
@@ -84,7 +97,6 @@ public sealed class QueueService
             throw new ApiException(ApiErrors.InvalidRequest);
 
         var id = Guid.NewGuid();
-        Replacement? replacement = null;
         var queue = await store.UpdateAsync(owner, revision, async session =>
         {
             var current = session.Queue.Current;
@@ -106,23 +118,10 @@ public sealed class QueueService
                 await database.SaveChangesAsync(cancellationToken);
             }
 
-            var upcoming = session.Queue.Upcoming;
-            var index = Array.FindIndex(upcoming, item => item.Origin == "wave");
-            if (index < 0)
-                return session;
-
-            var candidate = ReplacementTrack(session, current.Track);
-            if (candidate is null)
-                return session;
-
-            replacement = new Replacement(upcoming[index], EntryFactory.Create(candidate, "wave"));
-            var change = new FeedbackChange(current.EntryId, index, replacement);
-            cache.Set((owner, id), change, TimeSpan.FromDays(1));
-
-            return Replace(session.Omit(replacement.Removed.Track), index, replacement.Inserted);
+            return session;
         }, cancellationToken);
 
-        return new Feedback(id, queue, replacement);
+        return new Feedback(id, queue);
     }
 
     public Task<PlaybackQueue> UndoAsync(
@@ -145,38 +144,6 @@ public sealed class QueueService
                     throw new ApiException(ApiErrors.MissingEntry);
             }
 
-            var change = cache.Get<FeedbackChange>((owner, id));
-            cache.Remove((owner, id));
-            if (change is null || session.Queue.Current?.EntryId != change.CurrentId
-                || session.Queue.Upcoming.ElementAtOrDefault(change.Index)?.EntryId != change.Replacement.Inserted.EntryId)
-                return session;
-
-            var removed = change.Replacement.Removed;
-            var original = TrackFactory.Candidate(removed.Track);
-            if (session.Queue.Upcoming.Any(entry => entry.Origin == "manual"
-                && original.SameRecording(TrackFactory.Candidate(entry.Track))))
-                return session;
-
-            var omitted = session.Omitted.Where(track => track.TrackId != removed.Track.TrackId).ToArray();
-
-            return Replace(session with { Omitted = omitted }, change.Index, removed);
+            return session;
         }, cancellationToken);
-
-    private static Track? ReplacementTrack(PlaybackSession session, Track current)
-    {
-        var used = session.Queue.Upcoming.Select(item => item.Track)
-            .Concat(session.Recent).Concat(session.Omitted).Select(TrackFactory.Candidate).ToArray();
-
-        var artist = WaveCandidate.NormalizeArtist(current.Artist);
-        return session.Alternatives.FirstOrDefault(track => !used.Any(TrackFactory.Candidate(track).SameRecording)
-            && !string.Equals(WaveCandidate.NormalizeArtist(track.Artist), artist, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static PlaybackSession Replace(PlaybackSession session, int index, Entry item)
-    {
-        var upcoming = session.Queue.Upcoming.ToArray();
-        upcoming[index] = item;
-
-        return session with { Queue = session.Queue with { Upcoming = upcoming } };
-    }
 }

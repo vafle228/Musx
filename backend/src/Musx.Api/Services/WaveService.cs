@@ -18,7 +18,7 @@ public sealed class WaveService
     private const int Ahead = 5;
     private const int HistoryLimit = 200;
     private const int PoolLimit = 60;
-    private const int AlternativeCount = 5;
+    private const int TasteCandidateLimit = 100;
 
     private readonly WaveCatalog catalog;
     private readonly YandexConnections connections;
@@ -126,17 +126,28 @@ public sealed class WaveService
             ? (request.LikedTrackIds ?? []).Select(id => catalog.Find(owner, id)).OfType<Track>().ToArray()
             : await collection.GetLikesAsync(owner.Id, cancellationToken);
         var likes = owner.Guest ? request.LikedTrackIds ?? [] : liked.Select(track => track.TrackId).ToArray();
-        var library = history.Select(FromHistory).Concat(session.Recent).Concat(liked).ToArray();
+        var confirmed = owner.Guest ? null : await database.TastePreferences
+            .Where(row => row.UserId == owner.Id).Select(row => row.Confirmed).SingleOrDefaultAsync(cancellationToken);
+        var taste = TasteFactory.Read(confirmed);
+        var examples = taste?.Examples ?? [];
+        var answers = taste?.Answers ?? [];
+        var signals = examples.Select(item => new WaveTaste(Candidate(item.Track), true, item.Kind == "artist"))
+            .Concat(answers.Select(item => new WaveTaste(Candidate(item.Track), item.Answer == "like")));
+        // На оценку радио влияют все ответы. В саму выдачу берём ограниченную подборку из недавних «Нравится».
+        var library = history.Select(FromHistory).Concat(session.Recent).Concat(liked)
+            .Concat(examples.Select(item => item.Track))
+            .Concat(answers.Where(item => item.Answer == "like").TakeLast(TasteCandidateLimit)
+                .Select(item => item.Track)).ToArray();
 
         // После разрешения аудио YouTube может вернуть другие название и канал для того же ID.
         var profile = new WaveProfile(history, feedback, likes, session.Skipped.Select(Candidate), clock.GetUtcNow(),
-            library.Concat(session.Pool).Select(Candidate));
+            library.Concat(session.Pool).Select(Candidate), signals);
         var connected = connections.Find(owner) is not null;
         var known = library
             .Where(track => connected || !IsYandex(track.TrackId))
             .Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix && profile.Allows(Candidate(track)))
             .DistinctBy(track => track.TrackId)
-            .OrderByDescending(track => profile.Preference(track.TrackId)).ToArray();
+            .OrderByDescending(track => profile.SeedPreference(Candidate(track))).ToArray();
 
         if (start)
             session = await StartAsync(owner, session, request, known, profile, cancellationToken);
@@ -165,12 +176,13 @@ public sealed class WaveService
         var recent = session.Recent.TakeLast(3).Select(Candidate).ToArray();
         var target = request.Target;
         var mood = target.MoodId;
-        var favorites = known.Where(track => profile.Preference(track.TrackId) > 0).ToArray();
+        var favorites = known.Where(track => profile.SeedPreference(Candidate(track)) > 0).ToArray();
         var seed = target.TrackId;
         if (mood is null && seed is null)
         {
-            var starters = WaveCatalog.Playlist.Where(track => track.Kind == TrackKinds.Music);
-            var options = favorites.Concat(starters.Shuffle()).Concat(WaveCatalog.Reserve).Select(Candidate)
+            var starters = WaveCatalog.Playlist.Where(track => track.Kind == TrackKinds.Music).Shuffle()
+                .OrderByDescending(track => profile.TasteScore(Candidate(track)));
+            var options = favorites.Concat(starters).Concat(WaveCatalog.Reserve).Select(Candidate)
                 .Where(track => profile.Allows(track) && !reserved.Any(track.SameRecording)).ToArray();
 
             seed = (options.FirstOrDefault(track => !recent.Any(track.SameRecording))
@@ -182,7 +194,7 @@ public sealed class WaveService
         var station = radio is null ? WaveCatalog.Playlist[0] : known.FirstOrDefault(track => track.TrackId == radio)
             ?? TrackForPreparation(owner, radio);
         var pool = await catalog.DiscoverAsync(owner, mood, station, cancellationToken);
-        var discovery = pool.FirstOrDefault(track =>
+        var discovery = pool.OrderByDescending(track => profile.TasteScore(Candidate(track))).FirstOrDefault(track =>
         {
             var candidate = Candidate(track);
             return profile.Allows(candidate) && !reserved.Any(candidate.SameRecording) && !recent.Any(candidate.SameRecording);
@@ -244,7 +256,7 @@ public sealed class WaveService
         if (available < remaining + Ahead + 2)
             discovery ??= new WaveDiscovery();
 
-        var favorites = known.Where(track => profile.Preference(track.TrackId) > 0).ToArray();
+        var favorites = known.Where(track => profile.SeedPreference(Candidate(track)) > 0).ToArray();
         var byId = pool.Concat(favorites).Concat(WaveCatalog.Reserve).DistinctBy(track => track.TrackId)
             .ToDictionary(track => track.TrackId);
         WaveRanking[] sources =
@@ -253,7 +265,7 @@ public sealed class WaveService
             new(1, favorites.Select(Candidate).ToArray()),
             new(0.2, WaveCatalog.Reserve.Select(Candidate).ToArray())
         ];
-        var selected = profile.Pick(sources, recent, upcoming, remaining + AlternativeCount, omitted);
+        var selected = profile.Pick(sources, recent, upcoming, remaining, omitted);
 
         // Если запас исчерпан, сначала возвращаем старые пролистанные, затем прослушанные.
         // Текущий переход, ручные удаления и ранние пропуски остаются под запретом.
@@ -263,15 +275,14 @@ public sealed class WaveService
         for (var offset = 1; selected.Length == 0 && remaining > 0 && offset < recent.Length; offset++)
             selected = profile.Pick(sources, recent[offset..], upcoming, remaining, omitted);
 
-        var additions = selected.Take(remaining).Select(id => EntryFactory.Create(byId[id], "wave"));
+        var additions = selected.Select(id => EntryFactory.Create(byId[id], "wave"));
 
         return session with
         {
             Queue = queue with { Upcoming = [.. queue.Upcoming, .. additions] },
             Pool = pool,
             Scrolled = session.Scrolled.Concat(scrolled).TakeLast(PlaybackSession.RecentLimit).ToArray(),
-            Discovery = discovery,
-            Alternatives = selected.Skip(remaining).Select(id => byId[id]).ToArray()
+            Discovery = discovery
         };
     }
 
@@ -309,7 +320,6 @@ public sealed class WaveService
             Discovery = null,
             Omitted = [],
             Scrolled = [],
-            Alternatives = [],
             MoodId = null
         };
     }

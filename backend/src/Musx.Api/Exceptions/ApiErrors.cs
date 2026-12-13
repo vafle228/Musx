@@ -77,6 +77,12 @@ internal static class ApiErrors
     public static readonly ApiError SampleConflict =
         new(Status409Conflict, ApiErrorCodes.SampleConflict, "Данные противоречат сохранённому прослушиванию.");
 
+    public static readonly ApiError TasteChanged =
+        new(Status409Conflict, ApiErrorCodes.TasteChanged, "Музыкальный вкус изменён на другом устройстве.");
+
+    public static readonly ApiError ExampleExpired =
+        new(Status422UnprocessableEntity, ApiErrorCodes.Expired, "Обновите поиск и выберите пример ещё раз.");
+
     public static readonly ApiError InvalidTicket =
         new(Status401Unauthorized, ApiErrorCodes.InvalidTicket, "Ссылка недействительна или истекла.");
 

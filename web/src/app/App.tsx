@@ -8,12 +8,14 @@ import { MusicContext, type Page } from './music'
 import { FullPlayer, Mini, Queue } from './Playback'
 import { PlaylistPicker } from './Playlists'
 import { Avatar } from './Settings'
+import { TasteEditor } from './Taste'
 import { useAccount } from './useAccount'
 import { guestAppearance, useAppearance } from './useAppearance'
 import { usePlayer } from './usePlayer'
+import { useTaste } from './useTaste'
 
 const sections = { home: 'Моя волна', search: 'Поиск', collection: 'Коллекция' }
-const names = { ...sections, history: 'История', seed: 'Моя волна', profile: 'Профиль' }
+const names = { ...sections, history: 'История', seed: 'Моя волна', profile: 'Профиль', taste: 'Настроить волну' }
 const tabs = Object.keys(sections) as (keyof typeof sections)[]
 const platform = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'ios'
   : /Macintosh/.test(navigator.userAgent) ? 'macos' : 'desktop'
@@ -51,11 +53,13 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const player = usePlayer(account.token, setNotice)
   const [access, setAccess] = useState<AccessMode>()
   const [page, setPage] = useState<Page>('home')
+  const taste = useTaste(account.token, page)
   const [view, setView] = useState<View>('catalog')
   const preferences = useAppearance(account.token, account.profile?.appearance)
   const appearance = preferences.value
   const historyParent = useRef<Page>('home')
   const profileParent = useRef<Page>('home')
+  const tasteParent = useRef<Page>('home')
   const lastPage = useRef(page)
   const queueParent = useRef<View>('catalog')
   const catalog = useRef<HTMLElement>(null)
@@ -63,12 +67,13 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const lastFocus = useRef<HTMLElement | null>(null)
   const lastScroll = useRef(0)
   const inCatalog = view === 'catalog'
-  const tab = page === 'seed' ? 'home' : page === 'history' ? 'collection' : page
+  const tab = page === 'seed' || page === 'taste' ? 'home' : page === 'history' ? 'collection' : page
 
   function go(next: Page) {
     if (next !== 'home' && player.restart) player.dismissRestart()
     if (next === 'history' && (page !== 'profile' || profileParent.current !== 'history')) historyParent.current = page
-    if (next === 'profile' && (page !== 'history' || historyParent.current !== 'profile')) profileParent.current = page
+    if (next === 'taste') tasteParent.current = page
+    if (next === 'profile' && page !== 'taste' && (page !== 'history' || historyParent.current !== 'profile')) profileParent.current = page
     setPage(next)
     setView('catalog')
     window.scrollTo(0, 0)
@@ -139,6 +144,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
         if (e.key !== 'Escape' || (e.target as Element).closest('dialog')) return
         if (!inCatalog) back()
         else if (page === 'seed') go('home')
+        else if (page === 'taste') go(tasteParent.current)
         else if (page === 'history') go(historyParent.current)
         else if (page === 'profile') go(profileParent.current)
       }}>
@@ -166,13 +172,14 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
           </Button>
         </header>
         <main tabIndex={-1} ref={catalog}>
-          {page === 'home' && <Home />}
+          {page === 'home' && <Home taste={taste} />}
+          {page === 'taste' && <TasteEditor taste={taste} close={() => go(tasteParent.current)} />}
           {page === 'seed' && <ChooseFirst />}
           {page === 'search' && <Search />}
           {page === 'history' && <History back={() => go(historyParent.current)} />}
           {page === 'collection' && <Collection />}
           {page === 'profile' && <section className="content profile">
-            <AccountPanel account={account} open={setAccess} preferences={preferences} />
+            <AccountPanel account={account} open={setAccess} preferences={preferences} taste={taste} />
           </section>}
         </main>
       </div>
@@ -181,7 +188,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
           <FullPlayer back={back} from={names[page]} onQueue={() => open('queue')} />}
       </main>}
       {player.current && <div hidden={view === 'player'}>
-        <Mini queueOpen={queueOpen} onQueue={queueOpen ? back : () => open('queue')} />
+        <Mini showFeedback={view !== 'player'} queueOpen={queueOpen} onQueue={queueOpen ? back : () => open('queue')} />
       </div>}
       {request ? <div className="preparation">
         {request.failure ? <PlaybackNotice state="error" track={{ ...requested, kind: request.failure.message }}

@@ -1,40 +1,40 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import {
-  Artwork, Button, Icon, IconButton, MiniPlayer, PlaybackControls, SeekBar, SourceMark, TrackRow,
+  Artwork, Button, Icon, IconButton, MiniPlayer, PlaybackControls, RepeatButton, SeekBar,
+  ShuffleButton, SourceMark, TrackRow, Volume,
 } from '@musx/design'
 import { trackCount, type Song } from './catalog'
 import { useMusic } from './music'
 import { Actions, SongActions } from './Track'
-import type { Entry } from './usePlayer'
+import type { Entry, Player } from './usePlayer'
 
 type ToggleQueue = { onQueue: () => void }
 
-export function Mini({ queueOpen, onQueue }: ToggleQueue & { queueOpen: boolean }) {
+function playbackProps(player: Player) {
+  const song = player.current!.song
+  return {
+    ...player.controls,
+    liked: player.liked(song),
+    onLike: () => player.like(song),
+    less: player.feedbackForCurrent,
+    onLess: player.sendingFeedback || !song.trackId ? null : player.lessLikeThis,
+    modes: {
+      repeat: player.repeat,
+      onRepeat: player.toggleRepeat,
+      onShuffle: player.queue.length < 2 || player.sendingFeedback ? null : player.shuffle,
+    },
+    volume: { value: player.volume, onChange: player.setVolume, onMute: player.toggleMute },
+  }
+}
+
+export function Mini({ queueOpen, onQueue, showFeedback }: ToggleQueue & { queueOpen: boolean; showFeedback: boolean }) {
   const { player, openPlayer } = useMusic()
   const song = player.current!.song
   return <div className="dock">
-    <MiniPlayer {...player.controls} track={player.select(song)} position={player.position}
+    {showFeedback && <WaveFeedback />}
+    <MiniPlayer {...playbackProps(player)} track={player.select(song)} position={player.position}
       duration={song.seconds} onSeek={player.seek} onOpen={openPlayer}
-      liked={player.liked(song)} onLike={() => player.like(song)}
       queueOpen={queueOpen} onQueue={onQueue} />
-  </div>
-}
-
-function Volume() {
-  const { player } = useMusic()
-  const previous = useRef(70)
-  return <div className="volume">
-    <Button variant="quiet" aria-label={player.volume ? 'Выключить звук' : 'Включить звук'} onClick={() => {
-      if (player.volume) previous.current = player.volume
-      player.setVolume(player.volume ? 0 : previous.current)
-    }}>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-        <path d="M3 10h4l5-4v12l-5-4H3z" />
-        <path d={player.volume ? 'M15 8q4 4 0 8M18 5q7 7 0 14' : 'M16 9l6 6m0-6-6 6'} />
-      </svg>
-    </Button>
-    <input type="range" aria-label="Громкость" value={player.volume}
-      onChange={e => player.setVolume(e.target.valueAsNumber)} />
   </div>
 }
 
@@ -50,26 +50,30 @@ export function PlayerCover({ song }: { song: Song }) {
 
 function WaveFeedback() {
   const { player } = useMusic()
-  if (!player.feedbackNotice) return null
-  const { replacement, entry } = player.feedbackNotice
-  return <div className="wave-feedback">
-    <div role="status">
-      {!player.feedbackForCurrent ? <>
+  const notice = player.feedbackNotice
+  // Скринридеру нужна живая область до появления первого сообщения.
+  return <div className={notice ? 'wave-feedback' : 'mx-visually-hidden'}>
+    <div role="status" aria-atomic="true">
+      {notice && <>
         <strong>Меньше такого</strong>
-        <span title={entry.song.title}>{entry.song.title}</span>
-      </> : replacement ? <>
-        <strong>Рекомендация заменена</strong>
-        <span className="replacement" title={`${replacement.removed.track.title} → ${replacement.inserted.track.title}`}>
-          <span>{replacement.removed.track.title}</span> → <span>{replacement.inserted.track.title}</span>
-        </span>
-      </> : 'Будем реже предлагать похожее'}
+        <span title={notice.entry.song.title}>{notice.empty ? 'Очередь пуста' : notice.entry.song.title}</span>
+        <span className="mx-visually-hidden">Можно отменить оценку</span>
+      </>}
     </div>
-    <Button variant="quiet" disabled={player.sendingFeedback} onClick={player.undoFeedback}>Отменить</Button>
+    {notice && <Button variant="quiet" disabled={player.sendingFeedback} onClick={player.undoFeedback}>Отменить</Button>}
   </div>
+}
+
+const phone = window.matchMedia?.('(max-width: 700px)')
+function subscribeToSize(onChange: () => void) {
+  phone?.addEventListener('change', onChange)
+  return () => phone?.removeEventListener('change', onChange)
 }
 
 export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => void; from: string }) {
   const { player } = useMusic()
+  const compact = useSyncExternalStore(subscribeToSize, () => phone?.matches)
+  const { modes, volume, ...controls } = playbackProps(player)
   const [menu, setMenu] = useState<'more' | 'sources'>()
   const { id, song, source } = player.current!
   const next = player.queue[0]?.song
@@ -81,7 +85,6 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
       <Button className="back" variant="quiet" onClick={back} aria-label={`Свернуть плеер, ${from}`}>
         <Icon name="down" /><span>{from}</span>
       </Button>
-      <Volume />
       <div>
         <IconButton icon="more" label="Действия с треком" onClick={() => setMenu('more')} />
         {menu === 'more' && <SongActions song={song} close={() => setMenu(undefined)} />}
@@ -90,16 +93,12 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
     <div className="now">
       <PlayerCover key={song.cover} song={song} />
       <section className="details">
-        <div className="heading">
-          <h1 title={song.title} data-long={song.title.length > 24 || undefined}>{song.title}</h1>
-          <IconButton className="like" icon="heart" label="Мне нравится" aria-pressed={player.liked(song)}
-            onClick={() => player.like(song)} />
-        </div>
+        <h1 title={song.title} data-long={song.title.length > 24 || undefined}>{song.title}</h1>
         <p>{song.artist}</p>
         <div className="source">
           {song.sources.length > 1 ? <>
             <Button variant="quiet" aria-label={`${source} — выбрать площадку`} onClick={() => setMenu('sources')}>
-              <SourceMark name={source} size={26} />{source}<Icon name="down" size={16} />
+              <SourceMark name={source} size={26} /><span>{source}</span><Icon name="down" size={16} />
             </Button>
             {menu === 'sources' && <Actions label="Площадка" close={() => setMenu(undefined)}>
               {song.sources.map(name => <Button variant="quiet" key={name} aria-pressed={name === source}
@@ -107,18 +106,25 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
                 <SourceMark name={name} />{name}{name === source && <Icon name="check" />}
               </Button>)}
             </Actions>}
-          </> : <><SourceMark name={source} size={26} />{source}</>}
+          </> : <><SourceMark name={source} size={26} /><span>{source}</span></>}
+          <div className="mx-modes">
+            {compact && <>
+              <ShuffleButton {...modes} />
+              <RepeatButton {...modes} />
+            </>}
+            <Volume {...volume} variant={compact ? 'phone' : 'full'} />
+          </div>
         </div>
         <SeekBar value={player.position} duration={song.seconds} onSeek={player.seek} />
-        <PlaybackControls {...player.controls} />
+        <PlaybackControls {...controls} modes={compact ? undefined : modes} />
       </section>
       <WaveFeedback />
     </div>
     <div className="up-next">
-      {next && <button type="button" onClick={() => player.skip()}>
+      {next ? <button type="button" onClick={() => player.skip()}>
         <Artwork src={next.cover} />
         <span className="mx-track-copy"><small>Дальше</small><strong>{next.title} · {next.artist}</strong></span>
-      </button>}
+      </button> : <p>Очередь пуста</p>}
       <Button variant="quiet" onClick={onQueue} aria-label="Очередь"><Icon name="queue" /><span>Очередь</span></Button>
     </div>
   </div>
@@ -127,8 +133,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
 function QueueRow({ entry, index }: { entry: Entry; index: number }) {
   const { player } = useMusic()
   const [open, setOpen] = useState(false)
-  return <div className="queue-row" data-replacement={player.feedbackNotice?.replacement?.inserted.entryId === entry.id}
-    onDragOver={e => e.preventDefault()} onDrop={e => {
+  return <div className="queue-row" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault()
     const from = player.queue.findIndex(item => String(item.id) === e.dataTransfer.getData('application/musx-entry'))
     if (from >= 0) player.move(from, index)
@@ -154,11 +159,6 @@ export function Queue({ back }: { back: () => void }) {
   return <div className="content queue">
     <div className="toolbar">
       <Button variant="quiet" className="back" onClick={back}><Icon name="down" />К плееру</Button>
-      {player.waveActive && (!player.feedbackForCurrent || !player.feedbackNotice) && <Button variant="secondary"
-        disabled={player.sendingFeedback} onClick={player.lessLikeThis}>
-        {player.feedbackForCurrent ? 'Отменить оценку' : 'Меньше такого'}
-      </Button>}
-      <Volume />
     </div>
     <div className="queue-title">
       <h1>Очередь</h1>
@@ -173,6 +173,5 @@ export function Queue({ back }: { back: () => void }) {
       <h2>Пока в очереди пусто</h2>
       <p>Добавляй песни из поиска или запусти свою волну.</p>
     </div>}
-    <WaveFeedback />
   </div>
 }

@@ -26,6 +26,49 @@ async function logout(page: Page) {
 test.describe('Аккаунты в Compose', () => {
   test.skip(!process.env.MUSX_TEST_ACCOUNTS, 'Нужна тестовая БД с разрешением создавать аккаунты')
 
+  test('черновик доступен на другом устройстве, сброс отклоняет устаревший выбор', async ({ page, browser }) => {
+    const email = randomUUID() + '@example.com'
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    const audioRequests: string[] = []
+    for (const device of [page, phone]) {
+      device.on('request', request => {
+        if (/\/api\/(preparations|media|queue)(\/|\?|$)/.test(request.url())
+          || (request.url().includes('/api/history') && request.method() !== 'GET')) audioRequests.push(request.method())
+      })
+    }
+    try {
+      await page.goto('/')
+      await enter(page, email, 'Алиса')
+      await button(page, 'Настроить волну').click()
+      const tile = page.locator('.taste-tile').first()
+      await expect(page.locator('.taste-tile')).toHaveCount(9)
+      await tile.click()
+      await expect(tile).toHaveAttribute('aria-pressed', 'true')
+      const selected = await tile.getAttribute('aria-label')
+
+      await phone.goto('/')
+      await enter(phone, email)
+      await button(phone, 'Профиль').click()
+      await button(phone, 'Продолжить настройку').click()
+      await expect(phone.locator('.taste-tile[aria-pressed=true]')).toHaveAttribute('aria-label', selected!)
+      await button(phone, 'Готово').click()
+      await button(phone, 'Профиль').click()
+      await expect(button(phone, 'Изменить выбор')).toBeVisible()
+      await button(phone, 'Сбросить').click()
+      await phone.getByRole('dialog').getByRole('button', { name: 'Сбросить' }).click()
+      await expect(button(phone, 'Настроить волну')).toBeVisible()
+
+      const conflict = page.waitForResponse(r => r.url().endsWith('/api/taste') && r.request().method() === 'PUT')
+      await button(page, 'Готово').click()
+      expect((await conflict).status()).toBe(409)
+      await expect(page.getByRole('alert')).toContainText('на другом устройстве')
+      await expect(page.locator('.taste-tile[aria-pressed=true]')).toHaveCount(0)
+      expect(audioRequests).toEqual([])
+    } finally {
+      await phone.close()
+    }
+  })
+
   test('после перезагрузки восстанавливается профиль, после выхода открывается гостевой плеер', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const email = randomUUID() + '@example.com'
@@ -162,6 +205,50 @@ test.describe('Аккаунты в Compose', () => {
     await reset.getByLabel('Повтори пароль').fill(password)
     await button(reset, 'Сохранить пароль').click()
     await expect(button(reset, 'Запросить новую ссылку')).toBeVisible()
+  })
+
+  test('поиск и карточки YouTube без звука, отдельный старт персональной волны', async ({ page }) => {
+    test.skip(!process.env.MUSX_LIVE_YOUTUBE, 'Нужны YouTube и декодер AAC')
+    test.setTimeout(210_000)
+    const requests: string[] = []
+    page.on('request', request => {
+      if (/\/api\/(preparations|media|queue)(\/|\?|$)/.test(request.url())
+        || (request.url().includes('/api/history') && request.method() !== 'GET')) requests.push(request.method())
+    })
+    await page.goto('/')
+    await enter(page, randomUUID() + '@example.com', 'Вера')
+    await button(page, 'Настроить волну').click()
+    const tile = page.locator('.taste-tile').first()
+    await tile.click()
+    await expect(tile).toHaveAttribute('aria-pressed', 'true')
+    const id = (await tile.locator('img').getAttribute('src'))!.split('/')[4]
+    const search = page.getByLabel('Найти трек или исполнителя')
+    await search.fill('Boris Brejcha')
+    await expect(page.locator('.taste-row[data-kind=track]').first()).toBeVisible({ timeout: 45_000 })
+    await button(page, 'Уточнить вкус').click()
+    const title = page.locator('.taste-card strong')
+    await expect(title).toBeVisible({ timeout: 45_000 })
+    const card = await title.innerText()
+    await button(page, 'Не моё').click()
+    await expect(button(page, 'Отменить ответ')).toBeVisible({ timeout: 45_000 })
+    await page.reload()
+    await button(page, 'Профиль').click()
+    await button(page, 'Продолжить настройку').click()
+    await button(page, 'Отменить ответ').click()
+    await expect(title).toHaveText(card)
+    await button(page, 'Готово').click()
+    await expect(button(page, 'Своя волна')).toBeVisible()
+    expect(requests).toEqual([])
+    const activation = page.waitForResponse('**/api/queue/current?*', { timeout: 95_000 })
+    await button(page, 'Своя волна').click()
+    const { current } = await (await activation).json()
+    expect(current.track.trackId).toBe(id)
+    await expect(button(page, 'Пауза')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe(current.track.title)
+    await button(page, 'Пауза').click()
+    await expect.poll(() => page.evaluate(() => navigator.mediaSession.playbackState)).toBe('paused')
+    await logout(page)
+    expect(await page.evaluate(() => navigator.mediaSession.metadata)).toBeNull()
   })
 
   test('прослушивание YouTube сохраняется только у первого слушателя', async ({ page }) => {

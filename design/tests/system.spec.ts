@@ -46,11 +46,21 @@ for (const width of [320, 390, 768, 1440]) {
     await button('Следующий трек').click()
     await expect(output).toHaveText('Дальше')
     if (width >= 768) {
+      await button('Меньше такого').click()
+      await expect(output).toHaveText('Оценка')
+      await button('Перемешать').click()
+      await expect(output).toHaveText('Перемешать')
+      await button('Повторить трек').click()
+      await expect(button('Повторить трек')).toHaveAttribute('aria-pressed', 'true')
       await button('Очередь').click()
       await expect(button('Очередь')).toHaveAttribute('aria-pressed', 'true')
       const seek = page.getByRole('slider')
       await seek.press('ArrowRight')
       await expect(seek).toHaveAttribute('aria-valuetext', '1:06:13')
+    } else {
+      await expect(page.locator('.mx-mini button:visible')).toHaveCount(5)
+      await expect(button('Меньше такого')).toHaveCount(0)
+      await expect(button('Выключить звук')).toHaveCount(0)
     }
     const undersized = await page.locator('button:visible, input:visible').evaluateAll(nodes =>
       nodes.filter(n => n.getBoundingClientRect().width < 44 || n.getBoundingClientRect().height < 44)
@@ -61,6 +71,33 @@ for (const width of [320, 390, 768, 1440]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   })
 }
+
+test('Вертикальная громкость доступна с клавиатуры и при перетаскивании за пределами шкалы', async ({ page }) => {
+  const speaker = page.getByRole('button', { name: 'Выключить звук' })
+  const slider = page.getByRole('slider', { name: 'Громкость' })
+  await speaker.focus()
+  await expect(slider).toHaveAttribute('aria-valuetext', '70%')
+  await speaker.press('ArrowDown')
+  await expect(slider).toHaveValue('69')
+  await speaker.press('Tab')
+  await expect(slider).toBeFocused()
+  await slider.press('ArrowUp')
+  await expect(slider).toHaveValue('70')
+  await slider.press('Escape')
+  await expect(speaker).toBeFocused()
+  await expect(slider).toHaveCount(0)
+  await speaker.hover()
+  const box = (await slider.boundingBox())!
+  expect(box.height).toBeGreaterThan(box.width)
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 })
+  await page.mouse.down()
+  await page.mouse.move(box.x - 50, box.y, { steps: 4 })
+  await expect(slider).toHaveValue('100')
+  await page.mouse.up()
+  await speaker.click()
+  await page.getByRole('button', { name: 'Включить звук' }).click()
+  await expect(slider).toHaveValue('100')
+})
 
 test('Тема, материал, акцент и клавиатура', async ({ page, browserName }) => {
   const root = page.getByRole('main')

@@ -24,5 +24,6 @@ internal static class ApiErrorCodes
     public const string AlreadyActive = "already_active";
     public const string Expired = "expired";
     public const string QueueChanged = "queue_changed";
+    public const string TasteChanged = "taste_changed";
     public const string SampleConflict = "sample_conflict";
 }

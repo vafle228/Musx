@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Player } from './usePlayer'
 
-export type Page = 'home' | 'seed' | 'search' | 'collection' | 'history' | 'profile'
+export type Page = 'home' | 'seed' | 'search' | 'collection' | 'history' | 'profile' | 'taste'
 export const MusicContext = createContext<{
   player: Player
   go: (page: Page) => void

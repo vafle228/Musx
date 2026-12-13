@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
     accessToken: 'musx-test', expiresAt: new Date(Date.now() + 120000).toISOString(),
   })))
   await page.route('**/api/me', route => route.fulfill({ json: { userId: 'test', name: 'Мира', email: 'mira@example.test' } }))
+  await page.route('**/api/taste', route => route.fulfill({ json: { status: 'skipped', revision: 1 } }))
   await page.route('**/api/history?*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))

@@ -2211,6 +2211,77 @@
         ]
       }
     },
+    "/queue/shuffle": {
+      "post": {
+        "tags": [
+          "Playback"
+        ],
+        "summary": "Перемешать все следующие записи, включая добавленные вручную",
+        "operationId": "ShuffleQueue",
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackQueue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
     "/queue/feedback": {
       "post": {
         "tags": [
@@ -2479,6 +2550,214 @@
         "security": [
           {
             "playerSession": [ ]
+          }
+        ]
+      }
+    },
+    "/taste": {
+      "get": {
+        "tags": [
+          "Taste"
+        ],
+        "summary": "Получить подтверждённый музыкальный вкус и черновик слушателя",
+        "operationId": "GetTaste",
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasteState"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Taste"
+        ],
+        "summary": "Изменить настройку вкуса с проверкой версии",
+        "description": "toggle принимает kind и trackId примера, answer принимает ответ на текущую карточку. examples и cards меняют шаг, undo отменяет последний ответ. finish подтверждает выбор, skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.",
+        "operationId": "ChangeTaste",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteChange"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasteState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      }
+    },
+    "/taste/search": {
+      "post": {
+        "tags": [
+          "Taste"
+        ],
+        "summary": "Найти примеры для настройки вкуса без подготовки звука",
+        "description": "Пустая строка возвращает девять стартовых обложек. Исполнителя можно выбрать по его треку.",
+        "operationId": "SearchTasteExamples",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteSearch"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
           }
         ]
       }
@@ -2942,8 +3221,7 @@
       "Feedback": {
         "required": [
           "feedbackId",
-          "queue",
-          "replacement"
+          "queue"
         ],
         "type": "object",
         "properties": {
@@ -2953,16 +3231,6 @@
           },
           "queue": {
             "$ref": "#/components/schemas/PlaybackQueue"
-          },
-          "replacement": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Replacement"
-              }
-            ]
           }
         }
       },
@@ -3428,21 +3696,6 @@
         },
         "additionalProperties": false
       },
-      "Replacement": {
-        "required": [
-          "removed",
-          "inserted"
-        ],
-        "type": "object",
-        "properties": {
-          "removed": {
-            "$ref": "#/components/schemas/Entry"
-          },
-          "inserted": {
-            "$ref": "#/components/schemas/Entry"
-          }
-        }
-      },
       "ResetConfirmation": {
         "required": [
           "token",
@@ -3638,6 +3891,171 @@
         },
         "additionalProperties": false
       },
+      "TasteAnswer": {
+        "required": [
+          "track",
+          "answer"
+        ],
+        "type": "object",
+        "properties": {
+          "track": {
+            "$ref": "#/components/schemas/Track"
+          },
+          "answer": {
+            "type": "string"
+          }
+        }
+      },
+      "TasteChange": {
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "maximum": 9223372036854776000,
+            "minimum": 0,
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "action": {
+            "pattern": "toggle|examples|cards|answer|undo|finish|skip|reset",
+            "type": "string"
+          },
+          "kind": {
+            "pattern": "track|artist",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "trackId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "answer": {
+            "pattern": "like|less_similar|unknown",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TasteExample": {
+        "required": [
+          "kind",
+          "track"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "track": {
+            "$ref": "#/components/schemas/Track"
+          }
+        }
+      },
+      "TasteSearch": {
+        "required": [
+          "query"
+        ],
+        "type": "object",
+        "properties": {
+          "query": {
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TasteSelection": {
+        "required": [
+          "step",
+          "examples",
+          "current",
+          "answers"
+        ],
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TasteExample"
+            }
+          },
+          "current": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Track"
+              }
+            ]
+          },
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TasteAnswer"
+            }
+          }
+        }
+      },
+      "TasteState": {
+        "required": [
+          "revision",
+          "status",
+          "confirmed",
+          "draft"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "confirmed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TasteSelection"
+              }
+            ]
+          },
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TasteSelection"
+              }
+            ]
+          }
+        }
+      },
       "Track": {
         "required": [
           "trackId",
@@ -3729,6 +4147,9 @@
     },
     {
       "name": "Catalog"
+    },
+    {
+      "name": "Taste"
     },
     {
       "name": "Account"

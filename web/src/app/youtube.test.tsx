@@ -1,6 +1,5 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { App } from './App'
 import { catalog, fromLink, youtube } from './catalog'
 import type { PlaybackQueue, QueueEntry } from './queue'
 import { usePlayer } from './usePlayer'
@@ -54,6 +53,17 @@ beforeEach(() => {
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url.startsWith('/api/history/')) return new Response(null, { status: 204 })
     if (options.method === 'GET') return Response.json(server)
+    if (url.startsWith('/api/queue/feedback')) {
+      server.revision++
+      return options.method === 'POST'
+        ? Response.json({ feedbackId: 'id', queue: server }, { status: 201 })
+        : Response.json(server)
+    }
+    if (url.startsWith('/api/queue/shuffle')) {
+      server.upcoming.reverse()
+      server.revision++
+      return Response.json(server)
+    }
     if (url.startsWith('/api/queue/entries')) {
       if (options.method === 'POST') {
         const { trackId, placement } = JSON.parse(String(options.body))
@@ -650,83 +660,203 @@ test('запоздалое добавление на сервере не мен�
   expect(result.current.waveActive).toBeFalsy()
 })
 
-test('«Меньше такого» и отмена обновляют только очередь, звук не переключается', async () => {
+test('«Меньше такого» переходит один раз к ручной записи, отмена не возвращает песню', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.startWave())
   await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => result.current.enqueue(youtube[4], true))
   const before = result.current.queue
-  const inserted = { ...entry(4), entryId: 'replacement' }
-  const replacement = { removed: server.upcoming[0], inserted }
-  const queue = { ...server, upcoming: [inserted, ...server.upcoming.slice(1)], revision: 9 }
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'id', replacement, queue }, { status: 201 }))
-    .mockResolvedValueOnce(Response.json({ ...server, revision: 10 }))
-
-  await act(async () => result.current.lessLikeThis())
-  expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback?revision=8', expect.objectContaining({
+  act(() => result.current.toggleRepeat())
+  await act(async () => {
+    result.current.lessLikeThis()
+    result.current.lessLikeThis()
+    fireEvent.ended(players[0])
+  })
+  expect(fetch).toHaveBeenCalledWith('/api/queue/feedback?revision=9', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ entryId: 'wave-0', action: 'less_like_this' }),
   }))
-  expect(result.current.feedback?.replacement).toEqual(replacement)
-  expect(result.current.queue[0].id).toBe('replacement')
-  await act(async () => result.current.lessLikeThis())
-  expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback/id?revision=9', expect.objectContaining({ method: 'DELETE' }))
+  expect(calls.filter(call => call.includes('feedback'))).toHaveLength(1)
+  expect(result.current.repeat).toBe(false)
+  expect(result.current.feedbackNotice?.entry.id).toBe('wave-0')
+  expect(lastPreparation().target.entryId).toBe(before[0].id)
+  expect(lastPreparation().skippedEntryId).toBeUndefined()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.current?.id).toBe('manual-4')
+  act(() => result.current.seek(18))
+  await act(async () => result.current.undoFeedback())
+  expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback/id?revision=11', expect.objectContaining({ method: 'DELETE' }))
   expect(result.current.feedback).toBeUndefined()
-  expect(result.current.queue).toEqual(before)
-  expect(players[0].paused).toBe(false)
-  expect(players).toHaveLength(1)
+  expect(result.current.queue).toEqual(before.slice(1))
+  expect(result.current.position).toBe(18)
+  expect(players[1].paused).toBe(false)
+  expect(players).toHaveLength(2)
 })
 
-test('плашка исчезает через шесть секунд даже при смене экрана, оценку можно снять позже', async () => {
-  vi.stubGlobal('scrollTo', vi.fn())
-  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
-  render(<App />)
-  await click('Своя волна')
+test('последняя оценка ставит на паузу и сохраняет позицию даже после отмены', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.play(youtube[1]))
   await act(async () => { fireEvent.canPlay(players[0]) })
-  await click('Очередь')
+  act(() => result.current.seek(27))
+  await act(async () => result.current.lessLikeThis())
+  expect(result.current.feedbackNotice?.empty).toBe(true)
+  expect(result.current.controls.onNext).toBeNull()
+  expect(players[0].paused).toBe(true)
+  await act(async () => result.current.undoFeedback())
+  expect(result.current.position).toBe(27)
+  expect(result.current.playing).toBe(false)
+  expect(result.current.feedbackNotice).toBeUndefined()
+})
+
+test('отмена прошлой оценки во время окончания песни не прерывает автопереход', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => result.current.lessLikeThis())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => {
+    result.current.undoFeedback()
+    fireEvent.ended(players[1])
+  })
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(result.current.current?.id).toBe('wave-2')
+  expect(result.current.feedback).toBeUndefined()
+  expect(result.current.playing).toBe(true)
+})
+
+test('ошибку записи оценки можно повторить, ошибка загрузки сохраняет ручной трек', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => result.current.enqueue(youtube[4], true))
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError())
+  await act(async () => result.current.lessLikeThis())
+  expect(result.current.feedback).toBeUndefined()
+  expect(players).toHaveLength(1)
+  await act(async () => result.current.request!.failure!.retry())
+  await act(async () => { fireEvent.error(players[1]) })
+  expect(result.current.feedback?.entry.id).toBe('wave-0')
+  expect(result.current.queue[0].id).toBe('manual-4')
+  expect(result.current.request?.failure).toBeDefined()
+  await act(async () => result.current.request!.failure!.retry())
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(result.current.current?.id).toBe('manual-4')
+  expect(calls.filter(call => call.includes('feedback'))).toHaveLength(1)
+})
+
+test('плашка исчезает через шесть секунд, оценку можно снять позже', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
   vi.useFakeTimers()
   try {
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'id', queue: server }))
-    await click('Меньше такого')
+    await act(async () => result.current.lessLikeThis())
     await act(async () => vi.advanceTimersByTimeAsync(4000))
-    await click('К плееру')
-    expect(screen.getByRole('button', { name: 'Отменить' })).toBeTruthy()
+    await act(async () => { fireEvent.canPlay(players[1]) })
+    expect(result.current.feedbackNotice?.entry.id).toBe('wave-0')
     await act(async () => vi.advanceTimersByTimeAsync(2000))
-    expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
-    await click('Очередь')
-    expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
-    await click('Отменить оценку')
-    expect(fetch).toHaveBeenLastCalledWith('/api/queue/feedback/id?revision=8', expect.objectContaining({ method: 'DELETE' }))
-    expect(screen.getByRole('button', { name: 'Меньше такого' })).toBeTruthy()
+    expect(result.current.feedbackNotice).toBeUndefined()
+    await act(async () => result.current.undoFeedback())
+    expect(result.current.feedback).toBeUndefined()
+    expect(players[1].paused).toBe(false)
+    await act(async () => result.current.lessLikeThis())
+    expect(result.current.feedback?.entry.id).toBe('wave-1')
   } finally {
     vi.useRealTimers()
   }
 })
 
-test('после автоперехода можно отменить прошлую реакцию и оценить новый трек отдельно', async () => {
-  vi.stubGlobal('scrollTo', vi.fn())
-  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
-  render(<App />)
-  await click('Своя волна')
+test('перемешивание оставляет текущую песню, позицию, историю и все копии ручных записей', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
   await act(async () => { fireEvent.canPlay(players[0]) })
-  await click('Очередь')
-  const previous = server.current!
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'first', queue: server }))
-  await click('Меньше такого')
+  await act(async () => result.current.enqueue(youtube[3], true))
+  act(() => result.current.seek(21))
+  const before = result.current
+  await act(async () => result.current.shuffle())
+  expect(calls.at(-1)).toBe('POST /api/queue/shuffle?revision=9')
+  expect(result.current.queue).toEqual([...before.queue].reverse())
+  expect(result.current.position).toBe(21)
+  expect(result.current.current).toBe(before.current)
+  expect(result.current.history).toBe(before.history)
+  expect(players[0].paused).toBe(false)
+})
+
+test('повтор переживает паузу, новый запуск появляется в истории, ручной переход снимает повтор', async () => {
+  const { result } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  act(() => result.current.toggleRepeat())
+  act(() => result.current.controls.onToggle())
+  expect(result.current.repeat).toBe(true)
+  act(() => result.current.controls.onToggle())
+  act(() => result.current.seek(100))
   await act(async () => { fireEvent.ended(players[0]) })
+  expect(result.current.position).toBe(0)
+  expect(result.current.playing).toBe(true)
+  expect(result.current.history).toHaveLength(2)
+  expect(players).toHaveLength(1)
+  await act(async () => result.current.controls.onNext!())
   await act(async () => { fireEvent.canPlay(players[1]) })
-  expect(screen.getByTitle(previous.track.title)).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Меньше такого' })).toBeTruthy()
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json(server))
-  await click('Отменить')
-  expect(fetch).toHaveBeenLastCalledWith(`/api/queue/feedback/first?revision=${server.revision}`,
-    expect.objectContaining({ method: 'DELETE' }))
-  expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull()
-  expect(players[1].paused).toBe(false)
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ feedbackId: 'second', queue: server }))
-  await click('Меньше такого')
-  expect(fetch).toHaveBeenLastCalledWith(`/api/queue/feedback?revision=${server.revision}`, expect.objectContaining({
-    method: 'POST', body: JSON.stringify({ entryId: server.current!.entryId, action: 'less_like_this' }),
-  }))
+  expect(result.current.repeat).toBe(false)
+  expect(result.current.current?.id).toBe('wave-1')
+})
+
+test('выключение звука сохраняет последний уровень в обоих режимах плеера', async () => {
+  const { result } = renderHook(usePlayer)
+  act(() => result.current.setVolume(36))
+  act(() => result.current.toggleMute())
+  expect(result.current.volume).toBe(0)
+  act(() => result.current.toggleMute())
+  expect(result.current.volume).toBe(36)
+})
+
+test('Media Session управляет только звучащей записью, поддерживает частичный API и очищается при выходе', async () => {
+  const handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>()
+  const media = {
+    metadata: null, playbackState: 'none', setPositionState: vi.fn(),
+    setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
+      if (action === 'seekbackward') throw new Error('unsupported')
+      handlers.set(action, handler)
+    },
+  }
+  vi.stubGlobal('navigator', { mediaSession: media })
+  vi.stubGlobal('MediaMetadata', class { constructor(data: MediaMetadataInit) { Object.assign(this, data) } })
+  const { result, unmount } = renderHook(usePlayer)
+  await act(async () => result.current.startWave())
+  expect(media.metadata).toBeNull()
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const first = media.metadata
+  expect(first).toMatchObject({ title: result.current.current!.song.title, artist: youtube[0].artist,
+    artwork: [{ src: youtube[0].cover }] })
+  expect(media.playbackState).toBe('playing')
+  const send = (action: MediaSessionAction, details = {}) => handlers.get(action)!({ action, ...details })
+  act(() => { send('pause'); send('pause') })
+  expect(media.playbackState).toBe('paused')
+  act(() => { send('play'); send('play') })
+  expect(media.playbackState).toBe('playing')
+  expect(players[0].play).toHaveBeenCalledTimes(2)
+  act(() => send('seekto', { seekTime: -12 }))
+  expect(players[0].currentTime).toBe(0)
+  act(() => send('seekforward', { seekOffset: 5000 }))
+  expect(media.setPositionState).toHaveBeenLastCalledWith({
+    duration: youtube[0].seconds, position: youtube[0].seconds, playbackRate: 1,
+  })
+  act(() => send('previoustrack'))
+  expect(players).toHaveLength(1)
+  act(() => result.current.toggleRepeat())
+  await act(async () => send('nexttrack'))
+  expect(media.metadata).toBe(first)
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(media.metadata).toMatchObject({ title: result.current.current!.song.title, artist: youtube[1].artist })
+  expect(result.current.repeat).toBe(false)
+  await act(async () => send('previoustrack'))
+  await act(async () => { fireEvent.canPlay(players[2]) })
+  expect(media.metadata).toEqual(first)
+  unmount()
+  expect(media.metadata).toBeNull()
+  expect(media.playbackState).toBe('none')
+  expect(media.setPositionState).toHaveBeenLastCalledWith()
+  expect([...handlers.values()].every(handler => !handler)).toBe(true)
 })
 
 test('буферизация, подтверждение, перемотка, переключение и освобождение аудио', async () => {

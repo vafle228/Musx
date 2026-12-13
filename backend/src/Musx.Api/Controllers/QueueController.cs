@@ -86,6 +86,14 @@ public sealed class QueueController : ControllerBase
         string entryId, [FromQuery, BindRequired] long revision, CancellationToken cancellationToken) =>
         queue.EditAsync(session.Owner, revision, entryId, null, cancellationToken);
 
+    [HttpPost("shuffle", Name = "ShuffleQueue")]
+    [EndpointSummary("Перемешать все следующие записи, включая добавленные вручную")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status409Conflict)]
+    public Task<PlaybackQueue> ShuffleAsync([FromQuery, BindRequired] long revision, CancellationToken cancellationToken) =>
+        queue.ShuffleAsync(session.Owner, revision, cancellationToken);
+
     [HttpPost("feedback", Name = "ReduceSimilar")]
     [EndpointSummary("Применить «Меньше такого» к текущей записи")]
     [ProducesResponseType<Feedback>(Status201Created, MediaTypeNames.Application.Json)]

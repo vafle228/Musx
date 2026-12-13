@@ -282,6 +282,30 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.ToTable("SavedAlbums");
                 });
 
+            modelBuilder.Entity("Musx.Core.Entities.TastePreference", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Confirmed")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Draft")
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("TastePreferences");
+                });
+
             modelBuilder.Entity("Musx.Core.Entities.Track", b =>
                 {
                     b.Property<Guid>("Id")
@@ -438,6 +462,15 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.HasOne("Musx.Core.Entities.Account", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.TastePreference", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithOne()
+                        .HasForeignKey("Musx.Core.Entities.TastePreference", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

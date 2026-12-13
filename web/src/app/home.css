@@ -43,7 +43,11 @@
 .restart .mx-button[data-variant="quiet"] { background: var(--mx-surface); }
 
 .home h2 { font-size: clamp(32px, 2.8vw, 40px); }
-.moods h2 { margin: 6px 0 22px; }
+.moods .heading { margin: 6px 0 22px; }
+.shelf-arrows { display: flex; gap: var(--mx-space-1); }
+.shelf-arrows .mx-button { background: var(--mx-raised); }
+.shelf-arrows .mx-button:disabled { color: var(--mx-disabled); opacity: .65; }
+.moods .shelf { scrollbar-width: none; }
 .shelf {
   display: grid;
   grid-auto-flow: column;
@@ -137,7 +141,13 @@
     padding-bottom: 16px;
   }
   .wave .choose { top: calc(50% + 24px); min-height: var(--mx-target); padding-inline: 18px; gap: 10px; }
-  .moods h2 { margin: 18px 0 24px; }
+  .moods .heading { margin: 18px 0 24px; min-height: auto; }
+  .shelf-arrows { display: none; }
+  .moods .shelf {
+    margin-inline-end: calc(-1 * var(--edge));
+    padding-inline-end: var(--edge);
+    grid-auto-columns: calc((100% - 48px) / 2);
+  }
   .home h2 { font-size: clamp(24px, 7vw, 28px); }
   .shelf { scrollbar-width: none; }
   .shelf > button { font-size: 17px; }
@@ -145,7 +155,7 @@
   .shelf .mx-artwork img { border-radius: var(--mx-radius-field); }
   .populated { --wave-height: clamp(152px, 21dvh, 200px); --tile: clamp(46px, 14.9vw, 58px); }
   .populated h2 { font-size: clamp(20px, 6vw, 24px); }
-  .populated .moods h2 { margin-block: 16px; }
+  .populated .moods .heading { margin-block: 16px; }
   .populated .shelf > button { font-size: clamp(13px, 3.6vw, 15px); border-radius: 10px; gap: 8px; }
   .populated .shelf .mx-artwork img { border-radius: 10px; }
   .recent { margin-top: 22px; }

@@ -70,7 +70,7 @@ public sealed class WaveAccountTests : AccountFixture
     }
 
     [Test]
-    public async Task ReduceSimilar_SkipsRejectedReplacement_WhenPlaylistStartsOnAnotherHost()
+    public async Task ReduceSimilar_PreservesPlaylist_WhenStartingOnAnotherHost()
     {
         var session = await RegisterAndListenAsync();
         await ReduceSimilarAsync();
@@ -80,8 +80,7 @@ public sealed class WaveAccountTests : AccountFixture
 
         var feedback = await ReduceSimilarAsync(client, playlist);
 
-        feedback.Replacement.Should().NotBeNull();
-        feedback.Replacement!.Inserted.Track.TrackId.Should().NotBe(FavoriteId);
+        feedback.Queue.Upcoming.Should().BeEquivalentTo(playlist.Upcoming, options => options.WithStrictOrdering());
         feedback.Queue.Upcoming.Should().NotContain(entry => entry.Track.TrackId == FavoriteId);
     }
 

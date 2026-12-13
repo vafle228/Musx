@@ -11,6 +11,9 @@ function Fixture() {
   const [source, setSource] = useState<SourceName>('Spotify')
   const [playing, setPlaying] = useState(true)
   const [liked, setLiked] = useState(false)
+  const [repeat, setRepeat] = useState(false)
+  const [volume, setVolume] = useState(70)
+  const [muted, setMuted] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
   const [longMixes, setLongMixes] = useState(false)
   const [position, setPosition] = useState(3972)
@@ -36,6 +39,9 @@ function Fixture() {
           state="playing" onClick={() => setEvent('Обложка')} />
       </div>
       <MiniPlayer track={track} liked={liked} queueOpen={queueOpen} playing={playing}
+        modes={{ repeat, onRepeat: () => setRepeat(!repeat), onShuffle: () => setEvent('Перемешать') }}
+        less={false} onLess={() => setEvent('Оценка')}
+        volume={{ value: muted ? 0 : volume, onChange: setVolume, onMute: () => setMuted(!muted) }}
         position={position} duration={4722} onSeek={setPosition} onToggle={() => setPlaying(!playing)}
         onOpen={() => setEvent('Плеер')} onQueue={() => setQueueOpen(!queueOpen)} onLike={() => setLiked(!liked)}
         onPrevious={() => setEvent('Назад')} onNext={() => setEvent('Дальше')} />
