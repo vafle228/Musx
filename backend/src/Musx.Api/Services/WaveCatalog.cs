@@ -117,7 +117,7 @@ public sealed class WaveCatalog
             throw;
         }
 
-        return Interleave(await youtubeTask, await yandexTask, limit);
+        return Interleave(await youtubeTask, await yandexTask);
     }
 
     private async Task<Track[]> SearchYouTubeAsync(
@@ -140,14 +140,14 @@ public sealed class WaveCatalog
         return results.Select(Create).ToArray();
     }
 
-    private static Track[] Interleave(Track[] youtube, Track[] yandex, int limit)
+    private static Track[] Interleave(Track[] youtube, Track[] yandex)
     {
-        var tracks = new List<Track>(limit);
-        for (var i = 0; i < Math.Max(youtube.Length, yandex.Length) && tracks.Count < limit; i++)
+        var tracks = new List<Track>(youtube.Length + yandex.Length);
+        for (var i = 0; i < Math.Max(youtube.Length, yandex.Length); i++)
         {
             if (i < youtube.Length)
                 tracks.Add(youtube[i]);
-            if (i < yandex.Length && tracks.Count < limit)
+            if (i < yandex.Length)
                 tracks.Add(yandex[i]);
         }
 

@@ -153,7 +153,7 @@ public sealed class PreparationService
                 throw;
 
             var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
-            var plan = session.Omit(id) with { Queue = queue with { Current = alternative, Upcoming = rest } };
+            var plan = session.Omit(queue.Current.Track) with { Queue = queue with { Current = alternative, Upcoming = rest } };
 
             return (plan, await PrepareTrackAsync(alternative.Track.TrackId, yandex, cancellationToken));
         }

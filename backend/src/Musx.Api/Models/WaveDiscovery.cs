@@ -15,13 +15,5 @@ internal sealed class WaveDiscovery
         _ = shared.Value;
     }
 
-    public Track[]? Ready
-    {
-        get
-        {
-            var shared = Volatile.Read(ref radio);
-
-            return shared is { IsValueCreated: true } && shared.Value.IsCompletedSuccessfully ? shared.Value.Result : null;
-        }
-    }
+    public Task<Track[]>? Pending => Volatile.Read(ref radio)?.Value;
 }

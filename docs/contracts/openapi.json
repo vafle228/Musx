@@ -3490,6 +3490,15 @@
           "yandexConnected": {
             "type": "boolean",
             "default": false
+          },
+          "alternatives": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Track"
+            }
           }
         }
       },

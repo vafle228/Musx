@@ -34,6 +34,10 @@ export function Actions({ label, children, close }: {
 }
 
 type TrackProps = { song: Song; source?: SourceName; active?: boolean; playlistId?: string }
+type SearchProps = {
+  picker?: { alternatives: SourceName[]; onSourceChange: (source: SourceName) => void }
+  onPick?: (song: Song) => void
+}
 
 export function SongActions({ song, source, active = true, playlistId, close }: TrackProps & { close: () => void }) {
   const { player, openPlayer } = useMusic()
@@ -67,18 +71,20 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
   </Actions>
 }
 
-export function Track({ song, source, active, playlistId }: TrackProps) {
+export function Track({ song, source, active, playlistId, picker, onPick }: TrackProps & SearchProps) {
   const { player, openPlayer } = useMusic()
   const [more, setMore] = useState(false)
-  const isCurrent = active ?? player.isCurrent(song)
-  return <div className="track" onClickCapture={event => {
+  const isCurrent = !onPick && (active ?? player.isCurrent(song))
+  const play = onPick ?? player.play
+  const alternatives = picker?.alternatives ?? (onPick || source ? [] : song.sources)
+  return <div className={onPick ? undefined : 'track'} onClickCapture={event => {
     const row = event.currentTarget
     row.toggleAttribute('data-menu-below', row.getBoundingClientRect().top < 200)
   }}>
     <TrackRow track={player.select(song, source)} state={isCurrent ? 'playing' : 'idle'}
-      onClick={isCurrent ? openPlayer : () => player.play(song, source)}
-      onMore={() => setMore(true)} alternatives={source ? [] : song.sources}
-      onSourceChange={source => player.setSource(song, source)} />
+      onClick={isCurrent ? openPlayer : () => play(song, source)}
+      onMore={onPick ? undefined : () => setMore(true)} alternatives={alternatives}
+      onSourceChange={picker?.onSourceChange ?? (source => player.setSource(song, source))} />
     {more && <SongActions song={song} source={source} active={isCurrent} playlistId={playlistId} close={() => setMore(false)} />}
   </div>
 }

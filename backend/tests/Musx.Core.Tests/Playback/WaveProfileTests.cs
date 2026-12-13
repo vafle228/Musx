@@ -11,6 +11,37 @@ public sealed class WaveProfileTests
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-12T12:00:00Z");
 
     [Test]
+    public void Pick_CountsCrossPlatformFavoriteOnlyOnce_WhenTheRadioReturnsTwoPublications()
+    {
+        var favorite = Song("yt", "Mira - Topic") with { Recording = new Recording("MIRA", "SUN", 180_000) };
+        var other = Song("ym:1", "Mira") with { Recording = new Recording("MIRA", "SUN", 181_000) };
+        var profile = new WaveProfile([], [], ["yt", "b"], [], Now, [favorite]);
+        var radio = new WaveRanking(2, [other, favorite, Song("a"), Song("b"), Song("c"), Song("d")]);
+
+        var tracks = profile.Pick([radio], [], [], 6);
+
+        tracks.Should().Equal("a", "ym:1", "c", "b", "d");
+    }
+
+    [Test]
+    public void Pick_ExcludesMatchingRecordings_WhenAlreadyPlayedQueuedSkippedOrRejected()
+    {
+        var played = RecordingCandidate("played");
+        var manual = RecordingCandidate("queued") with { Manual = true };
+        var skipped = RecordingCandidate("skipped");
+        var disliked = RecordingCandidate("disliked");
+        var removed = RecordingCandidate("removed");
+        var feedback = new WaveFeedback { TrackId = disliked.TrackId, Artist = disliked.Artist };
+        var profile = new WaveProfile([], [feedback], [], [skipped], Now, [disliked]);
+        var copies = new[] { played, manual, skipped, disliked, removed }
+            .Select(track => track with { TrackId = "copy-" + track.TrackId });
+
+        var tracks = profile.Pick([new WaveRanking(2, copies.Append(Song("new")))], [played], [manual], 5, [removed]);
+
+        tracks.Should().Equal("new");
+    }
+
+    [Test]
     public void Pick_BlendsTwoFamiliarTracksWithThreeDiscoveries_WhenBothPoolsAreLarge()
     {
         var profile = new WaveProfile([], [], ["a", "b", "c"], [], Now);
@@ -138,6 +169,9 @@ public sealed class WaveProfileTests
     }
 
     private static WaveCandidate Song(string id, string? artist = null) => new(id, artist ?? id, TrackKinds.Music);
+
+    private static WaveCandidate RecordingCandidate(string id) =>
+        Song(id) with { Recording = new Recording(id, "Sun", 180_000) };
 
     private static Listening Listen(string trackId, long listened, int age = 0, bool mix = false)
     {
