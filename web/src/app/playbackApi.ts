@@ -20,8 +20,13 @@ type PrepareRequest = {
 
 export async function searchTracks(query: string, signal: AbortSignal, provider?: Provider) {
   const response = await request('/search', signal, 'POST', { query, provider })
-  const { items, yandexConnected }: { items: TrackData[]; yandexConnected?: boolean } = await response.json()
-  return { songs: items.map(trackSong), yandexConnected: yandexConnected === true }
+  const { items, yandexConnected, alternatives }: {
+    items: TrackData[]; yandexConnected?: boolean; alternatives?: Record<string, TrackData> | null
+  } = await response.json()
+  return {
+    songs: items.map(trackSong), yandexConnected: yandexConnected === true,
+    alternatives: new Map(Object.entries(alternatives ?? {}).map(([id, track]) => [id, trackSong(track)])),
+  }
 }
 
 export function release(audio: HTMLAudioElement) {

@@ -12,13 +12,14 @@ internal sealed record PlaybackSession
     public Guid? YandexConnectionId { get; init; }
     public Track[] Recent { get; init; } = [];
     public Track[] Skipped { get; init; } = [];
+    public Track[] Scrolled { get; init; } = [];
     public Track[] Pool { get; init; } = [];
     public WaveDiscovery? Discovery { get; init; }
     public Track[] Alternatives { get; init; } = [];
     public WaveFeedback[] GuestFeedback { get; init; } = [];
-    public string[] Omitted { get; init; } = [];
+    public Track[] Omitted { get; init; } = [];
     public string? MoodId { get; init; }
 
-    public PlaybackSession Omit(string trackId) =>
-        this with { Omitted = Omitted.Append(trackId).TakeLast(RecentLimit).ToArray() };
+    public PlaybackSession Omit(Track track) =>
+        this with { Omitted = Omitted.Append(track).TakeLast(RecentLimit).ToArray() };
 }

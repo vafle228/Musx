@@ -37,11 +37,14 @@ public sealed class QueueService
         EntryFactory.ValidateTrack(request.TrackId, request.SourceId);
         var track = await search.LookupAsync(owner, request.TrackId, cancellationToken);
         var item = EntryFactory.Create(track, "manual", request.SourceId);
+        var added = TrackFactory.Candidate(track);
 
         return await store.UpdateAsync(owner, revision, session =>
         {
             var queue = session.Queue;
-            Entry[] upcoming = request.Placement == "next" ? [item, .. queue.Upcoming] : [.. queue.Upcoming, item];
+            var rest = queue.Upcoming.Where(entry => entry.Origin != "wave"
+                || !added.SameRecording(TrackFactory.Candidate(entry.Track)));
+            Entry[] upcoming = request.Placement == "next" ? [item, .. rest] : [.. rest, item];
 
             return Task.FromResult(session with { Queue = queue with { Upcoming = upcoming } });
         }, cancellationToken);
@@ -67,7 +70,7 @@ public sealed class QueueService
                 upcoming.Insert(index, item);
             }
             else if (item.Origin == "wave")
-                session = session.Omit(item.Track.TrackId);
+                session = session.Omit(item.Track);
 
             var queue = session.Queue with { Upcoming = upcoming.ToArray() };
 
@@ -116,7 +119,7 @@ public sealed class QueueService
             var change = new FeedbackChange(current.EntryId, index, replacement);
             cache.Set((owner, id), change, TimeSpan.FromDays(1));
 
-            return Replace(session.Omit(replacement.Removed.Track.TrackId), index, replacement.Inserted);
+            return Replace(session.Omit(replacement.Removed.Track), index, replacement.Inserted);
         }, cancellationToken);
 
         return new Feedback(id, queue, replacement);
@@ -149,18 +152,23 @@ public sealed class QueueService
                 return session;
 
             var removed = change.Replacement.Removed;
-            var omitted = session.Omitted.Where(trackId => trackId != removed.Track.TrackId).ToArray();
+            var original = TrackFactory.Candidate(removed.Track);
+            if (session.Queue.Upcoming.Any(entry => entry.Origin == "manual"
+                && original.SameRecording(TrackFactory.Candidate(entry.Track))))
+                return session;
+
+            var omitted = session.Omitted.Where(track => track.TrackId != removed.Track.TrackId).ToArray();
 
             return Replace(session with { Omitted = omitted }, change.Index, removed);
         }, cancellationToken);
 
     private static Track? ReplacementTrack(PlaybackSession session, Track current)
     {
-        var used = session.Queue.Upcoming.Select(item => item.Track.TrackId)
-            .Concat(session.Recent.Select(track => track.TrackId)).Concat(session.Omitted).ToHashSet();
+        var used = session.Queue.Upcoming.Select(item => item.Track)
+            .Concat(session.Recent).Concat(session.Omitted).Select(TrackFactory.Candidate).ToArray();
 
         var artist = WaveCandidate.NormalizeArtist(current.Artist);
-        return session.Alternatives.FirstOrDefault(track => !used.Contains(track.TrackId)
+        return session.Alternatives.FirstOrDefault(track => !used.Any(TrackFactory.Candidate(track).SameRecording)
             && !string.Equals(WaveCandidate.NormalizeArtist(track.Artist), artist, StringComparison.OrdinalIgnoreCase));
     }
 

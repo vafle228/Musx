@@ -10,6 +10,7 @@ using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Settings;
 using Musx.Infrastructure.Providers.Yandex.Interfaces;
+using Musx.Infrastructure.Providers.Yandex.Models;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using NUnit.Framework;
 
@@ -151,6 +152,97 @@ public sealed class YandexConnectionTests : AccountFixture
     }
 
     [Test]
+    public async Task Search_GroupsOnlyMatchingRecordings_AndPreservesTheSelectedSource()
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Mira - Sun (Official Audio)", "Mira - Topic", TimeSpan.FromMinutes(3), "music")];
+        login.Music.SearchResults =
+        [
+            new("42", "Sun", "Mira", TimeSpan.FromSeconds(181), "https://avatars.yandex.net/cover"),
+            new("57", "Sun (Live)", "Mira", TimeSpan.FromSeconds(181), null)
+        ];
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "Mira Sun", limit = 2 });
+        var page = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+        var alternative = page.Alternatives![VideoId];
+        var prepared = await PrepareAsync(new PrepareRequest(new Target("track", alternative.TrackId), alternative.DefaultSourceId));
+
+        page.Items.Select(track => track.TrackId).Should().Equal(VideoId, "ym:57");
+        page.Alternatives.Should().ContainSingle();
+        alternative.TrackId.Should().Be(TrackId);
+        alternative.CoverUrl.Should().Be("https://avatars.yandex.net/cover");
+        prepared.SourceId.Should().Be(SourceId);
+        prepared.Track.TrackId.Should().Be(TrackId);
+    }
+
+    [Test]
+    public async Task Search_ShowsEveryPublication_WhenTheMatchIsAmbiguous()
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Sun", "Mira", TimeSpan.FromMinutes(3), "music")];
+        login.Music.SearchResults =
+        [
+            new("42", "Sun", "Mira", TimeSpan.FromSeconds(179), null),
+            new("57", "Sun", "Mira", TimeSpan.FromSeconds(181), null)
+        ];
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "Mira Sun" });
+        var page = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+
+        page.Items.Select(track => track.TrackId).Should().Equal(VideoId, TrackId, "ym:57");
+        page.Alternatives.Should().BeNull();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Wave_DropsMatchingPublicationFromUpcoming_ButKeepsTheLiveVersion(bool skipped)
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Sun", "Mira - Topic", TimeSpan.FromMinutes(3), "music")];
+        login.Music.SearchResults =
+        [
+            new("42", "Sun", "Mira", TimeSpan.FromMinutes(3), null),
+            new("57", "Sun (Live)", "Mira", TimeSpan.FromMinutes(3), null)
+        ];
+
+        var queue = await StartMoodAsync();
+        var offered = queue.Upcoming.Select(item => item.Track.TrackId).ToList();
+        for (var i = 0; i < 5; i++)
+        {
+            queue = await AdvanceAsync(queue, 1, true, skipped);
+            offered.AddRange(queue.Upcoming.Select(item => item.Track.TrackId));
+        }
+
+        offered.Should().NotContain(TrackId).And.Contain("ym:57");
+    }
+
+    [Test]
+    public async Task Enqueue_ReplacesAutomaticCopyButKeepsManualOnes_WhenSourcesMatch()
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Moon", "Other", TimeSpan.FromMinutes(3), "music")];
+        login.Music.SearchResults = [new("42", "Sun", "Mira", TimeSpan.FromMinutes(3), null)];
+        var queue = await StartMoodAsync();
+        queue.Upcoming.Should().Contain(entry => entry.Track.TrackId == TrackId);
+        const string CopyId = "ytmatching1";
+        Search.Results = [new(CopyId, "Sun", "Mira - Topic", TimeSpan.FromMinutes(3), "music")];
+        using var found = await Client.PostAsJsonAsync("/search", new { query = "Mira Sun" });
+        found.EnsureSuccessStatusCode();
+
+        using var first = await Client.PostAsJsonAsync($"/queue/entries?revision={queue.Revision}",
+            new EnqueueRequest(CopyId, "next"));
+        first.EnsureSuccessStatusCode();
+        using var second = await Client.PostAsJsonAsync($"/queue/entries?revision={queue.Revision + 1}",
+            new EnqueueRequest(TrackId, "last"));
+        second.EnsureSuccessStatusCode();
+        var result = (await second.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+
+        result.Upcoming[0].Track.TrackId.Should().Be(CopyId);
+        result.Upcoming[^1].Track.TrackId.Should().Be(TrackId);
+        result.Upcoming.Where(entry => entry.Origin == "wave").Should().NotContain(entry => entry.Track.TrackId == TrackId);
+    }
+
+    [Test]
     public async Task Search_InterleavesSources_AndAppliesOneTotalLimit()
     {
         await ConnectAsync();
@@ -252,6 +344,46 @@ public sealed class YandexConnectionTests : AccountFixture
         login.Music.SeedId.Should().Be("42");
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Advance_KeepsScrolledTracksOutOfLaterRefills_WhenYandexRepeatsTheSamePage(bool preload)
+    {
+        await ConnectAsync();
+        login.Music.UseFocusPlaylist();
+        var queue = await StartMoodAsync();
+        var offered = queue.Upcoming.Prepend(queue.Current!).Select(item => item.Track.TrackId).ToList();
+
+        foreach (var steps in new[] { 3, 1, 3, 1, 2, 1, 1, 1, 1, 1 })
+        {
+            var previous = queue.Upcoming;
+            queue = await AdvanceAsync(queue, steps, preload);
+            queue.Current!.Track.TrackId.Should().Be(previous[steps - 1].Track.TrackId);
+            queue.Upcoming.Should().HaveCount(5);
+            offered.AddRange(queue.Upcoming.Skip(previous.Length - steps).Select(item => item.Track.TrackId));
+        }
+
+        login.Music.SearchCount.Should().BeGreaterThan(1);
+        offered.Should().OnlyHaveUniqueItems();
+    }
+
+    [Test]
+    public async Task Advance_StopsBeforeReplayingEarlySkips_WhenYandexAndReserveAreExhausted()
+    {
+        await ConnectAsync();
+        var queue = await StartMoodAsync();
+        var played = new List<string> { queue.Current!.Track.TrackId };
+
+        while (queue.Upcoming.Length > 0 && played.Count < 15)
+        {
+            queue = await AdvanceAsync(queue, 1, false);
+            played.Add(queue.Current!.Track.TrackId);
+        }
+
+        login.Music.SearchCount.Should().BeGreaterThan(1);
+        played.Should().Contain(["ym:42", "ym:57"]).And.OnlyHaveUniqueItems();
+        queue.Upcoming.Should().BeEmpty();
+    }
+
     [Test]
     public async Task Activate_CrossesProviders_WithPreloadAndManualSource()
     {
@@ -351,6 +483,31 @@ public sealed class YandexConnectionTests : AccountFixture
         response.EnsureSuccessStatusCode();
         Search.Query.Should().Be("music");
         login.Music.Query.Should().BeNull();
+    }
+
+    private async Task<PlaybackQueue> StartMoodAsync()
+    {
+        var prepared = await PrepareAsync(new PrepareRequest(new Target("wave", MoodId: "focus")));
+        using var response = await ActivateAsync(prepared, 0);
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+    }
+
+    private async Task<PlaybackQueue> AdvanceAsync(PlaybackQueue queue, int steps, bool preload, bool skipped = true)
+    {
+        var target = new Target("entry", EntryId: queue.Upcoming[steps - 1].EntryId);
+        var skip = skipped ? queue.Current!.EntryId : null;
+        var prepared = await PrepareAsync(preload
+            ? new PrepareRequest(target, Preload: true)
+            : new PrepareRequest(target, SkippedEntryId: skip, AdvanceCount: steps));
+        var activation = preload
+            ? new Activation(prepared.PreparationId, skip, steps)
+            : new Activation(prepared.PreparationId);
+        using var response = await Client.PutAsJsonAsync($"/queue/current?revision={queue.Revision}", activation);
+        response.EnsureSuccessStatusCode();
+
+        return (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;
     }
 
     private async Task<Session> ConnectAsync()

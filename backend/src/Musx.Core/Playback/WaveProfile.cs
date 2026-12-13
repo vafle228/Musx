@@ -12,13 +12,17 @@ public sealed class WaveProfile
     private readonly Dictionary<string, double> tracks = [];
     private readonly Dictionary<string, double> artists = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> excluded = [];
+    private readonly List<Recording> rejected = [];
+    private readonly List<(Recording Recording, double Score)> favorites = [];
+    private readonly Dictionary<string, Recording> recordings = [];
 
     public WaveProfile(
         IEnumerable<Listening> history,
         IEnumerable<WaveFeedback> feedback,
         IEnumerable<string> likes,
         IEnumerable<WaveCandidate> skips,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        IEnumerable<WaveCandidate>? known = null)
     {
         foreach (var row in history)
         {
@@ -37,6 +41,9 @@ public sealed class WaveProfile
         foreach (var skip in skips)
         {
             excluded.Add(skip.TrackId);
+            if (skip.Recording is not null)
+                rejected.Add(skip.Recording);
+
             artists[skip.ArtistKey] = Math.Min(0, artists.GetValueOrDefault(skip.ArtistKey)) - 2;
         }
 
@@ -45,25 +52,69 @@ public sealed class WaveProfile
             excluded.Add(reaction.TrackId);
             artists[WaveCandidate.NormalizeArtist(reaction.Artist)] = -4;
         }
+
+        foreach (var track in known ?? [])
+        {
+            if (track.Recording is null)
+                continue;
+
+            recordings[track.TrackId] = track.Recording;
+            if (excluded.Contains(track.TrackId))
+                rejected.Add(track.Recording);
+            else if (tracks.TryGetValue(track.TrackId, out var score))
+                favorites.Add((track.Recording, score));
+        }
     }
 
-    public bool Allows(string trackId) => !excluded.Contains(trackId);
+    public bool Allows(WaveCandidate track) => !excluded.Contains(track.TrackId)
+        && (track.Recording is null || !rejected.Any(track.Recording.Matches));
 
     public double Preference(string trackId) => tracks.GetValueOrDefault(trackId);
+
+    public IEnumerable<WaveCandidate> Unused(IEnumerable<WaveCandidate> candidates, IEnumerable<WaveCandidate> used)
+    {
+        var ids = new HashSet<string>();
+        var played = new HashSet<Recording>();
+        foreach (var track in used)
+        {
+            ids.Add(track.TrackId);
+            if (track.Recording is not null)
+                played.Add(track.Recording);
+            if (recordings.TryGetValue(track.TrackId, out var original))
+                played.Add(original);
+        }
+
+        return candidates.Where(track => !ids.Contains(track.TrackId)
+            && (track.Recording is null || !played.Any(track.Recording.Matches)));
+    }
+
+    private double Preference(WaveCandidate track)
+    {
+        var score = Preference(track.TrackId);
+        if (track.Recording is null)
+            return score;
+
+        // Лайк и история с другой площадки делают песню знакомой без двойного бонуса.
+        foreach (var favorite in favorites)
+            if (favorite.Score > score && track.Recording.Matches(favorite.Recording))
+                score = favorite.Score;
+
+        return score;
+    }
 
     public string[] Pick(
         IEnumerable<WaveRanking> sources,
         IReadOnlyList<WaveCandidate> recent,
         IReadOnlyList<WaveCandidate> upcoming,
-        int count)
+        int count,
+        IReadOnlyList<WaveCandidate>? omitted = null)
     {
         var sequence = recent.Concat(upcoming).ToList();
-        var used = sequence.Select(track => track.TrackId).ToHashSet();
-        var ranked = Rank(sources).Where(track => !used.Contains(track.TrackId)).ToList();
+        var ranked = Unused(Rank(sources), sequence.Concat(omitted ?? [])).ToList();
 
         // Прослушанное открытие уже стало знакомым. Балансируем только рекомендации впереди.
         var pending = upcoming.Count(track => !track.Manual);
-        var familiar = upcoming.Count(track => !track.Manual && Preference(track.TrackId) > 0);
+        var familiar = upcoming.Count(track => !track.Manual && Preference(track) > 0);
         var result = new List<string>();
         while (result.Count < count && ranked.Count > 0)
         {
@@ -71,17 +122,17 @@ public sealed class WaveProfile
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var fresh = ranked.Where(track => !avoid.Contains(track.ArtistKey));
             var wantFamiliar = familiar + 1 <= FamiliarShare * (pending + result.Count + 1) + 0.5;
-            var next = fresh.FirstOrDefault(track => (Preference(track.TrackId) > 0) == wantFamiliar)
+            var next = fresh.FirstOrDefault(track => (Preference(track) > 0) == wantFamiliar)
                 ?? fresh.FirstOrDefault()
                 ?? ranked.FirstOrDefault(track => !string.Equals(
                     track.ArtistKey, sequence.LastOrDefault()?.ArtistKey, StringComparison.OrdinalIgnoreCase));
             if (next is null)
                 break;
 
-            if (Preference(next.TrackId) > 0)
+            if (Preference(next) > 0)
                 familiar++;
 
-            ranked.Remove(next);
+            ranked.RemoveAll(next.SameRecording);
             sequence.Add(next);
             result.Add(next.TrackId);
         }
@@ -100,7 +151,7 @@ public sealed class WaveProfile
                 .DistinctBy(track => track.TrackId);
             foreach (var (position, track) in tracks.Index())
             {
-                if (!Allows(track.TrackId))
+                if (!Allows(track))
                     continue;
 
                 tracksById.TryAdd(track.TrackId, track);
@@ -109,7 +160,7 @@ public sealed class WaveProfile
         }
 
         return tracksById.Values.OrderByDescending(track => scores[track.TrackId]
-            + Math.Log(1 + Preference(track.TrackId))
+            + Math.Log(1 + Preference(track))
             + 0.3 * Math.Clamp(artists.GetValueOrDefault(track.ArtistKey), -4, 3));
     }
 

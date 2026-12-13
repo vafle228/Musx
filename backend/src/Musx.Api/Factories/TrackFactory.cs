@@ -20,6 +20,10 @@ internal static class TrackFactory
 
     public static string SourceId(string id) => IsYandex(id) ? "ym_" + id[YandexPrefix.Length..] : "yt_" + id;
 
+    public static WaveCandidate Candidate(Track track) =>
+        new(track.TrackId, track.Artist, track.Kind, Recording: Recording.Identify(
+            track.Artist, track.Title, track.Sources[0].DurationMs, track.Kind));
+
     public static Track Create(string id, AudioStream audio) =>
         Create(id, audio.Title, audio.Artist, audio.Duration, IsYandex(id) ? TrackKinds.Music : TrackKinds.Uncertain)
             with { CoverUrl = audio.CoverUrl };

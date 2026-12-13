@@ -54,7 +54,10 @@ public sealed class SearchService
         if (id is null || TrackFactory.IsYandex(id))
             catalog.Remember(owner, tracks);
 
-        return new SearchPage(tracks, connections.Find(owner) is not null);
+        var connected = connections.Find(owner) is not null;
+        return connected && request.Provider is null && id is null
+            ? SearchPageFactory.Group(tracks, request.Limit)
+            : new SearchPage(tracks, connected);
     }
 
     internal async Task<Track> LookupAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken) =>

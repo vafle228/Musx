@@ -91,6 +91,32 @@ public sealed class PreloadTests : PlaybackFixture
     }
 
     [Test]
+    public async Task Advance_UsesPendingRadio_WhenTheLastPreloadExhaustsTheReserve()
+    {
+        var queue = await StartAsync();
+        const int ReserveSize = 9;
+        for (var i = 0; i < ReserveSize && queue.Upcoming.Length > 1; i++)
+        {
+            var ticket = await PreloadAsync(queue.Upcoming[0]);
+            using var play = await ConfirmAsync(ticket, queue.Revision, queue.Current!.EntryId, 1);
+            queue = await ReadQueueAsync(play);
+        }
+
+        Search.Results = [new(DiscoveryId, "Свет", "Мира", TimeSpan.FromMinutes(3), TrackKinds.Music)];
+        Search.Pending = new TaskCompletionSource<CancellationToken>();
+        Search.Resume = new TaskCompletionSource();
+        var last = await PreloadAsync(queue.Upcoming.Single());
+
+        var activation = ConfirmAsync(last, queue.Revision, queue.Current!.EntryId, 1);
+        await Search.Pending.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Search.Resume.SetResult();
+        using var completed = await activation.WaitAsync(TimeSpan.FromSeconds(3));
+        var actual = await ReadQueueAsync(completed);
+
+        actual.Upcoming.Should().ContainSingle(entry => entry.Track.TrackId == DiscoveryId);
+    }
+
+    [Test]
     public async Task Advance_KeepsWaveGoing_WhenRepeatedJumpsExhaustTheReserve()
     {
         var queue = await StartAsync();

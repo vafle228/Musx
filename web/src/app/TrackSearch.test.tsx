@@ -90,6 +90,49 @@ test('фильтр площадки меняет запрос, запоздал�
   ])
 })
 
+const grouped = {
+  items: [{ ...mix, sources: [{ durationMs: 181000 }] }],
+  yandexConnected: true, alternatives: { [mix.trackId]: yandex },
+}
+
+function chooseYandex() {
+  click('YouTube +1 — выбрать площадку')
+  const options = document.querySelector<HTMLElement>('.mx-options')!
+  fireEvent.click(within(options).getByRole('button', { name: 'Яндекс Музыка' }))
+}
+
+test.each([['Поиск', 'track'], ['Начать с песни', 'wave']])(
+  '%s — Enter использует выбранную публикацию с её обложкой, длительностью и ID', async (page, typeOfTarget) => {
+    api.mockResolvedValueOnce(Response.json(grouped))
+      .mockResolvedValueOnce(Response.json({ revision: 0 }))
+      .mockResolvedValueOnce(Response.json({ title: 'Нет доступа к треку' }, { status: 422 }))
+    click(page)
+    type('Mira')
+    await wait()
+    expect(screen.getAllByText('Ночной сет')).toHaveLength(1)
+    chooseYandex()
+    const hit = screen.getByRole('button', { name: /Включить Ночной сет, DJ Mira, Яндекс Музыка, 3:00/ })
+    expect(hit.querySelector('img')!.src).toBe(yandex.coverUrl)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Яндекс Музыка \+1/ }))
+    expect(api).toHaveBeenCalledTimes(1)
+    await act(async () => { enter() })
+    expect(JSON.parse(String(api.mock.calls.at(-1)![1]!.body))).toEqual({
+      target: { type: typeOfTarget, trackId: yandex.trackId }, sourceId: yandex.defaultSourceId,
+    })
+  })
+
+test('выбор второй площадки сбрасывается при следующем запросе с тем же результатом', async () => {
+  api.mockResolvedValueOnce(Response.json(grouped)).mockResolvedValueOnce(Response.json(grouped))
+  click('Поиск')
+  type('Mira')
+  await wait()
+  chooseYandex()
+  expect(screen.getByRole('button', { name: /Включить Ночной сет, DJ Mira, Яндекс Музыка/ })).toBeTruthy()
+  type('Ночной сет')
+  await wait()
+  expect(screen.getByRole('button', { name: /Включить Ночной сет, DJ Mira, YouTube, 3:01/ })).toBeTruthy()
+})
+
 test('ссылка Яндекс Музыки по Enter проверяет доступ и запускает волну с выбранным источником', async () => {
   api.mockResolvedValueOnce(Response.json({ title: 'Подключите Яндекс Музыку в профиле.' }, { status: 422 }))
     .mockResolvedValueOnce(Response.json({ items: [yandex], yandexConnected: true }))

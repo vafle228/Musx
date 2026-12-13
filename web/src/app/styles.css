@@ -110,7 +110,7 @@ main:focus { outline: none; }
 .app .mx-track:has(.mx-track-hit:enabled:hover) { background: var(--mx-hover); }
 .app .mx-track:has(.mx-options) { z-index: 4; }
 .app .mx-options { inset-block: auto 85%; }
-.track[data-menu-below] .mx-options { inset-block: 100% auto; }
+[data-menu-below] .mx-options { inset-block: 100% auto; }
 .actions {
   position: fixed;
   margin: 0;
@@ -267,7 +267,7 @@ main:focus { outline: none; }
   .matches { grid-column: 1 / -1; margin-top: 28px; }
   .match > .mx-button { padding-inline: 10px; gap: 4px; }
   .match > .mx-button span, .match .mx-track-time { display: none; }
-  .match .mx-track-meta { display: flex; grid-area: 2 / 2 / 3 / -1; flex-wrap: nowrap; }
+  .match .mx-track-meta:not(:has(.mx-picker)) { display: flex; grid-area: 2 / 2 / 3 / -1; flex-wrap: nowrap; }
   .match .mx-track-source { flex: none; }
   .match .mx-track-artist { padding-left: 8px; }
   .app .mx-search { min-height: 48px; }
@@ -277,4 +277,5 @@ main:focus { outline: none; }
   .history-row { display: block; }
   .history-row time { display: block; margin-top: 8px; }
   .match { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 8px; }
+  .match:has(.mx-picker) { gap: var(--mx-space-2); }
 }

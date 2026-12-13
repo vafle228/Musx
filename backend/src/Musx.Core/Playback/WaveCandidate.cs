@@ -1,8 +1,11 @@
 namespace Musx.Core.Playback;
 
-public sealed record WaveCandidate(string TrackId, string Artist, string Kind, bool Manual = false)
+public sealed record WaveCandidate(string TrackId, string Artist, string Kind, bool Manual = false, Recording? Recording = null)
 {
     public string ArtistKey => NormalizeArtist(Artist);
+
+    public bool SameRecording(WaveCandidate other) =>
+        TrackId == other.TrackId || Recording?.Matches(other.Recording) == true;
 
     public static string NormalizeArtist(string artist)
     {
