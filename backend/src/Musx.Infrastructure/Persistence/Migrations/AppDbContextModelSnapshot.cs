@@ -116,6 +116,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("ImportedFrom")
+                        .HasColumnType("text");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasColumnType("text");
@@ -283,6 +286,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ImportedFrom")
+                        .HasColumnType("text");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(80)
@@ -347,6 +353,28 @@ namespace Musx.Infrastructure.Persistence.Migrations
                         .HasName("PK_SavedPlaybacks");
 
                     b.ToTable("SavedPlaybacks");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.TasteImport", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Collection")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("History")
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("UserId", "Source");
+
+                    b.ToTable("TasteImports");
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.TastePreference", b =>
@@ -538,6 +566,15 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.HasOne("Musx.Core.Entities.Account", null)
                         .WithOne()
                         .HasForeignKey("Musx.Core.Entities.SavedPlayback", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.TasteImport", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

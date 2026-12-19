@@ -19,6 +19,7 @@ beforeEach(() => {
     if (path === '/api/queue') return Promise.resolve(Response.json(emptyQueue))
     if (path === '/api/taste') return Promise.resolve(Response.json({ status: 'new', revision: 0 }))
     if (path === '/api/collection') return Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
+    if (path === '/api/imports/yandex') return Promise.resolve(Response.json({ hasData: false }))
     if (path === '/api/connections/yandex') return Promise.resolve(Response.json({ enabled: false, connected: false }))
     return api(path, init)
   })

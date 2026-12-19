@@ -11,6 +11,6 @@ public sealed class PlaylistConfiguration : IEntityTypeConfiguration<Playlist>
         builder.HasKey(row => new { row.UserId, row.Id });
         builder.HasOne<Account>().WithMany().HasForeignKey(row => row.UserId);
         builder.Property(row => row.Sequence).UseIdentityByDefaultColumn();
-        builder.Property(row => row.Name).HasMaxLength(80);
+        builder.Property(row => row.Name).HasMaxLength(Playlist.NameLimit);
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 using Musx.Infrastructure.Providers.Models;
@@ -36,7 +37,11 @@ public sealed class YandexMusicProvider : IYandexMusic
         this.clock = clock;
     }
 
-    public static bool IsValidId(string? id) => id is { Length: > 0 and <= 15 } && id[0] != '0' && id.All(char.IsAsciiDigit);
+    public static bool IsValidId([NotNullWhen(true)] string? id) =>
+        id is { Length: > 0 and <= 15 } && id[0] != '0' && id.All(char.IsAsciiDigit);
+
+    public Task<YandexImportPage> ImportAsync(string category, CancellationToken cancellationToken) =>
+        RequestAsync(music => new YandexImportReader(music).ReadAsync(category, cancellationToken), cancellationToken);
 
     public async Task<YandexTrack[]> SearchAsync(string query, int limit, CancellationToken cancellationToken)
     {
@@ -113,18 +118,21 @@ public sealed class YandexMusicProvider : IYandexMusic
         {
             return await request(music);
         }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
-                                          && exception is YandexMusic.YandexMusicException or HttpRequestException
-                                              or IOException or OperationCanceledException)
+        catch (Exception exception) when (IsRequestFailure(exception, cancellationToken))
         {
             var status = (exception as YandexMusicApiException)?.StatusCode;
 
             throw new YandexMusicException(
                 unavailable: trackRequest && status == HttpStatusCode.NotFound,
                 unauthorized: status == HttpStatusCode.Unauthorized,
-                innerException: exception);
+                innerException: exception,
+                rateLimited: status == HttpStatusCode.TooManyRequests);
         }
     }
+
+    internal static bool IsRequestFailure(Exception exception, CancellationToken cancellationToken) =>
+        !cancellationToken.IsCancellationRequested
+        && exception is YandexMusic.YandexMusicException or HttpRequestException or IOException or OperationCanceledException;
 
     private static Uri StreamUrl(string id, TrackFileDownloadInfo? file)
     {

@@ -110,7 +110,8 @@ export function Albums() {
   const [id, setId] = useState<string>()
   const [dialog, setDialog] = useState<'create' | 'import'>()
   const playlist = library.playlists.find(list => list.id === id)
-  const imported = library.youtubeAlbums.find(item => item.id === id)
+  const imports = [...library.youtubeAlbums, ...library.yandexAlbums]
+  const imported = imports.find(item => item.id === id)
   const saved = library.albums.flatMap(name => albums.filter(song => song.album === name))
   const album = saved.find(song => song.album === id)
   if (!library.signedIn) return <section className="albums">
@@ -136,7 +137,7 @@ export function Albums() {
     </div>
     {!!library.albums.length &&
       <div className="shelf">
-        {library.youtubeAlbums.map(list => <button type="button" key={list.id} onClick={() => setId(list.id)}>
+        {imports.map(list => <button type="button" key={list.id} onClick={() => setId(list.id)}>
           <Cover song={list.tracks[0]} /><strong>{list.name}</strong><small>{trackCount(list.tracks.length)}</small>
         </button>)}
         {saved.map(song => <button type="button" key={song.album} onClick={() => setId(song.album)}>

@@ -4,6 +4,7 @@ public sealed class CollectionTrack
 {
     public long Sequence { get; private set; }
     public Guid UserId { get; init; }
+    public string? ImportedFrom { get; set; }
     // Без плейлиста запись относится к разделу «Мне нравится».
     public Guid? PlaylistId { get; init; }
     public required string TrackId { get; init; }

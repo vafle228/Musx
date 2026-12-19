@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, request } from './api'
 import { songKey, trackSong, type Song, type TrackData } from './catalog'
+import { useTasteImport } from './useTasteImport'
 
 export type Playlist<T = Song> = { id: string; name: string; tracks: T[] }
-type Collection<T = Song> = { likes: T[]; playlists: Playlist<T>[]; albums: string[]; youtubeAlbums: Playlist<T>[] }
+type Collection<T = Song> = {
+  likes: T[]
+  playlists: Playlist<T>[]
+  albums: string[]
+  youtubeAlbums: Playlist<T>[]
+  yandexAlbums: Playlist<T>[]
+}
 type Command = {
   method: 'GET' | 'PUT' | 'DELETE' | 'POST' | 'PATCH'
   path: string
@@ -11,7 +18,7 @@ type Command = {
   applies?: (collection: Collection) => boolean
 }
 
-const empty: Collection = { likes: [], playlists: [], albums: [], youtubeAlbums: [] }
+const empty: Collection = { likes: [], playlists: [], albums: [], youtubeAlbums: [], yandexAlbums: [] }
 const read: Command = { method: 'GET', path: '' }
 
 export function needsMembership(playlists: Playlist[], id: string, song: Song, add: boolean) {
@@ -29,6 +36,7 @@ function decode(data: Collection<TrackData>): Collection {
     playlists: data.playlists.map(playlist),
     albums: data.albums,
     youtubeAlbums: (data.youtubeAlbums ?? []).map(playlist),
+    yandexAlbums: (data.yandexAlbums ?? []).map(playlist),
   }
 }
 
@@ -39,6 +47,12 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const active = useRef<AbortController | null>(null)
+  const refreshAfterEdit = useRef(false)
+  const importer = useTasteImport(token, () => {
+    // При завершении импорта уже начатое чтение может вернуть старую коллекцию.
+    if (active.current) refreshAfterEdit.current = true
+    else void sync()
+  })
 
   // Не заменяем результат правки старым снимком при возвращении во вкладку.
   async function sync(commands: Command[] = [read]) {
@@ -81,6 +95,10 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
       if (active.current === controller) {
         active.current = null
         setBusy(false)
+        if (refreshAfterEdit.current) {
+          refreshAfterEdit.current = false
+          void sync()
+        }
       }
     }
   }
@@ -93,6 +111,7 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
     return () => {
       active.current?.abort()
       active.current = null
+      refreshAfterEdit.current = false
       document.removeEventListener('visibilitychange', visible)
     }
   }, [token])
@@ -134,7 +153,7 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
   }
 
   return {
-    ...collection, likes, liked, like, updateMetadata, picking, pick, busy, error,
+    ...collection, likes, liked, like, updateMetadata, picking, pick, busy, error, importer,
     signedIn: !!token, reload: () => sync(), saveAlbum, editPlaylist, setMembership,
   }
 }

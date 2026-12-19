@@ -60,6 +60,9 @@ public static class ServiceCollectionExtensions
             .AddScoped<HistoryService>()
             .AddScoped<PlaySignals>()
             .AddScoped<CollectionService>()
+            .AddSingleton(_ => CreateImportLimiter())
+            .AddScoped<TasteImportService>()
+            .AddScoped<ImportWriter>()
             .AddScoped<TasteCatalog>()
             .AddScoped<TasteService>()
             .AddScoped<TastePreviewService>()
@@ -82,6 +85,14 @@ public static class ServiceCollectionExtensions
             .AddScoped<AccountSession>()
             .AddScoped<AccountService>()
             .AddScoped<SessionService>();
+
+    private static PartitionedRateLimiter<Guid> CreateImportLimiter() =>
+        PartitionedRateLimiter.Create<Guid, Guid>(userId =>
+            RateLimitPartition.GetConcurrencyLimiter(userId, _ => new ConcurrencyLimiterOptions
+            {
+                PermitLimit = 1,
+                QueueLimit = 0
+            }));
 
     private static PartitionedRateLimiter<string> CreateAccountConcurrencyLimiter() =>
         PartitionedRateLimiter.Create<string, string>(_ =>

@@ -19,6 +19,7 @@ public class AppDbContext : DbContext
     public DbSet<SavedPlayback> SavedPlaybacks { get; set; }
     public DbSet<WaveFeedback> WaveFeedback { get; set; }
     public DbSet<TastePreference> TastePreferences { get; set; }
+    public DbSet<TasteImport> TasteImports { get; set; }
     public DbSet<Album> Albums { get; set; }
     public DbSet<Track> Tracks { get; set; }
     public DbSet<FavouriteAlbum> FavouriteAlbums { get; set; }
@@ -35,6 +36,7 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new SavedPlaybackConfiguration());
         modelBuilder.ApplyConfiguration(new WaveFeedbackConfiguration());
         modelBuilder.ApplyConfiguration(new TastePreferenceConfiguration());
+        modelBuilder.ApplyConfiguration(new TasteImportConfiguration());
         modelBuilder.ApplyConfiguration(new TrackConfiguration());
         modelBuilder.ApplyConfiguration(new AlbumConfiguration());
         modelBuilder.ApplyConfiguration(new FavouriteAlbumConfiguration());

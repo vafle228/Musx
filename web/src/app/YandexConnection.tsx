@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, SourceMark } from '@musx/design'
 import { ApiError, request } from './api'
+import type { TasteImport } from './useTasteImport'
+import { YandexImport } from './YandexImport'
 
 const path = '/connections/yandex'
 type Status = { enabled: boolean; connected: boolean }
@@ -35,7 +37,7 @@ function Copy({ value, label }: { value: string; label: string }) {
   }}>{message || label}</Button>
 }
 
-export function YandexConnection({ onChange }: { onChange: () => void }) {
+export function YandexConnection({ onChange, importer }: { onChange: () => void; importer?: TasteImport }) {
   const desktop = 'isTauri' in window && window.isTauri === true
   const [status, setStatus] = useState<Status>()
   const [pairing, setPairing] = useState<Pairing>()
@@ -43,12 +45,23 @@ export function YandexConnection({ onChange }: { onChange: () => void }) {
   const [error, setError] = useState('')
   const lifetime = useRef<AbortController>(null)
   const poll = useRef<AbortController>(null)
+  const connect = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
+    // Отзыв доступа может прийти уже после повторного открытия профиля.
     const controller = lifetime.current = new AbortController()
-    void checkStatus(controller.signal)
+    void checkStatus(controller.signal, status?.connected ? '' : undefined)
     return () => controller.abort()
-  }, [])
+  }, [importer?.connectionRevision])
+
+  useEffect(() => {
+    void importer?.load()
+  }, [importer?.load])
+
+  const expanded = !!importer?.selected
+  useEffect(() => {
+    if (expanded && status?.enabled && !status.connected) connect.current?.focus()
+  }, [expanded, status])
 
   // Ответ мог потеряться уже после сохранения или отзыва доступа на сервере.
   async function checkStatus(signal: AbortSignal, afterAction?: string) {
@@ -58,6 +71,7 @@ export function YandexConnection({ onChange }: { onChange: () => void }) {
       const state: Status = await response.json()
       if (signal.aborted) return
       setStatus(state)
+      if (afterAction !== undefined && state.connected && !status?.connected) importer?.show(true)
       setError(state.connected === status?.connected ? afterAction ?? '' : '')
       if (afterAction !== undefined) onChange()
     } catch {
@@ -95,6 +109,7 @@ export function YandexConnection({ onChange }: { onChange: () => void }) {
           return
         }
         setStatus(state)
+        if (state.connected) importer?.show(true)
         onChange()
       } catch (error) {
         if (signal.aborted) return
@@ -140,11 +155,12 @@ export function YandexConnection({ onChange }: { onChange: () => void }) {
     }
   }
 
-  if (status ? !status.enabled : !error) return null
+  if (!status && !error) return null
+  if (status && !status.enabled && !importer?.hasData && !importer?.deleted && !importer?.failed && !importer?.error) return null
   return <section className="yandex-connection" aria-label="Яндекс Музыка">
-    <h2><SourceMark name="Яндекс Музыка" size={28} />Яндекс Музыка</h2>
+    <h2 ref={connect} tabIndex={-1}><SourceMark name="Яндекс Музыка" size={28} />Яндекс Музыка</h2>
     {!status ? <Button variant="secondary" disabled={pending} onClick={toggle}>Проверить подключение</Button>
-    : pairing ? <>
+    : !status.enabled ? null : pairing ? <>
       <p>Открой {desktop ? <strong>{pairing.verificationUrl}</strong> :
         <a target="_blank" rel="noreferrer" href={pairing.verificationUrl}>{pairing.verificationUrl}</a>} и введи код.
         Оставь профиль открытым до подтверждения.</p>
@@ -157,10 +173,11 @@ export function YandexConnection({ onChange }: { onChange: () => void }) {
     </> : <>
       <p role="status">{status.connected ? 'Подключена до перезапуска сервера MusX.' :
         'Для полных треков нужна подписка Яндекс Плюс. Вход сохранится до перезапуска сервера MusX.'}</p>
-      <Button variant="secondary" disabled={pending} onClick={toggle}>
+      <Button variant="secondary" disabled={pending || !!importer?.pending} onClick={toggle}>
         {pending ? 'Подожди…' : status.connected ? 'Отключить Яндекс Музыку' : 'Подключить Яндекс Музыку'}
       </Button>
     </>}
     {error && <p role="alert">{error}</p>}
+    {importer && !pairing && <YandexImport importer={importer} connected={!!status?.connected && !pending} />}
   </section>
 }

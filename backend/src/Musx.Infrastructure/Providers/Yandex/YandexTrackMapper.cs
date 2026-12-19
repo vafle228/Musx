@@ -25,12 +25,16 @@ internal static class YandexTrackMapper
         if (!string.IsNullOrWhiteSpace(track.Version))
             title += $" ({track.Version.Trim()})";
 
+        // PostgreSQL не принимает NUL ни в тексте, ни в строках JSONB.
+        if (title.Contains('\0') || artist.Contains('\0'))
+            return null;
+
         return new YandexTrack(track.Id, title, artist, TimeSpan.FromMilliseconds(track.DurationMs), CoverUrl(track.CoverUri));
     }
 
     private static string? CoverUrl(string? template)
     {
-        if (string.IsNullOrWhiteSpace(template))
+        if (string.IsNullOrWhiteSpace(template) || template.Contains('\0'))
             return null;
 
         var value = template.Replace("%%", CoverSize);

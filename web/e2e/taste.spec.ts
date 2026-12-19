@@ -39,6 +39,7 @@ async function fixture(page: Page, responses: object[], theme: 'dark' | 'light')
       return route.fulfill({ json: { likes: [], playlists: [], albums: [] } })
     }
     if (path === '/api/connections/yandex') return route.fulfill({ json: { enabled: false, connected: false } })
+    if (path === '/api/imports/yandex' && request.method() === 'GET') return route.fulfill({ json: { hasData: false } })
     if (path === '/api/taste/search') {
       const { query } = request.postDataJSON()
       const items = query ? tracks.filter(track => track.artist.includes(query)) : tracks

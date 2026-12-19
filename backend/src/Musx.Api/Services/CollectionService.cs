@@ -31,14 +31,22 @@ public sealed class CollectionService
         this.search = search;
     }
 
-    public async Task<Track[]> GetAllLikesAsync(Guid userId, CancellationToken cancellationToken)
+    internal async Task<(Track[] Tracks, Track[] Imported)> GetLikesAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var query = database.CollectionTracks.AsNoTracking()
+        var rows = await database.CollectionTracks.AsNoTracking()
             .Where(row => row.UserId == userId && row.PlaylistId == null)
-            .OrderByDescending(row => row.Sequence);
-        var rows = await query.ToArrayAsync(cancellationToken);
+            .OrderByDescending(row => row.Sequence).ToArrayAsync(cancellationToken);
 
-        return rows.Select(row => CollectionFactory.ToTrack(row, true)).ToArray();
+        var tracks = new Track[rows.Length];
+        var imported = new List<Track>();
+        foreach (var (index, row) in rows.Index())
+        {
+            tracks[index] = CollectionFactory.ToTrack(row, true);
+            if (row.ImportedFrom is not null)
+                imported.Add(tracks[index]);
+        }
+
+        return (tracks, imported.ToArray());
     }
 
     public async Task<Track[]> GetPlaylistAsync(Guid userId, Guid id, CancellationToken cancellationToken)
@@ -85,6 +93,7 @@ public sealed class CollectionService
         {
             var list = await RequirePlaylistAsync(userId, id, cancellationToken);
             list.Name = name;
+            list.ImportedFrom = null;
         });
     }
 
@@ -99,21 +108,30 @@ public sealed class CollectionService
         Guid userId, Guid? playlistId, string trackId, CancellationToken cancellationToken)
     {
         EntryFactory.ValidateTrack(trackId, null);
-        if (playlistId.HasValue)
-            await RequirePlaylistAsync(userId, playlistId.Value, cancellationToken);
+        if (playlistId.HasValue && !await database.Playlists.AnyAsync(
+                list => list.UserId == userId && list.Id == playlistId, cancellationToken))
+            throw new ApiException(ApiErrors.MissingPlaylist);
 
         // Получение метаданных может потребовать запроса к площадке. Не держим блокировку на это время.
         var track = await ResolveTrackAsync(userId, trackId, cancellationToken);
 
         return await SnapshotAsync(userId, cancellationToken, async () =>
         {
-            if (playlistId.HasValue)
-                await RequirePlaylistAsync(userId, playlistId.Value, cancellationToken);
+            var list = playlistId.HasValue
+                ? await RequirePlaylistAsync(userId, playlistId.Value, cancellationToken)
+                : null;
 
-            var duplicate = await database.CollectionTracks.AnyAsync(row =>
+            var existing = await database.CollectionTracks.SingleOrDefaultAsync(row =>
                 row.UserId == userId && row.PlaylistId == playlistId && row.TrackId == trackId, cancellationToken);
-            if (!duplicate)
+            // Другое устройство могло поставить лайк или добавить трек, ещё не увидев импорт.
+            // Явный выбор сохраняется и после удаления данных площадки.
+            if (list is not null)
+                list.ImportedFrom = null;
+
+            if (existing is null)
                 database.CollectionTracks.Add(CollectionFactory.CreateRow(userId, playlistId, track));
+            else
+                existing.ImportedFrom = null;
         });
     }
 
@@ -155,7 +173,8 @@ public sealed class CollectionService
 
     public Task<CollectionSnapshot> RemoveAlbumAsync(Guid userId, string album, CancellationToken cancellationToken)
     {
-        ValidateAlbum(album);
+        if (!CollectionFactory.IsYandexAlbum(album))
+            ValidateAlbum(album);
 
         return SnapshotAsync(userId, cancellationToken, () => database.SavedAlbums
             .Where(row => row.UserId == userId && row.AlbumKey == album).ExecuteDeleteAsync(cancellationToken));
@@ -170,8 +189,7 @@ public sealed class CollectionService
         await using var transaction = await database.Database.BeginTransactionAsync(isolation, cancellationToken);
         if (change is not null)
         {
-            await database.Database.ExecuteSqlAsync(
-                $"""SELECT 1 FROM "Accounts" WHERE "UserId" = {userId} FOR NO KEY UPDATE""", cancellationToken);
+            await LockAsync(userId, cancellationToken);
             await change();
             await database.SaveChangesAsync(cancellationToken);
         }
@@ -186,6 +204,10 @@ public sealed class CollectionService
 
         return CollectionFactory.Create(tracks, playlists, albums);
     }
+
+    internal Task LockAsync(Guid userId, CancellationToken cancellationToken) =>
+        database.Database.ExecuteSqlAsync(
+            $"""SELECT 1 FROM "Accounts" WHERE "UserId" = {userId} FOR NO KEY UPDATE""", cancellationToken);
 
     private async Task<Track> ResolveTrackAsync(Guid userId, string trackId, CancellationToken cancellationToken)
     {
@@ -214,7 +236,9 @@ public sealed class CollectionService
         if (saved is { Kind: not TrackKinds.Uncertain })
             return CollectionFactory.ToTrack(saved);
 
-        var needle = JsonSerializer.Serialize(new { Tracks = new[] { new { VideoId = trackId } } });
+        var needle = TrackFactory.IsYandex(trackId)
+            ? JsonSerializer.Serialize(new { Tracks = new[] { new { TrackId = trackId } } })
+            : JsonSerializer.Serialize(new { Tracks = new[] { new { VideoId = trackId } } });
         var album = await database.SavedAlbums.AsNoTracking().FirstOrDefaultAsync(row =>
             row.UserId == userId && row.Metadata != null && EF.Functions.JsonContains(row.Metadata, needle), cancellationToken);
         if (album is not null)

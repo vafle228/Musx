@@ -7,6 +7,7 @@ public sealed class WaveProfile
     private const int ArtistGap = 7;
     private const int RecordingGap = 50;
     private const double TasteHalfWeightAfter = 10;
+    private const double ImportedArtistWeight = 0.15;
 
     private readonly WaveRecordings recordings;
     private readonly WaveSession session;
@@ -39,7 +40,8 @@ public sealed class WaveProfile
         DateTimeOffset? modeSince = null,
         DateTimeOffset? moodSince = null,
         Random? random = null,
-        IEnumerable<WaveImport>? imports = null)
+        IEnumerable<WaveImport>? imports = null,
+        IReadOnlyList<WaveCandidate>? hints = null)
     {
         this.mode = mode;
         this.now = now;
@@ -56,7 +58,8 @@ public sealed class WaveProfile
         var skipped = skips.ToArray();
         var catalog = plays.Where(play => play.CatalogRecording is not null)
             .Select(play => play.Track with { Recording = play.CatalogRecording });
-        recordings = new WaveRecordings((known ?? []).Concat(plays.Select(play => play.Track)).Concat(catalog).Concat(skipped));
+        recordings = new WaveRecordings((known ?? []).Concat(plays.Select(play => play.Track))
+            .Concat(catalog).Concat(skipped).Concat(hints ?? []));
         var heard = new HashSet<WaveTrack>();
         var listens = 0;
         foreach (var (position, play) in plays.Index())
@@ -113,6 +116,15 @@ public sealed class WaveProfile
                 + (signal.Positive ? 0.75 : -1);
             if (!signal.ArtistOnly)
                 tasteTracks[track.TrackId] = signal;
+        }
+
+        // Один слабый ориентир на исполнителя, независимо от размера альбома и числа плейлистов.
+        // Явные оценки слушателя имеют приоритет.
+        foreach (var hint in hints ?? [])
+        {
+            var artist = hint.ArtistKey;
+            if (artist.Length > 0 && Allows(hint) && artists.GetValueOrDefault(artist) >= 0)
+                tasteArtists.TryAdd(artist, ImportedArtistWeight);
         }
 
         // Сравниваем длительности только для одноимённых записей одного артиста.
