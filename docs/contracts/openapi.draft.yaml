@@ -3,7 +3,7 @@ info:
   title: MusX API
   version: v1-draft
   description: |
-    Проект контракта MX-010. На сервере реализован только GET /health.
+    Проект контракта MX-010. Реализованные операции перечислены в снимке openapi.json.
     Веб-клиент использует префикс /api через Nginx, прямое подключение к API обходится без него.
 
     В MX-010 согласованы три решения.
@@ -388,6 +388,53 @@ paths:
                 EmptyQueue: { $ref: '#/components/examples/EmptyQueue' }
                 WaveQueue: { $ref: '#/components/examples/WaveQueue' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /queue/refresh:
+    post:
+      tags: [Queue]
+      operationId: RefreshWave
+      summary: Обновить рекомендации после двух часов тишины
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                likedTrackIds: { $ref: '#/components/schemas/GuestLikes' }
+      responses:
+        '200':
+          description: Актуальная очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Queue' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
+
+  /queue/plays/{playId}:
+    put:
+      tags: [Queue]
+      operationId: RecordGuestPlayback
+      summary: Учесть прослушивание в гостевой очереди
+      parameters:
+        - { $ref: '#/components/parameters/PlayId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaySample' }
+      responses:
+        '204':
+          description: Отчёт принят
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
 
   /queue/current:
     put:
@@ -864,10 +911,12 @@ paths:
       operationId: UpdateSettings
       summary: Сохранить выбранные разделы настроек
       description: |
-        Переданный раздел заменяется целиком. Пропущенные разделы остаются без изменений. Материал в режиме auto определяется на устройстве.
+        Пропущенные поля остаются без изменений. Материал в режиме auto определяется на устройстве.
         Новый режим волны (recommendations.balance) действует сразу на всех устройствах аккаунта.
         Будущие рекомендации обновляются в фоне. Текущая запись, позиция воспроизведения, ручные добавления и переставленные слушателем записи сохраняются.
-        Настройки allowMixes и useHistory действуют со следующей волны.
+        В MX-031 доступны recommendations.balance и гостевые likedTrackIds. Настройки allowMixes и useHistory запланированы.
+      parameters:
+        - { $ref: '#/components/parameters/Revision' }
       requestBody:
         required: true
         content:
@@ -875,12 +924,18 @@ paths:
             schema: { $ref: '#/components/schemas/SettingsPatch' }
       responses:
         '200':
-          description: Все параметры после изменения
+          description: Режим волны и обновлённая очередь
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Settings' }
+              schema:
+                type: object
+                required: [recommendations, queue]
+                properties:
+                  recommendations: { $ref: '#/components/schemas/SettingsPatch/properties/recommendations' }
+                  queue: { $ref: '#/components/schemas/Queue' }
         '400': { $ref: '#/components/responses/Invalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/QueueConflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
   /settings/recommendations:
@@ -1368,11 +1423,7 @@ components:
               download: '#/components/schemas/DownloadTarget'
         sourceId: { $ref: '#/components/schemas/Id' }
         quality: { $ref: '#/components/schemas/Quality' }
-        likedTrackIds:
-          type: array
-          maxItems: 100
-          items: { $ref: '#/components/schemas/Id' }
-          description: Отметки «Мне нравится» в этой вкладке.
+        likedTrackIds: { $ref: '#/components/schemas/GuestLikes' }
         skippedEntryId:
           type: string
           description: Текущая позиция при ручном переходе к entry до 30 секунд звучания.
@@ -1479,12 +1530,25 @@ components:
       properties:
         preparationId: { $ref: '#/components/schemas/Id' }
 
+    GuestLikes:
+      type: array
+      maxItems: 1000
+      items: { $ref: '#/components/schemas/Id' }
+      description: Отметки «Мне нравится» в этой вкладке.
+    WaveMode:
+      type: string
+      enum: [familiar, balanced, discovery]
+      default: balanced
+      description: «Больше знакомого», «Баланс» и «Больше нового» соответственно.
     Queue:
       type: object
       required: [revision, waveActive, upcoming]
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
         waveActive: { type: boolean }
+        waveMode: { $ref: '#/components/schemas/WaveMode' }
+        waveRefreshDue: { type: boolean, default: false }
+        waveExhausted: { type: boolean, default: false }
         positionMs: { $ref: '#/components/schemas/Milliseconds' }
         currentPreparationId:
           type: [string, 'null']
@@ -1504,10 +1568,13 @@ components:
         track: { $ref: '#/components/schemas/Track' }
         sourceId: { $ref: '#/components/schemas/Id' }
         selectionMode: { $ref: '#/components/schemas/SelectionMode' }
+        pinned: { type: boolean, default: false }
+        explicit: { type: boolean, default: false }
+        category: { type: [string, 'null'], enum: [favorite, familiar, new, null] }
         origin:
           type: string
-          enum: [manual, wave]
-          description: «Добавили вы» или «Моя волна». Ручной порядок сохраняется при перезапуске.
+          enum: [manual, wave, list]
+          description: Ручное добавление, рекомендация волны или запись из списка.
     EnqueueRequest:
       type: object
       additionalProperties: false
@@ -1592,6 +1659,7 @@ components:
       additionalProperties: false
       required: [sample, trackId, sourceId, startedAt, positionMs, listenedMs]
       properties:
+        likedTrackIds: { $ref: '#/components/schemas/GuestLikes' }
         preparationId: { $ref: '#/components/schemas/Id' }
         ended:
           type: boolean
@@ -1608,6 +1676,16 @@ components:
         listenedMs:
           $ref: '#/components/schemas/Milliseconds'
           description: Фактически прослушанное время с начала запуска, без пауз и пропущенных при перемотке участков
+        playedRangesMs:
+          type: array
+          items: { $ref: '#/components/schemas/Milliseconds' }
+          description: Пары границ услышанных участков в миллисекундах. В каждой паре начало меньше конца. Участки упорядочены, не пересекаются, их общая длина не превышает listenedMs.
+          examples: [[0, 15000, 45000, 60000]]
+        mediaDurationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Длительность дорожки по данным декодера. Допустима только при ended равном true.
     HistoryPage:
       type: object
       required: [items]
@@ -1678,6 +1756,7 @@ components:
       minProperties: 1
       additionalProperties: false
       properties:
+        likedTrackIds: { $ref: '#/components/schemas/GuestLikes' }
         preferredProvider:
           description: При null MusX сам выбирает площадку.
           oneOf:
@@ -1703,13 +1782,9 @@ components:
         recommendations:
           type: object
           additionalProperties: false
-          required: [balance, allowMixes, useHistory]
+          required: [balance]
           properties:
-            balance:
-              type: string
-              enum: [familiar, balanced, discovery]
-              default: balanced
-              description: Режим волны. Значения familiar, balanced и discovery соответствуют режимам «Больше знакомого», «Баланс» и «Больше нового».
+            balance: { $ref: '#/components/schemas/WaveMode' }
             allowMixes: { type: boolean }
             useHistory:
               type: boolean

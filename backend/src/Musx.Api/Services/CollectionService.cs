@@ -16,7 +16,6 @@ namespace Musx.Api.Services;
 
 public sealed class CollectionService
 {
-    private const int WaveLikesLimit = 100;
     private const string AlbumPrefix = "yt_";
 
     private readonly AppDbContext database;
@@ -32,18 +31,12 @@ public sealed class CollectionService
         this.search = search;
     }
 
-    public Task<Track[]> GetLikesAsync(Guid userId, CancellationToken cancellationToken) =>
-        ReadLikesAsync(userId, WaveLikesLimit, cancellationToken);
-
-    public Task<Track[]> GetAllLikesAsync(Guid userId, CancellationToken cancellationToken) =>
-        ReadLikesAsync(userId, null, cancellationToken);
-
-    private async Task<Track[]> ReadLikesAsync(Guid userId, int? limit, CancellationToken cancellationToken)
+    public async Task<Track[]> GetAllLikesAsync(Guid userId, CancellationToken cancellationToken)
     {
         var query = database.CollectionTracks.AsNoTracking()
             .Where(row => row.UserId == userId && row.PlaylistId == null)
             .OrderByDescending(row => row.Sequence);
-        var rows = await (limit.HasValue ? query.Take(limit.Value) : query).ToArrayAsync(cancellationToken);
+        var rows = await query.ToArrayAsync(cancellationToken);
 
         return rows.Select(row => CollectionFactory.ToTrack(row, true)).ToArray();
     }

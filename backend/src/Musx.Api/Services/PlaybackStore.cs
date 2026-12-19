@@ -19,18 +19,27 @@ public sealed class PlaybackStore
     private readonly PlaybackTickets tickets;
     private readonly IMemoryCache cache;
     private readonly YandexConnections connections;
+    private readonly PlaySignals signals;
+    private readonly TimeProvider clock;
 
-    public PlaybackStore(AppDbContext database, PlaybackTickets tickets, IMemoryCache cache, YandexConnections connections)
+    public PlaybackStore(AppDbContext database, PlaybackTickets tickets, IMemoryCache cache, YandexConnections connections,
+        PlaySignals signals, TimeProvider clock)
     {
         this.database = database;
         this.tickets = tickets;
         this.cache = cache;
         this.connections = connections;
+        this.signals = signals;
+        this.clock = clock;
     }
 
     public async Task<PlaybackQueue> GetQueueAsync(PlaybackOwner owner, CancellationToken cancellationToken)
     {
-        var queue = (await GetSessionAsync(owner, cancellationToken)).Queue;
+        var session = await GetSessionAsync(owner, cancellationToken);
+        var queue = session.Queue;
+        if (queue.WaveActive && await signals.NeedsRefreshAsync(owner, session, clock.GetUtcNow(), cancellationToken))
+            queue = queue with { WaveRefreshDue = true };
+
         // У сохранённой позиции есть владелец даже после того, как хост потерял его билет.
         return queue.CurrentPreparationId is { } id && !tickets.CanResume(owner, id)
             ? queue with { CurrentMediaExpired = true }
@@ -136,7 +145,7 @@ public sealed class PlaybackStore
         cache.Remove((owner, session.Queue.Revision));
     }
 
-    private Task<SavedPlayback?> LockPlaybackAsync(Guid userId, CancellationToken cancellationToken) =>
+    internal Task<SavedPlayback?> LockPlaybackAsync(Guid userId, CancellationToken cancellationToken) =>
         database.SavedPlaybacks
             .FromSql($"""SELECT * FROM "SavedPlaybacks" WHERE "UserId" = {userId} FOR UPDATE""")
             .SingleOrDefaultAsync(cancellationToken);
@@ -175,10 +184,20 @@ public sealed class PlaybackStore
                 return session;
 
             Reservation? activation = null;
+            var skippedEntryId = next.SkippedEntryId;
             if (preparationId is not null)
             {
                 activation = tickets.PrepareActivation(owner, preparationId, next, session.Queue.Revision);
+                var selected = TrackFactory.Candidate(next.Queue.Current!.Track).Recording;
                 next = Activate(activation, session, next);
+                var current = next.Queue.Current!;
+                // Радио может не вернуть исходную карточку в следующей выдаче.
+                var audio = TrackFactory.Candidate(current.Track).Recording;
+                var play = new RecentPlay(activation.Id, current.EntryId, current.Track.TrackId,
+                    current.Explicit, current.Category, ActivatedAt: clock.GetUtcNow(),
+                    CatalogRecording: selected == audio ? null : selected);
+                var plays = await signals.RememberAsync(owner, session, play, skippedEntryId, cancellationToken);
+                next = next with { Plays = plays, SkippedEntryId = null };
             }
 
             if (revision is not null)
@@ -187,9 +206,15 @@ public sealed class PlaybackStore
             var queue = next.Queue;
 
             if (transaction is null)
+            {
                 cache.Set(owner, next, CacheLifetime);
+                if (skippedEntryId is not null)
+                    signals.SkipGuest(owner, skippedEntryId);
+            }
             else
             {
+                if (skippedEntryId is not null)
+                    await signals.SkipAsync(owner, skippedEntryId, cancellationToken);
                 await SaveAsync(owner.Id, row, next, cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 cache.Remove((owner, session.Queue.Revision));
@@ -269,12 +294,21 @@ public sealed class PlaybackStore
         var resume = selected.EntryId == session.Queue.Current?.EntryId;
         var entry = selected with { Track = item.Preparation.Track, EntryId = resume ? selected.EntryId : item.Id };
         var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
+        var upcoming = next.Queue.Upcoming;
+        if (!resume && entry.Explicit && next.Queue.WaveActive)
+        {
+            // При открытии старой ссылки название и длительность могли стать известны только после подготовки.
+            var playing = TrackFactory.Candidate(entry.Track);
+            upcoming = upcoming.Where(other => other.Origin != "wave" || other.Pinned
+                || !playing.SameRecording(TrackFactory.Candidate(other.Track))).ToArray();
+        }
 
         return next with
         {
             Queue = next.Queue with
             {
                 Current = entry,
+                Upcoming = upcoming,
                 CurrentPreparationId = item.Id,
                 PositionMs = resume ? session.Queue.PositionMs : 0
             },

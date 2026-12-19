@@ -8,6 +8,8 @@ export type QueueEntry = {
   origin: 'manual' | 'wave' | 'list'
 }
 
+export type WaveMode = 'familiar' | 'balanced' | 'discovery'
+
 export type PlaybackQueue = {
   revision: number
   positionMs: number
@@ -17,6 +19,9 @@ export type PlaybackQueue = {
   previous?: QueueEntry
   upcoming: QueueEntry[]
   waveActive: boolean
+  waveMode?: WaveMode
+  waveExhausted?: boolean
+  waveRefreshDue?: boolean
 }
 
 export type Feedback = {
@@ -32,6 +37,19 @@ export type Edit =
 
 export async function readQueue(signal: AbortSignal, token: string): Promise<PlaybackQueue> {
   return (await request('/queue', signal, 'GET', undefined, token)).json()
+}
+
+export async function saveWaveMode(balance: WaveMode, likedTrackIds: string[] | undefined,
+  revision: number, signal: AbortSignal, token: string) {
+  const response = await request(`/settings?revision=${revision}`, signal, 'PATCH',
+    { recommendations: { balance }, likedTrackIds }, token)
+  const { queue }: { queue: PlaybackQueue } = await response.json()
+  return queue
+}
+
+export async function refreshWave(likedTrackIds: string[] | undefined, revision: number,
+  signal: AbortSignal, token: string): Promise<PlaybackQueue> {
+  return (await request(`/queue/refresh?revision=${revision}`, signal, 'POST', { likedTrackIds }, token)).json()
 }
 
 export async function editQueue(edit: Edit, revision: number, signal: AbortSignal, token: string) {

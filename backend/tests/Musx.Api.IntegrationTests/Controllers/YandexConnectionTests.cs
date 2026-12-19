@@ -207,6 +207,36 @@ public sealed class YandexConnectionTests : AccountFixture
     }
 
     [Test]
+    public async Task ChangeMode_ExcludesDisconnectedYandexFromReserve_ButKeepsCurrentAndManualEntriesAfterRestart()
+    {
+        await ConnectAsync();
+        login.Music.UseFocusPlaylist();
+        Search.Results = [];
+        var wave = await StartMoodAsync();
+        wave.Current!.Track.TrackId.Should().StartWith("ym:");
+        wave.Upcoming.Should().HaveCount(5).And.OnlyContain(entry => entry.Track.TrackId.StartsWith("ym:"));
+        using var enqueue = await Client.PostAsJsonAsync($"/queue/entries?revision={wave.Revision}",
+            new EnqueueRequest(TrackId, "next"));
+        enqueue.EnsureSuccessStatusCode();
+        var queued = (await enqueue.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        const string FreshId = "newtrack001";
+        Search.Results = [new(FreshId, "New", "Other", TimeSpan.FromMinutes(3), "music")];
+
+        using var changed = await phone.PatchAsJsonAsync($"/settings?revision={queued.Revision}",
+            new SettingsPatch(new RecommendationSettings("discovery")));
+        changed.EnsureSuccessStatusCode();
+        var refreshed = (await changed.Content.ReadFromJsonAsync<WaveSettings>())!.Queue;
+
+        refreshed.Current.Should().BeEquivalentTo(queued.Current);
+        refreshed.Upcoming[0].Should().BeEquivalentTo(queued.Upcoming[0]);
+        refreshed.Upcoming.Should().Contain(entry => entry.Track.TrackId == FreshId);
+        refreshed.Upcoming.Where(entry => entry.Origin == "wave")
+            .Should().OnlyContain(entry => !entry.Track.TrackId.StartsWith("ym:"));
+    }
+
+    [Test]
     public async Task Search_GroupsOnlyMatchingRecordings_AndPreservesTheSelectedSource()
     {
         await ConnectAsync();

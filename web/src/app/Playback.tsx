@@ -7,6 +7,7 @@ import { trackCount, type Song } from './catalog'
 import { useMusic } from './music'
 import { Actions, SongActions } from './Track'
 import type { Entry, Player } from './usePlayer'
+import { WaveModes } from './WaveModes'
 
 type ToggleQueue = { onQueue: () => void }
 
@@ -117,11 +118,12 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
         </div>
         <SeekBar value={player.position} duration={song.seconds} onSeek={player.seek} />
         <PlaybackControls {...controls} modes={compact ? undefined : modes} />
+        <WaveModes />
       </section>
       <WaveFeedback />
     </div>
     <div className="up-next">
-      {next ? <button type="button" onClick={() => player.skip()}>
+      {next ? <button type="button" onClick={() => player.skip(0)}>
         <Artwork src={next.cover} />
         <span className="mx-track-copy"><small>Дальше</small><strong>{next.title} · {next.artist}</strong></span>
       </button> : <p>Очередь пуста</p>}
@@ -132,6 +134,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
 
 function QueueRow({ entry, index }: { entry: Entry; index: number }) {
   const { player } = useMusic()
+  const listLabel = player.waveActive ? 'Из подборки' : 'Из коллекции'
   const [open, setOpen] = useState(false)
   return <div className="queue-row" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault()
@@ -143,7 +146,7 @@ function QueueRow({ entry, index }: { entry: Entry; index: number }) {
     }} />
     <TrackRow track={player.select(entry.song, entry.source)} onClick={() => player.skip(index)} onMore={() => setOpen(true)} />
     <span className="added" data-manual={entry.manual}>
-      {entry.manual ? 'Добавили вы' : entry.fromList ? 'Из коллекции' : 'Моя волна'}
+      {entry.manual ? 'Добавили вы' : entry.fromList ? listLabel : 'Моя волна'}
     </span>
     {open && <Actions label={entry.song.title} close={() => setOpen(false)}>
       <Button variant="quiet" onClick={() => player.skip(index)}>Включить сейчас</Button>

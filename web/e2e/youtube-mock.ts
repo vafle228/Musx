@@ -49,12 +49,14 @@ export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
   let current: typeof entries[number]
   let revision = 0
   let waveActive = false
-  const snapshot = () => ({ revision, current, upcoming, waveActive })
+  let waveMode = 'balanced'
+  const snapshot = () => ({ revision, current, upcoming, waveActive, waveMode })
   let serial = 0
   const preparations = new Map<string, { entry: typeof current; type: string; advanceCount?: number }>()
   await page.route('**/api/queue**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: snapshot() })
+    if (req.url().includes('/plays/')) return route.fulfill({ status: 204 })
     revision++
     if (req.url().includes('/feedback') && req.method() === 'POST') {
       return route.fulfill({ status: 201, json: { queue: snapshot(), feedbackId: 'undo' } })
@@ -73,6 +75,13 @@ export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
       }
     }
     return route.fulfill({ json: snapshot() })
+  })
+  await page.route('**/api/settings?*', route => {
+    const recommendations = route.request().postDataJSON().recommendations
+    waveMode = recommendations.balance
+    revision++
+    if (waveActive) upcoming = entries.slice(-2)
+    return route.fulfill({ json: { recommendations, queue: snapshot() } })
   })
   await page.route('**/api/preparations/*', route => {
     preparations.delete(route.request().url().split('/').at(-1)!)

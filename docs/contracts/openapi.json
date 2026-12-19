@@ -1027,6 +1027,101 @@
         ]
       }
     },
+    "/queue/plays/{playId}": {
+      "put": {
+        "tags": [
+          "Playback"
+        ],
+        "summary": "Учесть прослушивание в гостевой очереди",
+        "operationId": "RecordGuestPlayback",
+        "parameters": [
+          {
+            "name": "playId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaySample"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaySample"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -1776,6 +1871,97 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlaybackQueue"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
+    "/queue/refresh": {
+      "post": {
+        "tags": [
+          "Playback"
+        ],
+        "summary": "Обновить рекомендации после двух часов тишины",
+        "operationId": "RefreshWave",
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshWave"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshWave"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshWave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackQueue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -2554,6 +2740,97 @@
         ]
       }
     },
+    "/settings": {
+      "patch": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Изменить режим волны и обновить будущие рекомендации",
+        "operationId": "UpdateSettings",
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaveSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
     "/taste": {
       "get": {
         "tags": [
@@ -3297,6 +3574,20 @@
           "origin": {
             "type": "string",
             "default": "manual"
+          },
+          "pinned": {
+            "type": "boolean",
+            "default": false
+          },
+          "explicit": {
+            "type": "boolean",
+            "default": false
+          },
+          "category": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3517,6 +3808,18 @@
           "currentMediaExpired": {
             "type": "boolean",
             "default": false
+          },
+          "waveMode": {
+            "type": "string",
+            "default": "balanced"
+          },
+          "waveExhausted": {
+            "type": "boolean",
+            "default": false
+          },
+          "waveRefreshDue": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -3609,6 +3912,38 @@
           "ended": {
             "type": "boolean",
             "default": false
+          },
+          "likedTrackIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "playedRangesMs": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "mediaDurationMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -3783,6 +4118,33 @@
         },
         "additionalProperties": false
       },
+      "RecommendationSettings": {
+        "required": [
+          "balance"
+        ],
+        "type": "object",
+        "properties": {
+          "balance": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RefreshWave": {
+        "type": "object",
+        "properties": {
+          "likedTrackIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "Registration": {
         "required": [
           "name",
@@ -3916,6 +4278,27 @@
             "$ref": "#/components/schemas/Profile"
           }
         }
+      },
+      "SettingsPatch": {
+        "required": [
+          "recommendations"
+        ],
+        "type": "object",
+        "properties": {
+          "recommendations": {
+            "$ref": "#/components/schemas/RecommendationSettings"
+          },
+          "likedTrackIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "Source": {
         "required": [
@@ -4261,6 +4644,21 @@
           }
         }
       },
+      "WaveSettings": {
+        "required": [
+          "recommendations",
+          "queue"
+        ],
+        "type": "object",
+        "properties": {
+          "recommendations": {
+            "$ref": "#/components/schemas/RecommendationSettings"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/PlaybackQueue"
+          }
+        }
+      },
       "YandexConnection": {
         "required": [
           "enabled",
@@ -4301,10 +4699,10 @@
       "name": "Library"
     },
     {
-      "name": "Musx.Api"
+      "name": "Playback"
     },
     {
-      "name": "Playback"
+      "name": "Musx.Api"
     },
     {
       "name": "Catalog"

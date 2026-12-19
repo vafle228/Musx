@@ -23,6 +23,7 @@ public sealed class WaveTasteTests : AccountFixture
     protected override void ConfigureServices(IServiceCollection services)
     {
         base.ConfigureServices(services);
+        services.AddSingleton<Random>(new FixedRandom());
         services.AddSingleton<IYouTubeSearch>(radio);
     }
 
@@ -37,6 +38,23 @@ public sealed class WaveTasteTests : AccountFixture
         radio.Seeds.Should().BeEquivalentTo([Seed(1).TrackId, Seed(2).TrackId, Seed(3).TrackId]);
         var order = queue.Upcoming.Prepend(queue.Current!).Select(item => item.Track.TrackId[..8]);
         order.Should().Equal("seed0001", "seed0002", "seed0003", "seed0001", "seed0002", "seed0003");
+    }
+
+    [Test]
+    public async Task StartWave_UsesTheModeForFirstSong_WhenTasteAlsoProvidesRadioDirections()
+    {
+        const string Favorite = "11aucq-07hU";
+        await SaveAsync(new TasteSelection("examples", [new("track", Seed(1))], null, []));
+        using var liked = await Client.PutAsync($"/collection/likes/{Favorite}", null);
+        liked.EnsureSuccessStatusCode();
+        using var changed = await Client.PatchAsJsonAsync("/settings?revision=0",
+            new { recommendations = new { balance = "familiar" } });
+        changed.EnsureSuccessStatusCode();
+
+        var queue = await PlayAsync(new PrepareRequest(new Target("wave")), 1);
+
+        queue.Current!.Track.TrackId.Should().Be(Favorite);
+        radio.Seeds.Should().Contain(Seed(1).TrackId);
     }
 
     [Test]

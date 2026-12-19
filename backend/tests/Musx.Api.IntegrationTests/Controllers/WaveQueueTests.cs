@@ -29,6 +29,179 @@ public sealed class WaveQueueTests : PlaybackFixture
         ];
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RefreshWave_KeepsManualAndMovedPositions_WhenModeOrSessionChanges(bool afterSilence)
+    {
+        var wave = await PlayAsync(new Target("wave"), 0);
+        var current = wave.Current!;
+        var first = new PlaySample(0, current.Track.TrackId, current.SourceId, Clock.Now, 5000, 5000,
+            wave.CurrentPreparationId);
+        using var heard = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", first);
+        heard.EnsureSuccessStatusCode();
+        var manual = await EnqueueAsync(wave.Revision, "0QfZTKO-cpw");
+        var moved = manual.Upcoming.Last(item => item.Origin == "wave");
+        using var move = await Client.PatchAsJsonAsync(
+            $"/queue/entries/{moved.EntryId}?revision={manual.Revision}", new MoveRequest(manual.Upcoming[1].EntryId));
+        var edited = await ReadQueueAsync(move);
+        var removed = edited.Upcoming[2];
+        using var delete = await Client.DeleteAsync($"/queue/entries/{removed.EntryId}?revision={edited.Revision}");
+        var before = await ReadQueueAsync(delete);
+        var old = before.Upcoming.First(item => item.Origin == "wave" && !item.Pinned);
+        if (afterSilence)
+            Clock.Now = Clock.Now.AddHours(2);
+
+        using var preload = await Client.PostAsJsonAsync("/preparations",
+            new PrepareRequest(new Target("entry", EntryId: old.EntryId), Preload: true));
+        var ready = (await preload.Content.ReadFromJsonAsync<Preparation>())!;
+
+        using var changed = afterSilence
+            ? await Client.PostAsJsonAsync($"/queue/refresh?revision={before.Revision}", new RefreshWave())
+            : await Client.PatchAsJsonAsync($"/settings?revision={before.Revision}",
+                new { recommendations = new { balance = "discovery" } });
+        changed.EnsureSuccessStatusCode();
+        var after = afterSilence
+            ? (await changed.Content.ReadFromJsonAsync<PlaybackQueue>())!
+            : (await changed.Content.ReadFromJsonAsync<WaveSettings>())!.Queue;
+        using var stale = await ActivateAsync(ready, after.Revision);
+
+        after.WaveMode.Should().Be(afterSilence ? WaveModes.Balanced : WaveModes.Discovery);
+        after.Current.Should().BeEquivalentTo(before.Current);
+        after.CurrentPreparationId.Should().Be(before.CurrentPreparationId);
+        after.Upcoming[1].Pinned.Should().BeTrue();
+        after.Upcoming[1].EntryId.Should().Be(moved.EntryId);
+        after.Upcoming.Should().NotContain(item => item.Track.TrackId == removed.Track.TrackId);
+        after.Upcoming.Should().NotContain(item => item.EntryId == old.EntryId);
+        var manualIndex = Array.FindIndex(before.Upcoming, item => item.Origin == "manual");
+        after.Upcoming[manualIndex].EntryId.Should().Be(before.Upcoming[manualIndex].EntryId);
+        await AssertProblemAsync(stale, HttpStatusCode.Conflict, "queue_changed");
+    }
+
+    [Test]
+    public async Task ChangeMode_KeepsTheYouTubeList_AndReplacesOnlyItsAutomaticContinuation()
+    {
+        var playlist = await PlayAsync(new Target("list", ListId: "youtube"), 0);
+        var changed = await ChangeModeAsync(playlist, WaveModes.Discovery);
+        var continued = await AdvanceAsync(changed);
+
+        var refreshed = await ChangeModeAsync(continued, WaveModes.Familiar);
+        var radio = refreshed;
+        foreach (var entry in refreshed.Upcoming)
+        {
+            radio = await AdvanceAsync(radio);
+            radio.Current!.Track.TrackId.Should().Be(entry.Track.TrackId);
+        }
+
+        changed.Upcoming.Should().BeEquivalentTo(playlist.Upcoming, options => options.WithStrictOrdering());
+        continued.Current!.Track.TrackId.Should().Be(playlist.Upcoming[0].Track.TrackId);
+        continued.Current.Category.Should().BeNull();
+        continued.Current.Explicit.Should().BeFalse();
+        refreshed.Upcoming.Should().HaveCount(5);
+        refreshed.Upcoming.Take(4).Should().BeEquivalentTo(playlist.Upcoming.Skip(1), options => options.WithStrictOrdering());
+        refreshed.Upcoming.Take(4).Should().OnlyContain(item => item.Origin == "list" && item.Category == null);
+        refreshed.Upcoming[^1].Origin.Should().Be("wave");
+        refreshed.Upcoming[^1].EntryId.Should().NotBe(continued.Upcoming[^1].EntryId);
+        radio.Current!.Category.Should().Be(WaveCategories.New);
+        radio.Upcoming.Should().NotBeEmpty().And.OnlyContain(entry => entry.Origin == "wave");
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangeMode_SpacesArtistsInPlaybackOrder_WhenTheThirdTrackIsFixed(bool manual)
+    {
+        // Звучит Artist. У обеих групп остаётся по одной песне для первых двух мест.
+        const string FixedId = "guestwave04";
+        Search.Results =
+        [
+            new(SeedId, "Вечер", "Artist", TimeSpan.FromMinutes(3), TrackKinds.Music),
+            new("guestwave03", "Утро", "Nova", TimeSpan.FromMinutes(3), TrackKinds.Music),
+            new(FixedId, "День", "Nova", TimeSpan.FromMinutes(3), TrackKinds.Music)
+        ];
+        var wave = await PlayAsync(new Target("wave", VideoId), 0);
+        var queue = manual ? await EnqueueAsync(wave.Revision, FixedId) : wave;
+        var third = queue.Upcoming.Single(entry => entry.Track.TrackId == FixedId);
+        var before = queue.Upcoming.Where(entry => entry != third).ElementAt(2);
+        using var move = await Client.PatchAsJsonAsync($"/queue/entries/{third.EntryId}?revision={queue.Revision}",
+            new MoveRequest(before.EntryId));
+        var edited = await ReadQueueAsync(move);
+
+        var refreshed = await ChangeModeAsync(edited, WaveModes.Discovery);
+
+        refreshed.Upcoming[2].EntryId.Should().Be(third.EntryId);
+        refreshed.Upcoming.Take(3).Select(entry => entry.Track.Artist).Should().Equal("Nova", "Artist", "Nova");
+        refreshed.Upcoming.Should().ContainSingle(entry => entry.Track.TrackId == FixedId);
+    }
+
+    [Test]
+    public async Task ChangeMode_OmitsRemovedManualTrack_EvenWhenItIsTheOnlyLike()
+    {
+        const string Removed = "0QfZTKO-cpw";
+        var wave = await PlayAsync(new Target("wave"), 0);
+        var manual = await EnqueueAsync(wave.Revision, Removed);
+        var entry = manual.Upcoming.Single(item => item.Origin == "manual");
+        using var delete = await Client.DeleteAsync($"/queue/entries/{entry.EntryId}?revision={manual.Revision}");
+        var before = await ReadQueueAsync(delete);
+
+        using var changed = await Client.PatchAsJsonAsync($"/settings?revision={before.Revision}",
+            new { recommendations = new { balance = "familiar" }, likedTrackIds = new[] { Removed } });
+        changed.EnsureSuccessStatusCode();
+        var settings = (await changed.Content.ReadFromJsonAsync<WaveSettings>())!;
+
+        settings.Queue.Upcoming.Should().NotContain(item => item.Track.TrackId == Removed);
+    }
+
+    [Test]
+    public async Task ChangeMode_RejectsStaleUpdate_AndKeepsTheNewModeOnRestart()
+    {
+        var patch = new { recommendations = new { balance = "familiar" } };
+        using var changed = await Client.PatchAsJsonAsync("/settings?revision=0", patch);
+        changed.EnsureSuccessStatusCode();
+        var settings = (await changed.Content.ReadFromJsonAsync<WaveSettings>())!;
+        var queue = await PlayAsync(new Target("wave"), settings.Queue.Revision);
+
+        using var stale = await Client.PatchAsJsonAsync("/settings?revision=0",
+            new { recommendations = new { balance = "discovery" } });
+        var current = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+
+        await AssertProblemAsync(stale, HttpStatusCode.Conflict, "queue_changed");
+        current.Revision.Should().Be(queue.Revision);
+        current.WaveMode.Should().Be(WaveModes.Familiar);
+        current.Current!.Track.TrackId.Should().Be(queue.Current!.Track.TrackId);
+    }
+
+    [TestCase("invalid")]
+    [TestCase("")]
+    [TestCase(null)]
+    public async Task ChangeMode_RejectsInvalidMode_WithoutChangingTheQueue(string? balance)
+    {
+        using var response = await Client.PatchAsJsonAsync("/settings?revision=0", new { recommendations = new { balance } });
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        var queue = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        queue.WaveMode.Should().Be(WaveModes.Balanced);
+        queue.Revision.Should().Be(0);
+    }
+
+    [Test]
+    public async Task ChangeMode_LeavesNewerEditIntact_WhenRadioReturnsLate()
+    {
+        Search.Results = [];
+        var wave = await PlayAsync(new Target("wave"), 0);
+        Search.Pending = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Search.Resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var changing = Client.PatchAsJsonAsync($"/settings?revision={wave.Revision}",
+            new { recommendations = new { balance = "discovery" } });
+        await Search.Pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var edited = await EnqueueAsync(wave.Revision, VideoId);
+        Search.Resume.SetResult();
+        using var conflict = await changing;
+
+        await AssertProblemAsync(conflict, HttpStatusCode.Conflict, "queue_changed");
+        var actual = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        actual.Should().BeEquivalentTo(edited, options => options.WithStrictOrdering());
+    }
+
     [Test]
     public async Task StartWave_PreservesManualOrderAndExcludesQueuedTracks_ForNewGuest()
     {
@@ -303,15 +476,20 @@ public sealed class WaveQueueTests : PlaybackFixture
         queue.Upcoming.Should().NotContain(entry => entry.Track.Kind == TrackKinds.Uncertain);
     }
 
-    [Test]
-    public async Task StartWave_UsesLikedTrackForRadio_WithoutListeningHistory()
+    [TestCase("balanced", false)]
+    [TestCase("familiar", true)]
+    [TestCase("discovery", false)]
+    public async Task StartWave_UsesLikedTrackForRadio_ButSelectsFirstTrackByMode(string mode, bool startWithLike)
     {
+        using var changed = await Client.PatchAsJsonAsync("/settings?revision=0",
+            new { recommendations = new { balance = mode } });
+        changed.EnsureSuccessStatusCode();
         var request = new PrepareRequest(new Target("wave"), LikedTrackIds: [VideoId]);
 
         using var response = await Client.PostAsJsonAsync("/preparations", request);
         var ready = await response.Content.ReadFromJsonAsync<Preparation>();
 
-        ready!.Track.TrackId.Should().Be(VideoId);
+        (ready!.Track.TrackId == VideoId).Should().Be(startWithLike);
         Search.Query.Should().Be(VideoId);
     }
 
@@ -375,22 +553,34 @@ public sealed class WaveQueueTests : PlaybackFixture
     }
 
     [Test]
-    public async Task PlayEntry_ReusesOldestTrackOnlyAfterExhaustion_WhenRadioFails()
+    public async Task PlayEntry_StopsAfterExhaustion_WhenAllTracksAreSkippedAndRadioFails()
     {
         Search.Failure = new YouTubeException(YouTubeErrorCode.ProviderUnavailable);
         var queue = await PlayAsync(new Target("wave", VideoId), 0);
         var ids = new List<string> { queue.Current!.Track.TrackId };
 
-        for (var i = 0; i < 10; i++)
+        while (queue.Upcoming.Length > 0 && ids.Count < 12)
         {
+            var current = queue.Current!;
+            var sample = new PlaySample(0, current.Track.TrackId, current.SourceId, Clock.Now, 5000, 5000,
+                queue.CurrentPreparationId);
+            using var saved = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", sample);
+            saved.EnsureSuccessStatusCode();
+            Clock.Now = Clock.Now.AddSeconds(5);
             var entry = queue.Upcoming.First();
-            queue = await PlayAsync(new Target("entry", EntryId: entry.EntryId), queue.Revision);
+            var target = new Target("entry", EntryId: entry.EntryId);
+            using var prepared = await Client.PostAsJsonAsync("/preparations",
+                new PrepareRequest(target, SkippedEntryId: current.EntryId, AdvanceCount: 1));
+            prepared.EnsureSuccessStatusCode();
+            var ready = await prepared.Content.ReadFromJsonAsync<Preparation>();
+            using var active = await ActivateAsync(ready!, queue.Revision);
+            queue = await ReadQueueAsync(active);
             ids.Add(queue.Current!.Track.TrackId);
         }
 
-        ids.Take(9).Should().OnlyHaveUniqueItems();
-        ids[9].Should().Be(ids[0]);
-        queue.Upcoming.Should().NotBeEmpty();
+        ids.Should().HaveCount(9).And.OnlyHaveUniqueItems();
+        queue.Upcoming.Should().BeEmpty();
+        queue.WaveExhausted.Should().BeTrue();
     }
 
     [Test]
@@ -407,6 +597,26 @@ public sealed class WaveQueueTests : PlaybackFixture
         next.Upcoming.Should().HaveCount(5);
         next.Upcoming.Should().NotContain(item => item.Track.TrackId == removed.Track.TrackId
             || item.Track.TrackId == disliked.Track.TrackId);
+    }
+
+    private async Task<PlaybackQueue> AdvanceAsync(PlaybackQueue queue)
+    {
+        var target = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+        using var prepared = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(target, AdvanceCount: 1));
+        prepared.EnsureSuccessStatusCode();
+        var ready = (await prepared.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activation = await ActivateAsync(ready, queue.Revision);
+
+        return await ReadQueueAsync(activation);
+    }
+
+    private async Task<PlaybackQueue> ChangeModeAsync(PlaybackQueue queue, string mode)
+    {
+        using var changed = await Client.PatchAsJsonAsync($"/settings?revision={queue.Revision}",
+            new SettingsPatch(new RecommendationSettings(mode)));
+        changed.EnsureSuccessStatusCode();
+
+        return (await changed.Content.ReadFromJsonAsync<WaveSettings>())!.Queue;
     }
 
     private async Task<Preparation> PrepareTargetAsync(Target target, string? sourceId = null)

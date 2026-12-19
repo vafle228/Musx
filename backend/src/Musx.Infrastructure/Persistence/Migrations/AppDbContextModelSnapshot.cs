@@ -171,8 +171,17 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PlayId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ActivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Artist")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CatalogRecording")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Category")
                         .HasColumnType("text");
 
                     b.Property<string>("CoverUrl")
@@ -181,14 +190,32 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("Ended")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EntryId")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Explicit")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
                         .HasDefaultValue("uncertain");
 
+                    b.Property<DateTimeOffset?>("LastSoundAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<long>("ListenedMs")
                         .HasColumnType("bigint");
+
+                    b.Property<long?>("MediaDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.PrimitiveCollection<long[]>("PlayedRangesMs")
+                        .HasColumnType("bigint[]");
 
                     b.Property<long>("PositionMs")
                         .HasColumnType("bigint");
@@ -196,6 +223,12 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<int>("Sample")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("SessionStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Skipped")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("SourceId")
                         .IsRequired()
@@ -214,6 +247,13 @@ namespace Musx.Infrastructure.Persistence.Migrations
 
                     b.HasKey("UserId", "PlayId")
                         .HasName("PK_Listenings");
+
+                    b.HasIndex("UserId", "EntryId");
+
+                    b.HasIndex("UserId", "LastSoundAt");
+
+                    b.HasIndex("UserId", "SessionStartedAt")
+                        .HasFilter("\"SessionStartedAt\" IS NOT NULL");
 
                     b.HasIndex("UserId", "StartedAt", "PlayId");
 

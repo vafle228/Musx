@@ -5,11 +5,13 @@ test('два сеанса продолжают один трек, а после 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   const track = { trackId: '11aucq-07hU', title: 'Night City', artist: 'Nova', sources: [{ durationMs: 215000 }] }
   const current = { entryId: 'first', track, sourceId: 'yt_' + track.trackId, origin: 'manual' }
-  const queue = { revision: 3, current, currentPreparationId: 'first', upcoming: [], waveActive: false, positionMs: 20_000 }
+  const queue = { revision: 3, current, currentPreparationId: 'first', upcoming: [],
+    waveActive: true, waveMode: 'balanced', positionMs: 20_000 }
   const starts: { preparationId: string; positionMs: number }[] = []
   const preparations: string[] = []
   const button = (device: Page, name: string) => device.getByRole('button', { name, exact: true })
   const position = (device: Page) => device.getByRole('slider', { name: 'Позиция воспроизведения' })
+  const mode = (device: Page, name: string) => device.getByRole('radio', { name })
 
   async function open(device: Page, token: string) {
     await mockYouTubeAudio(device)
@@ -26,6 +28,13 @@ test('два сеанса продолжают один трек, а после 
       if (path === '/api/collection') return route.fulfill({ json: { likes: [], playlists: [], albums: [] } })
       if (path === '/api/history') return route.fulfill({ json: { items: [] } })
       if (path === '/api/queue') return route.fulfill({ json: queue })
+      if (path === '/api/settings' && request.method() === 'PATCH') {
+        if (Number(url.searchParams.get('revision')) !== queue.revision) return route.fulfill({ status: 409 })
+        const { recommendations } = request.postDataJSON()
+        queue.waveMode = recommendations.balance
+        queue.revision++
+        return route.fulfill({ json: { recommendations, queue } })
+      }
       if (path === '/api/preparations') {
         if (request.postDataJSON().target.type !== 'current') return route.abort()
         preparations.push(token)
@@ -60,6 +69,17 @@ test('два сеанса продолжают один трек, а после 
     await button(page, 'Воспроизвести').click()
     await expect(button(page, 'Пауза')).toBeVisible()
     await position(page).fill('41')
+    await mode(page, 'Больше нового').check()
+    await expect.poll(() => queue.waveMode).toBe('discovery')
+    await phone.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(mode(phone, 'Больше нового')).toBeChecked()
+    await expect(button(phone, 'Воспроизвести')).toBeVisible()
+    await mode(phone, 'Больше знакомого').check()
+    await expect.poll(() => queue.waveMode).toBe('familiar')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(mode(page, 'Больше знакомого')).toBeChecked()
+    await expect(button(page, 'Пауза')).toBeVisible()
+    await expect(position(page)).toHaveValue('41')
     await button(page, 'Пауза').click()
     await expect.poll(() => queue.positionMs).toBe(41_000)
 
@@ -70,6 +90,7 @@ test('два сеанса продолжают один трек, а после 
     await button(phone, 'Пауза').click()
     await expect.poll(() => queue.positionMs).toBe(85_000)
     await page.reload()
+    await expect(mode(page, 'Больше знакомого')).toBeChecked()
     await expect(position(page)).toHaveValue('85')
     await expect(button(page, 'Воспроизвести')).toBeVisible()
     expect(preparations).toEqual(['desktop', 'phone'])

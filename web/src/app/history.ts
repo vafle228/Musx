@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
-import { request } from './api'
+import { getToken, request } from './api'
 import { trackSong, type Song, type TrackData } from './catalog'
 import type { Entry } from './usePlayer'
 
@@ -18,7 +18,10 @@ type Sample = {
   sample: number
   positionMs: number
   listenedMs: number
+  playedRangesMs?: number[]
+  mediaDurationMs?: number
   ended?: boolean
+  likedTrackIds?: string[]
 }
 type Pending = { data: Sample; sending?: Promise<void> }
 
@@ -32,38 +35,65 @@ function newPlayId() {
   return hex.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')
 }
 
+type Segment = { start: number; end: number }
+
+function positionOf(audio: HTMLAudioElement) {
+  return Math.max(0, Math.round(audio.currentTime * 1000))
+}
+
+// Повторно звучавшие секунды добавляют время прослушивания, но не закрывают пропуски после перемотки.
+function addSegment(segments: Segment[], start: number, end: number) {
+  let first = 0
+  while (first < segments.length && segments[first].end < start) first++
+  let after = first
+  while (after < segments.length && segments[after].start <= end) {
+    start = Math.min(start, segments[after].start)
+    end = Math.max(end, segments[after].end)
+    after++
+  }
+  segments.splice(first, after - first, { start, end })
+}
+
 // У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
 function playback(entry: Entry, preparationId: string, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
   let play: Play | undefined
   let previous: Sample | undefined
-  let listened = 0
-  let from: number | undefined
+  let listenedMs = 0
+  const segments: Segment[] = []
+  let fromMs: number | undefined
 
   function resume(audio: HTMLAudioElement) {
-    if (play && !audio.paused && !audio.seeking) from ??= audio.currentTime
+    if (play && !audio.paused && !audio.seeking) fromMs ??= positionOf(audio)
   }
 
   function count(audio: HTMLAudioElement) {
-    if (from === undefined) return
-    if (!audio.seeking) listened += Math.max(0, audio.currentTime - from)
-    from = audio.currentTime
+    const positionMs = positionOf(audio)
+    if (fromMs === undefined) return positionMs
+    if (!audio.seeking && positionMs > fromMs) {
+      listenedMs += positionMs - fromMs
+      addSegment(segments, fromMs, positionMs)
+    }
+    fromMs = positionMs
+    return positionMs
   }
 
-  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended') {
+  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended', likedTrackIds?: string[]) {
     if (!play) return
-    count(audio)
-    const positionMs = Math.round(audio.currentTime * 1000)
-    const listenedMs = Math.round(listened * 1000)
+    const positionMs = count(audio)
     // Перед ended браузер может прислать pause с той же позицией, даже если звук короче записи в каталоге.
     if (previous && event !== 'ended') {
       if (event === 'timeupdate' && listenedMs - previous.listenedMs < 15_000) return
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
+    const mediaDurationMs = Math.round(audio.duration * 1000)
     previous = {
       preparationId: tracker.preparationId,
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
+      ...(listenedMs > 0 && { playedRangesMs: segments.flatMap(({ start, end }) => [start, end]) }),
+      ...(event === 'ended' && Number.isSafeInteger(mediaDurationMs) && mediaDurationMs > 0 && { mediaDurationMs }),
       ...(event === 'ended' && { ended: true }),
+      ...(likedTrackIds && { likedTrackIds }),
     }
     save(play.playId, previous)
   }
@@ -71,20 +101,20 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
   // Считаем только пройденные участки дорожки. Перед перемоткой закрываем предыдущий участок.
   function stop(audio?: HTMLAudioElement) {
     if (audio) count(audio)
-    from = undefined
+    fromMs = undefined
   }
 
   const tracker = {
     id: entry.id, preparationId, resume, update, stop,
     earlySkip(audio: HTMLAudioElement) {
       count(audio)
-      return !!play && listened < 30
+      return !!play && listenedMs < 30_000
     },
-    playedMinute: () => listened >= 60,
-    playing(audio: HTMLAudioElement) {
+    playedMinute: () => listenedMs >= 60_000,
+    playing(audio: HTMLAudioElement, likedTrackIds?: string[]) {
       if (!play) {
         play = record(entry)
-        update(audio)
+        update(audio, undefined, likedTrackIds)
       }
       resume(audio)
     },
@@ -96,13 +126,16 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
       stop(audio)
       update(audio, 'ended')
       play = previous = undefined
-      listened = 0
+      listenedMs = 0
+      segments.length = 0
     },
   }
   return tracker
 }
 
 export function useHistory(token?: string) {
+  // При смене слушателя последнее обновление всё ещё принадлежит прежней очереди.
+  const sessionToken = token ?? getToken()
   const [rows, setRows] = useState<Play[]>([])
   const [page, setPage] = useState<PageState>({ state: token ? 'loading' : 'ready' })
   const [saveError, setSaveError] = useState(false)
@@ -146,12 +179,15 @@ export function useHistory(token?: string) {
   }
 
   function save(id: string, data: Sample) {
-    if (!token) return
     const writes = pending.current
+    // Если первый отчёт потерялся, повторяем лайки на момент начала звука до подтверждения.
+    const likes = writes.get(id)?.data.likedTrackIds
+    if (likes) data = { ...data, likedTrackIds: likes }
     const item: Pending = { data }
     // В каждом обновлении уже учтено всё время запуска. Для повтора достаточно последнего.
     writes.set(id, item)
-    item.sending = request('/history/' + id, AbortSignal.timeout(10_000), 'PUT', data, token, true)
+    const path = token ? '/history/' : '/queue/plays/'
+    item.sending = request(path + id, AbortSignal.timeout(10_000), 'PUT', data, sessionToken, true)
       .then(() => {
         if (writes.get(id) === item) writes.delete(id)
       })

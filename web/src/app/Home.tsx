@@ -8,6 +8,7 @@ import { TasteInvitation } from './Taste'
 import type { Taste } from './useTaste'
 import { Track } from './Track'
 import { TrackSearch } from './TrackSearch'
+import { WaveModes } from './WaveModes'
 
 export function Home({ taste }: { taste: Taste }) {
   const { player, go } = useMusic()
@@ -56,6 +57,7 @@ export function Home({ taste }: { taste: Taste }) {
         Начать с песни <span aria-hidden="true">→</span>
       </Button>}
     </div>
+    {!restart && <WaveModes hasInvitation={taste.data?.status === 'new' && !taste.data.draft} />}
     <TasteInvitation taste={taste} />
 
     <MoodShelf start={start} />
