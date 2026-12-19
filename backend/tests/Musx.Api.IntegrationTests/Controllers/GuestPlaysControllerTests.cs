@@ -16,6 +16,25 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class GuestPlaysControllerTests : PlaybackFixture
 {
+    [TestCase(new long[] { -1, 999 }, 180_000, true)]
+    [TestCase(new long[] { 0, 1001 }, 180_000, true)]
+    [TestCase(new long[] { 0, 500, 450, 600 }, 180_000, true)]
+    [TestCase(new long[] { 0, 500, 600 }, 180_000, true)]
+    [TestCase(new long[] { 600, 500 }, 180_000, true)]
+    [TestCase(new long[] { 0, 1000 }, 0, true)]
+    [TestCase(new long[] { 0, 1000 }, 180_000, false)]
+    public async Task RecordGuestPlayback_RejectsInconsistentCoverage_WhenReportingPlayback(
+        long[] ranges, int duration, bool ended)
+    {
+        var playing = await PrepareAndActivateAsync();
+        var sample = new PlaySample(0, VideoId, playing.SourceId, Clock.Now, 1000, 1000, playing.PreparationId,
+            ended, PlayedRangesMs: ranges, MediaDurationMs: duration);
+
+        using var response = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", sample);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+    }
+
     [TestCase(false, true, WaveCategories.Favorite)]
     [TestCase(true, false, WaveCategories.New)]
     [TestCase(true, null, WaveCategories.Favorite)]

@@ -9,8 +9,7 @@ internal sealed record WavePlay(
     DateTimeOffset? LastSoundAt,
     long? ListenedMs,
     bool Explicit,
-    bool Ended,
-    bool Skipped,
+    bool EarlySkip,
     string? Category,
     bool External)
 {
@@ -18,14 +17,22 @@ internal sealed record WavePlay(
     private const int MixCandidateMs = 120_000;
     private const int MixFamiliarMs = 300_000;
     private const int MixWindowMs = 600_000;
+    private const int EndToleranceMs = 250;
 
+    private long[] CycleRanges { get; init; } = [];
+    private long LegacyMs { get; init; }
+    private bool CompletedCycle { get; init; }
+    public Recording? CatalogRecording { get; private init; }
     private bool Mix => Track.Kind == TrackKinds.Mix;
-    private bool Complete => DurationMs > 0 && ListenedMs >= DurationMs;
-    public bool AdvancesGap => ListenedMs >= ThresholdMs || Complete;
-    public bool EarlySkip => Skipped && !Ended && !AdvancesGap;
-    public bool Candidate => Mix ? ListenedMs >= MixCandidateMs : AdvancesGap;
-    public bool ConfirmsInterest => Explicit && Ended && Complete;
-    public bool Familiar => Mix ? ListenedMs >= MixFamiliarMs : DurationMs > 0 && ListenedMs >= DurationMs / 2d;
+    // Клиент отмечает ранний пропуск в момент команды. Звук во время буферизации
+    // следующей записи остаётся в истории, но не отменяет решение слушателя.
+    public bool AdvancesGap => !EarlySkip && (DurationMs is > 0 and < ThresholdMs
+        ? CompletedCycle || Add(LegacyMs, PlayedRanges.Duration(CycleRanges, DurationMs)) >= DurationMs
+        : ListenedMs >= ThresholdMs || CompletedCycle);
+    public bool Candidate => Mix ? !EarlySkip && ListenedMs >= MixCandidateMs : AdvancesGap;
+    public bool ConfirmsInterest => Explicit && CompletedCycle;
+    public bool Familiar => !EarlySkip && (Mix ? ListenedMs >= MixFamiliarMs
+        : DurationMs > 0 && ListenedMs >= DurationMs / 2d);
 
     public double Weight(DateTimeOffset now)
     {
@@ -43,25 +50,17 @@ internal sealed record WavePlay(
     {
         var positions = new Dictionary<(string Entry, string Track), int>();
         var plays = new List<WavePlay>();
-        foreach (var row in history.Where(row => row.StartedAt <= now).OrderBy(row => row.StartedAt))
+        // Порядок позиций задаёт сервер. Часы устройств могут расходиться, а первый
+        // отчёт может прийти уже после следующего запуска.
+        foreach (var row in history.Where(row => row.ActivatedAt.HasValue || row.StartedAt <= now)
+            .OrderBy(row => row.ActivatedAt ?? row.StartedAt).ThenBy(row => row.StartedAt))
         {
             if (row.ListenedMs == 0 && row.LastSoundAt is null && !row.Skipped && row.Category is null)
                 continue;
 
-            var last = row.LastSoundAt ?? row.StartedAt;
             if (row.EntryId is { } entry && positions.TryGetValue((entry, row.TrackId), out var index))
             {
-                // Продолжение и автоповтор оставляют один сигнал с категорией первого включения.
-                var first = plays[index];
-                plays[index] = first with
-                {
-                    LastSoundAt = last > first.LastSoundAt ? last : first.LastSoundAt,
-                    ListenedMs = Math.Min(first.ListenedMs.GetValueOrDefault(), long.MaxValue - row.ListenedMs)
-                        + row.ListenedMs,
-                    Category = first.Category ?? row.Category,
-                    Ended = first.Ended || row.Ended,
-                    Skipped = first.Skipped || row.Skipped
-                };
+                plays[index] = plays[index].Include(row);
                 continue;
             }
 
@@ -70,13 +69,44 @@ internal sealed record WavePlay(
 
             var recording = Recording.Identify(row.Artist, row.Title, row.DurationMs, row.Kind);
             var track = new WaveCandidate(row.TrackId, row.Artist, row.Kind, Recording: recording);
-            plays.Add(new WavePlay(track, row.DurationMs, row.StartedAt, last, row.ListenedMs,
-                row.Explicit, row.Ended, row.Skipped, row.Category, false));
+            var start = row.ActivatedAt ?? row.StartedAt;
+            plays.Add(new WavePlay(track, row.DurationMs, start, start, 0, row.Explicit, false, row.Category, false)
+                .Include(row));
         }
 
         return plays;
     }
 
+    private WavePlay Include(Listening row)
+    {
+        var last = row.LastSoundAt ?? row.ActivatedAt ?? row.StartedAt;
+        var listened = ListenedMs.GetValueOrDefault();
+        var duration = row.MediaDurationMs ?? row.DurationMs;
+        var ranges = PlayedRanges.Merge(CycleRanges, row.PlayedRangesMs);
+        var legacy = row.PlayedRangesMs is null ? Add(LegacyMs, row.ListenedMs) : LegacyMs;
+        var covered = Add(legacy, PlayedRanges.Duration(ranges, duration));
+        // Декодер может закончить чуть раньше. При автоповторе отсчёт покрытия
+        // начинается заново, при продолжении с другого устройства он сохраняется.
+        var complete = row.Ended && duration > 0 && covered >= duration - Math.Min(EndToleranceMs, duration / 100);
+
+        return this with
+        {
+            LastSoundAt = last > LastSoundAt ? last : LastSoundAt,
+            ListenedMs = Add(listened, row.ListenedMs),
+            CycleRanges = row.Ended ? [] : ranges,
+            LegacyMs = row.Ended ? 0 : legacy,
+            CompletedCycle = CompletedCycle || complete,
+            CatalogRecording = CatalogRecording ?? row.CatalogRecording,
+            Category = Category ?? row.Category,
+            EarlySkip = row.Skipped && listened < ThresholdMs && !CompletedCycle
+        };
+    }
+
+    private static long Add(long total, long value) => Math.Min(total, long.MaxValue - value) + value;
+
     public static WavePlay FromImport(WaveImport row) => new(row.Track, row.DurationMs,
-        row.StartedAt, null, row.ListenedMs, false, false, false, null, true);
+        row.StartedAt, null, row.ListenedMs, false, false, null, true)
+    {
+        LegacyMs = row.ListenedMs.GetValueOrDefault()
+    };
 }

@@ -5,6 +5,7 @@ using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using Listening = Musx.Core.Entities.Listening;
 
@@ -63,6 +64,8 @@ public sealed class HistoryService
         PlaybackOwner owner, Guid playId, PlaySample sample, CancellationToken cancellationToken)
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
+            || !PlayedRanges.IsValid(sample.PlayedRangesMs, sample.ListenedMs)
+            || sample.MediaDurationMs is <= 0 || sample.MediaDurationMs.HasValue && !sample.Ended
             || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId)
             || sample.LikedTrackIds?.Any(id => !TrackFactory.IsValidId(id)) == true)
             throw new ApiException(ApiErrors.InvalidRequest);
@@ -161,7 +164,8 @@ public sealed class HistoryService
         var newer = sample.Sample > row.Sample;
         var previous = row.LastSoundAt;
         if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
-            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow()))
+            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow(),
+                sample.PlayedRangesMs, sample.MediaDurationMs))
             throw new ApiException(ApiErrors.SampleConflict);
 
         if (newer)
@@ -190,9 +194,9 @@ public sealed class HistoryService
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, PlaybackSession session,
         RecentPlay? play, CancellationToken cancellationToken)
     {
-        var track = session.Queue.Current?.Track.TrackId == sample.TrackId
+        var track = play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
             ? session.Queue.Current.Track
-            : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId);
+            : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
         if (track is null && !owner.Guest)
             track = playback.GetActivatedTrack(owner.Id, sample.TrackId);
         if (track is null)
@@ -203,9 +207,11 @@ public sealed class HistoryService
             UserId = owner.Id,
             PlayId = playId,
             EntryId = play?.EntryId,
+            ActivatedAt = play?.ActivatedAt ?? clock.GetUtcNow(),
+            CatalogRecording = play?.CatalogRecording,
             Explicit = play?.Explicit ?? false,
             Category = play?.Category is null ? null
-                : await signals.CategoryAsync(owner, session, track, play.Category, sample.LikedTrackIds, cancellationToken),
+                : await signals.CategoryAsync(owner, session, track, play, sample.LikedTrackIds, cancellationToken),
             Skipped = play?.Skipped ?? false,
             TrackId = track.TrackId,
             SourceId = sample.SourceId,

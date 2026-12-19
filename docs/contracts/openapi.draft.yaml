@@ -1676,6 +1676,16 @@ components:
         listenedMs:
           $ref: '#/components/schemas/Milliseconds'
           description: Фактически прослушанное время с начала запуска, без пауз и пропущенных при перемотке участков
+        playedRangesMs:
+          type: array
+          items: { $ref: '#/components/schemas/Milliseconds' }
+          description: Пары границ услышанных участков в миллисекундах. В каждой паре начало меньше конца. Участки упорядочены, не пересекаются, их общая длина не превышает listenedMs.
+          examples: [[0, 15000, 45000, 60000]]
+        mediaDurationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Длительность дорожки по данным декодера. Допустима только при ended равном true.
     HistoryPage:
       type: object
       required: [items]

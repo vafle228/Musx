@@ -11,6 +11,8 @@ public sealed class Listening
     public string? Category { get; init; }
     public bool Ended { get; set; }
     public bool Skipped { get; set; }
+    public DateTimeOffset? ActivatedAt { get; init; }
+    public Recording? CatalogRecording { get; init; }
     public DateTimeOffset? LastSoundAt { get; set; }
     public DateTimeOffset? SessionStartedAt { get; set; }
     public required string TrackId { get; init; }
@@ -24,19 +26,23 @@ public sealed class Listening
     public int Sample { get; private set; } = -1;
     public long PositionMs { get; private set; }
     public long ListenedMs { get; private set; }
+    public long[]? PlayedRangesMs { get; private set; }
+    public long? MediaDurationMs { get; private set; }
 
     // Декодер может закончить воспроизведение раньше длительности из каталога.
     public long ResumePositionMs() => Ended || PositionMs >= DurationMs ? 0 : PositionMs;
 
     public Listening Snapshot() => (Listening)MemberwiseClone();
 
-    public bool TryUpdate(int sample, long positionMs, long listenedMs, bool ended = false, DateTimeOffset? now = null)
+    public bool TryUpdate(int sample, long positionMs, long listenedMs, bool ended = false, DateTimeOffset? now = null,
+        long[]? playedRangesMs = null, long? mediaDurationMs = null)
     {
         if (sample < Sample)
             return true;
 
         if (sample == Sample)
-            return positionMs == PositionMs && listenedMs == ListenedMs && ended == Ended;
+            return positionMs == PositionMs && listenedMs == ListenedMs && ended == Ended
+                && playedRangesMs.AsSpan().SequenceEqual(PlayedRangesMs) && mediaDurationMs == MediaDurationMs;
 
         if (listenedMs < ListenedMs)
             return false;
@@ -49,6 +55,8 @@ public sealed class Listening
         Ended = ended;
         PositionMs = positionMs;
         ListenedMs = listenedMs;
+        PlayedRangesMs = playedRangesMs;
+        MediaDurationMs = mediaDurationMs;
 
         return true;
     }

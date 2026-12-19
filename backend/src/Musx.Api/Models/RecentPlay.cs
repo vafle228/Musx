@@ -1,3 +1,6 @@
+using Musx.Api.Models.Responses;
+using Musx.Core.Playback;
+
 namespace Musx.Api.Models;
 
 internal sealed record RecentPlay(
@@ -6,4 +9,7 @@ internal sealed record RecentPlay(
     string TrackId,
     bool Explicit,
     string? Category,
-    bool Skipped = false);
+    bool Skipped = false,
+    DateTimeOffset? ActivatedAt = null,
+    Recording? CatalogRecording = null,
+    Track? PendingTrack = null);

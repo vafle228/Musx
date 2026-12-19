@@ -134,6 +134,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
 
 function QueueRow({ entry, index }: { entry: Entry; index: number }) {
   const { player } = useMusic()
+  const listLabel = player.waveActive ? 'Из подборки' : 'Из коллекции'
   const [open, setOpen] = useState(false)
   return <div className="queue-row" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault()
@@ -145,7 +146,7 @@ function QueueRow({ entry, index }: { entry: Entry; index: number }) {
     }} />
     <TrackRow track={player.select(entry.song, entry.source)} onClick={() => player.skip(index)} onMore={() => setOpen(true)} />
     <span className="added" data-manual={entry.manual}>
-      {entry.manual ? 'Добавили вы' : entry.fromList ? 'Из коллекции' : 'Моя волна'}
+      {entry.manual ? 'Добавили вы' : entry.fromList ? listLabel : 'Моя волна'}
     </span>
     {open && <Actions label={entry.song.title} close={() => setOpen(false)}>
       <Button variant="quiet" onClick={() => player.skip(index)}>Включить сейчас</Button>

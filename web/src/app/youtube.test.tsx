@@ -196,6 +196,23 @@ test('волна учитывает лайки YouTube и ранний проп�
   expect(lastPreparation().advanceCount).toBe(1)
 })
 
+test('пропуск на 29-й секунде сохраняется, даже если следующий трек зазвучал на 32-й', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.startWave())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  const firstPlay = writes()[0].url
+
+  players[0].currentTime = 29
+  await act(async () => result.current.skip())
+  expect(lastPreparation()).toMatchObject({ skippedEntryId: 'wave-0', advanceCount: 1 })
+  expect(players[0].paused).toBe(false)
+  players[0].currentTime = 32
+  await act(async () => { fireEvent.canPlay(players[1]) })
+
+  expect(writes().filter(write => write.url === firstPlay).at(-1)).toMatchObject({ listenedMs: 32_000 })
+  expect(result.current.current?.id).toBe('wave-1')
+})
+
 test.each([undefined, 'account'])('режим обновляет только рекомендации при воспроизведении и на паузе (%s)', async token => {
   const { result } = renderHook(() => usePlayer(token))
   expect(result.current.waveMode).toBe('balanced')
@@ -442,6 +459,24 @@ test('для старой очереди запрашивает обновлен
   expect(result.current.playing).toBe(true)
 })
 
+test.each([undefined, 1])('на новом устройстве после перерыва сразу выбирают следующую позицию (%s)', async index => {
+  server = { ...server, current: entry(0), waveActive: true, waveRefreshDue: index === undefined,
+    upcoming: [entry(1), entry(2, 'manual'), entry(3)] }
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  server.waveRefreshDue = true
+  await act(async () => result.current.skip(index))
+  // Только GET вычисляет срок обновления. В подтверждении перехода флаг не выставлен.
+  server.waveRefreshDue = false
+  expect(calls.some(call => call.includes('/queue/refresh'))).toBe(false)
+  await act(async () => { fireEvent.canPlay(players[0]) })
+
+  expect(calls.filter(call => call.includes('/queue/refresh'))).toEqual(['POST /api/queue/refresh?revision=8'])
+  expect(result.current.playing).toBe(true)
+  expect(result.current.current?.id).toBe(index === undefined ? 'wave-1' : 'manual-2')
+  expect(result.current.queue.map(item => item.id)).toEqual(index === undefined ? ['manual-2', 'wave-5'] : ['wave-5'])
+})
+
 test('гость передаёт только звучавшие треки, без демо, превью, перемотки и предзагрузки', async () => {
   const { result } = renderHook(usePlayer)
   const guest = () => vi.mocked(fetch).mock.calls.flatMap(([url, options]) =>
@@ -455,6 +490,7 @@ test('гость передаёт только звучавшие треки, б
   await act(async () => result.current.play(youtube[1]))
   expect(guest()).toHaveLength(0)
   const audio = players[1]
+  Object.defineProperty(audio, 'duration', { value: 125 })
   available(audio)
   await act(async () => { fireEvent.canPlay(audio) })
   await act(async () => { fireEvent.canPlay(players[2]) })
@@ -473,7 +509,8 @@ test('гость передаёт только звучавшие треки, б
   audio.currentTime = 125
   await act(async () => { fireEvent.ended(audio) })
   expect(guest().slice(-2)).toMatchObject([
-    { url: start.url, positionMs: 125000, listenedMs: 20000, ended: true },
+    { url: start.url, positionMs: 125000, listenedMs: 20000, playedRangesMs: [0, 16_000, 121_000, 125_000],
+      mediaDurationMs: 125000, ended: true },
     { trackId: youtube[2].trackId, sample: 0, listenedMs: 0 },
   ])
   expect(writes()).toHaveLength(0)
@@ -645,7 +682,9 @@ test('ранние пропуски подтверждают готовые би
 test('при третьем нажатии во время загрузки забирает третий буфер и отмечает только исходный пропуск', async () => {
   const { result } = await startBuffered()
   const before = calls.length
+  players[0].currentTime = 29
   await act(async () => result.current.skip())
+  players[0].currentTime = 32
   await act(async () => result.current.skip())
   await act(async () => result.current.skip())
   await act(async () => { fireEvent.canPlay(players[3]) })
@@ -1501,7 +1540,9 @@ test('при входе видна общая очередь без звука, 
   expect(writes()[0]).toMatchObject({ preparationId: 'resume-1', positionMs: 3_980_250, listenedMs: 0 })
   players[0].currentTime = 3984
   await act(async () => result.current.controls.onToggle())
-  expect(writes().at(-1)).toMatchObject({ sample: 1, positionMs: 3_984_000, listenedMs: 3750 })
+  expect(writes().at(-1)).toMatchObject({
+    sample: 1, positionMs: 3_984_000, listenedMs: 3750, playedRangesMs: [3_980_250, 3_984_000],
+  })
   await act(async () => {
     result.current.seek(30)
     fireEvent.seeked(players[0])
@@ -1658,6 +1699,85 @@ test('повтор после обрыва не возвращает стару�
   expect(result.current.audio).toBeUndefined()
 })
 
+test.each([19.9004, Infinity, NaN, 0])('при завершении передаёт известную длину аудиодорожки (%s)', async duration => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  const audio = players[0]
+  Object.defineProperty(audio, 'duration', { value: duration })
+  await act(async () => { fireEvent.canPlay(audio) })
+  audio.currentTime = 19.9
+  await act(async () => { fireEvent.ended(audio) })
+
+  const [start, end] = writes()
+  expect(start).not.toHaveProperty('mediaDurationMs')
+  expect(start).not.toHaveProperty('playedRangesMs')
+  expect(end).toMatchObject({ listenedMs: 19_900, playedRangesMs: [0, 19_900], ended: true })
+  if (duration === 19.9004) expect(end.mediaDurationMs).toBe(19_900)
+  else expect(end).not.toHaveProperty('mediaDurationMs')
+})
+
+test('две перемотки назад не заменяют непрослушанное начало, автоповтор сбрасывает покрытие', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[3]))
+  const audio = players[0]
+  Object.defineProperty(audio, 'duration', { value: 180 })
+  await act(async () => { fireEvent.canPlay(audio) })
+  act(() => result.current.toggleRepeat())
+  const seek = (position: number) => act(async () => {
+    result.current.seek(position)
+    fireEvent.seeked(audio)
+  })
+
+  await seek(90)
+  audio.currentTime = 135
+  await seek(90)
+  audio.currentTime = 135
+  await seek(90)
+  expect(writes().at(-1)).toMatchObject({ listenedMs: 90_000, playedRangesMs: [90_000, 135_000] })
+  audio.currentTime = 180
+  await act(async () => { fireEvent.ended(audio) })
+
+  const [end, repeat] = writes().slice(-2)
+  expect(end).toMatchObject({
+    listenedMs: 180_000, playedRangesMs: [90_000, 180_000], mediaDurationMs: 180_000, ended: true,
+  })
+  expect(repeat.url).not.toBe(end.url)
+  expect(repeat.listenedMs).toBe(0)
+  expect(repeat).not.toHaveProperty('playedRangesMs')
+  expect(repeat).not.toHaveProperty('mediaDurationMs')
+})
+
+test('при заполнении пропуска объединяет участки и не учитывает пересечения дважды', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[3]))
+  const audio = players[0]
+  await act(async () => { fireEvent.canPlay(audio) })
+
+  audio.currentTime = 25
+  await act(async () => { result.current.seek(100); fireEvent.seeked(audio) })
+  audio.currentTime = 130
+  await act(async () => { result.current.seek(20); fireEvent.seeked(audio) })
+  expect(writes().at(-1)).toMatchObject({ listenedMs: 55_000, playedRangesMs: [0, 25_000, 100_000, 130_000] })
+  audio.currentTime = 110
+  await act(async () => audio.pause())
+
+  expect(writes().at(-1)).toMatchObject({ listenedMs: 145_000, playedRangesMs: [0, 130_000] })
+})
+
+test('при перемотке назад сортирует отрезки и считает время по округлённым границам', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[3]))
+  const audio = players[0]
+  await act(async () => { fireEvent.canPlay(audio) })
+  await act(async () => { result.current.seek(100.0004); fireEvent.seeked(audio) })
+  audio.currentTime = 130.0006
+  await act(async () => { result.current.seek(0); fireEvent.seeked(audio) })
+  audio.currentTime = 25.0006
+  await act(async () => audio.pause())
+
+  expect(writes().at(-1)).toMatchObject({ listenedMs: 55_002, playedRangesMs: [0, 25_001, 100_000, 130_001] })
+})
+
 test('отмечает конец после паузы на той же секунде, даже если звук короче записи в каталоге', async () => {
   server.current = entry(3)
   server.positionMs = 145_000
@@ -1677,7 +1797,8 @@ test('отмечает конец после паузы на той же сек�
   const [start, progress, end] = writes()
   expect(progress).not.toHaveProperty('ended')
   expect(end).toMatchObject({
-    url: start.url, preparationId: 'resume-1', sample: 2, positionMs: 175_000, listenedMs: 30_000, ended: true,
+    url: start.url, preparationId: 'resume-1', sample: 2, positionMs: 175_000, listenedMs: 30_000,
+    playedRangesMs: [145_000, 175_000], ended: true,
   })
 })
 

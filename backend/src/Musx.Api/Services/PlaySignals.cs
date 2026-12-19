@@ -12,7 +12,7 @@ namespace Musx.Api.Services;
 public sealed class PlaySignals
 {
     private const int GuestLimit = 1000;
-    private static readonly TimeSpan GuestLifetime = TimeSpan.FromDays(1);
+    private static readonly TimeSpan ReportLifetime = TimeSpan.FromDays(1);
     private static readonly TimeSpan SessionBreak = TimeSpan.FromHours(2);
     private readonly AppDbContext database;
     private readonly IMemoryCache cache;
@@ -28,12 +28,16 @@ public sealed class PlaySignals
     }
 
     internal async Task<string> CategoryAsync(
-        PlaybackOwner owner, PlaybackSession session, Track track, string planned, string[]? likedIds,
+        PlaybackOwner owner, PlaybackSession session, Track track, RecentPlay play, string[]? likedIds,
         CancellationToken cancellationToken)
     {
         // У одной публикации данные поиска и аудио могут различаться.
         var playing = TrackFactory.Candidate(track);
+        var planned = play.Category!;
         var known = new List<WaveCandidate> { playing };
+        if (play.CatalogRecording is { } original)
+            known.Add(playing with { Recording = original });
+
         var found = session.Pool.FirstOrDefault(item => item.TrackId == track.TrackId);
         if (found is null && !TrackFactory.IsYandex(track.TrackId))
             found = catalog.Find(owner, track.TrackId);
@@ -123,16 +127,35 @@ public sealed class PlaySignals
             row.SessionStartedAt = last + SessionBreak;
     }
 
-    // Первый отчёт о звуке может прийти уже после перехода, в том числе на другой хост.
-    // Сохраняем связь подготовки с позицией, без копирования метаданных трека из Recent.
-    internal PlaybackSession Remember(
-        PlaybackSession session, string preparationId, PlayContext context, string? skippedEntryId)
+    // Последние подготовки нужны для продолжения и автоповтора. Если первый отчёт опаздывает,
+    // сохраняем связь с позицией и после вытеснения карточки из Recent, в том числе для другого хоста.
+    internal async Task<RecentPlay[]> RememberAsync(
+        PlaybackOwner owner, PlaybackSession session, RecentPlay current,
+        string? skippedEntryId, CancellationToken cancellationToken)
     {
-        var play = new RecentPlay(preparationId, context.EntryId, context.Track.TrackId, context.Explicit, context.Category);
         var plays = session.Plays.Select(item => item.EntryId == skippedEntryId ? item with { Skipped = true } : item)
-            .Append(play).TakeLast(PlaybackSession.RecentLimit).ToArray();
+            .Append(current).ToArray();
+        if (plays.Length <= PlaybackSession.RecentLimit)
+            return plays;
 
-        return session with { Plays = plays };
+        var older = plays[..^PlaybackSession.RecentLimit];
+        var recent = plays[^PlaybackSession.RecentLimit..];
+        var cutoff = clock.GetUtcNow() - ReportLifetime;
+        var candidates = older.Where(play => play.ActivatedAt > cutoff).ToArray();
+        if (candidates.Length == 0)
+            return recent;
+
+        var ids = candidates.Select(play => play.EntryId).ToArray();
+        var reported = owner.Guest
+            ? GuestRows(owner).Select(row => row.EntryId).ToHashSet()
+            : await database.Listenings.Where(row => row.UserId == owner.Id && ids.Contains(row.EntryId!))
+                .Select(row => row.EntryId).ToHashSetAsync(cancellationToken);
+        var pending = candidates.Where(play => !reported.Contains(play.EntryId)).Select(play => play with
+        {
+            PendingTrack = play.PendingTrack ?? session.Recent.LastOrDefault(track => track.TrackId == play.TrackId)
+        });
+
+        return [.. pending, .. recent];
     }
 
     internal Task SkipAsync(PlaybackOwner owner, string entryId, CancellationToken cancellationToken) =>
@@ -159,5 +182,5 @@ public sealed class PlaySignals
     internal Listening[] GuestRows(PlaybackOwner owner) => cache.Get<Listening[]>((typeof(Listening), owner)) ?? [];
 
     internal void SaveGuest(PlaybackOwner owner, Listening[] rows) =>
-        cache.Set((typeof(Listening), owner), rows.Length > GuestLimit ? rows[^GuestLimit..] : rows, GuestLifetime);
+        cache.Set((typeof(Listening), owner), rows.Length > GuestLimit ? rows[^GuestLimit..] : rows, ReportLifetime);
 }

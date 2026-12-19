@@ -21,6 +21,68 @@ public sealed class HistoryControllerTests : AccountFixture
     private PlaySample FirstSample => new(0, VideoId, "yt_" + VideoId, Clock.Now, 0, 0);
 
     [Test]
+    public async Task RecordPlayback_RetainsActivationOnAnotherHost_WhenFirstReportArrivesAfterThirtyChanges()
+    {
+        var account = await RegisterAsync();
+        var first = await PrepareAndActivateAsync();
+        var activationTime = Clock.Now;
+        var delayed = FirstSample with
+        {
+            PreparationId = first.PreparationId, StartedAt = Clock.Now.AddMinutes(1), ListenedMs = 40_000
+        };
+        for (var i = 1; i <= 31; i++)
+        {
+            Clock.Now = Clock.Now.AddSeconds(2);
+            var request = new PrepareRequest(new Target("track", $"otherId{i:0000}"));
+            using var response = await Client.PostAsJsonAsync("/preparations", request);
+            response.EnsureSuccessStatusCode();
+            var ready = (await response.Content.ReadFromJsonAsync<Preparation>())!;
+            using var next = await ActivateAsync(ready, i);
+            next.EnsureSuccessStatusCode();
+        }
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        var path = $"/history/{Guid.NewGuid()}";
+
+        using var accepted = await phone.PutAsJsonAsync(path, delayed);
+        using var retry = await phone.PutAsJsonAsync(path, delayed);
+
+        accepted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        retry.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var row = (await ReadSignalsAsync(account)).Should().ContainSingle().Which;
+        row.TrackId.Should().Be(VideoId);
+        row.EntryId.Should().Be(first.PreparationId);
+        row.ActivatedAt.Should().BeCloseTo(activationTime, TimeSpan.FromMicroseconds(1));
+        (row.CatalogRecording?.Artist).Should().Be("DAYBLO");
+        row.StartedAt.Should().BeCloseTo(delayed.StartedAt, TimeSpan.FromMicroseconds(1));
+        row.Explicit.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task RecordPlayback_PreservesCoverageAndDecodedDuration_WhenTrackEnds()
+    {
+        var account = await RegisterAsync();
+        await PrepareAndActivateAsync();
+        var id = Guid.NewGuid();
+        var ended = FirstSample with
+        {
+            ListenedMs = 180_000, PlayedRangesMs = [89_900, 179_900], MediaDurationMs = 179_900, Ended = true
+        };
+
+        using var response = await RecordAsync(id, ended);
+        using var retry = await RecordAsync(id, ended);
+        using var conflict = await RecordAsync(id, ended with { PlayedRangesMs = [0, 179_900] });
+
+        response.EnsureSuccessStatusCode();
+        retry.EnsureSuccessStatusCode();
+        await AssertProblemAsync(conflict, HttpStatusCode.Conflict, "sample_conflict");
+        var row = (await ReadSignalsAsync(account)).Should().ContainSingle().Which;
+        row.MediaDurationMs.Should().Be(179_900);
+        row.PlayedRangesMs.Should().Equal(89_900, 179_900);
+        row.ListenedMs.Should().Be(180_000);
+    }
+
+    [Test]
     public async Task GetHistory_RestoresPlayback_AfterLoginOnAnotherApiHost()
     {
         var session = await RegisterAsync();

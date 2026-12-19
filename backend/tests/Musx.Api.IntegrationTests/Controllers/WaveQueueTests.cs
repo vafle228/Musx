@@ -78,6 +78,61 @@ public sealed class WaveQueueTests : PlaybackFixture
     }
 
     [Test]
+    public async Task ChangeMode_KeepsTheYouTubeList_AndReplacesOnlyItsAutomaticContinuation()
+    {
+        var playlist = await PlayAsync(new Target("list", ListId: "youtube"), 0);
+        var changed = await ChangeModeAsync(playlist, WaveModes.Discovery);
+        var continued = await AdvanceAsync(changed);
+
+        var refreshed = await ChangeModeAsync(continued, WaveModes.Familiar);
+        var radio = refreshed;
+        foreach (var entry in refreshed.Upcoming)
+        {
+            radio = await AdvanceAsync(radio);
+            radio.Current!.Track.TrackId.Should().Be(entry.Track.TrackId);
+        }
+
+        changed.Upcoming.Should().BeEquivalentTo(playlist.Upcoming, options => options.WithStrictOrdering());
+        continued.Current!.Track.TrackId.Should().Be(playlist.Upcoming[0].Track.TrackId);
+        continued.Current.Category.Should().BeNull();
+        continued.Current.Explicit.Should().BeFalse();
+        refreshed.Upcoming.Should().HaveCount(5);
+        refreshed.Upcoming.Take(4).Should().BeEquivalentTo(playlist.Upcoming.Skip(1), options => options.WithStrictOrdering());
+        refreshed.Upcoming.Take(4).Should().OnlyContain(item => item.Origin == "list" && item.Category == null);
+        refreshed.Upcoming[^1].Origin.Should().Be("wave");
+        refreshed.Upcoming[^1].EntryId.Should().NotBe(continued.Upcoming[^1].EntryId);
+        radio.Current!.Category.Should().Be(WaveCategories.New);
+        radio.Upcoming.Should().NotBeEmpty().And.OnlyContain(entry => entry.Origin == "wave");
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangeMode_SpacesArtistsInPlaybackOrder_WhenTheThirdTrackIsFixed(bool manual)
+    {
+        // Звучит Artist. У обеих групп остаётся по одной песне для первых двух мест.
+        const string FixedId = "guestwave04";
+        Search.Results =
+        [
+            new(SeedId, "Вечер", "Artist", TimeSpan.FromMinutes(3), TrackKinds.Music),
+            new("guestwave03", "Утро", "Nova", TimeSpan.FromMinutes(3), TrackKinds.Music),
+            new(FixedId, "День", "Nova", TimeSpan.FromMinutes(3), TrackKinds.Music)
+        ];
+        var wave = await PlayAsync(new Target("wave", VideoId), 0);
+        var queue = manual ? await EnqueueAsync(wave.Revision, FixedId) : wave;
+        var third = queue.Upcoming.Single(entry => entry.Track.TrackId == FixedId);
+        var before = queue.Upcoming.Where(entry => entry != third).ElementAt(2);
+        using var move = await Client.PatchAsJsonAsync($"/queue/entries/{third.EntryId}?revision={queue.Revision}",
+            new MoveRequest(before.EntryId));
+        var edited = await ReadQueueAsync(move);
+
+        var refreshed = await ChangeModeAsync(edited, WaveModes.Discovery);
+
+        refreshed.Upcoming[2].EntryId.Should().Be(third.EntryId);
+        refreshed.Upcoming.Take(3).Select(entry => entry.Track.Artist).Should().Equal("Nova", "Artist", "Nova");
+        refreshed.Upcoming.Should().ContainSingle(entry => entry.Track.TrackId == FixedId);
+    }
+
+    [Test]
     public async Task ChangeMode_OmitsRemovedManualTrack_EvenWhenItIsTheOnlyLike()
     {
         const string Removed = "0QfZTKO-cpw";
@@ -542,6 +597,26 @@ public sealed class WaveQueueTests : PlaybackFixture
         next.Upcoming.Should().HaveCount(5);
         next.Upcoming.Should().NotContain(item => item.Track.TrackId == removed.Track.TrackId
             || item.Track.TrackId == disliked.Track.TrackId);
+    }
+
+    private async Task<PlaybackQueue> AdvanceAsync(PlaybackQueue queue)
+    {
+        var target = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+        using var prepared = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(target, AdvanceCount: 1));
+        prepared.EnsureSuccessStatusCode();
+        var ready = (await prepared.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activation = await ActivateAsync(ready, queue.Revision);
+
+        return await ReadQueueAsync(activation);
+    }
+
+    private async Task<PlaybackQueue> ChangeModeAsync(PlaybackQueue queue, string mode)
+    {
+        using var changed = await Client.PatchAsJsonAsync($"/settings?revision={queue.Revision}",
+            new SettingsPatch(new RecommendationSettings(mode)));
+        changed.EnsureSuccessStatusCode();
+
+        return (await changed.Content.ReadFromJsonAsync<WaveSettings>())!.Queue;
     }
 
     private async Task<Preparation> PrepareTargetAsync(Target target, string? sourceId = null)

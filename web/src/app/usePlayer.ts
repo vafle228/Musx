@@ -39,6 +39,7 @@ type Session = {
 type AdvanceIntent = 'skip' | 'advance' | 'continue'
 type Transition = {
   id?: string
+  skippedEntryId?: string
   controller: AbortController
   unlocking?: HTMLAudioElement
   steps?: number
@@ -353,10 +354,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     const autoAdvance = !!token && intent === 'advance'
     const checkRestart = target.type === 'wave' && intent !== 'restart'
     if (checkRestart && current) return setRestart({ target, song })
+    // При нескольких «Дальше» до буферизации учитываем момент первого нажатия.
+    const skippedEntryId = intent === 'skip' && audio && current &&
+      (pending.current?.skippedEntryId === current.id || history.earlySkip(audio)) ? current.id : undefined
     cancel()
     const controller = new AbortController()
     const id = target.type === 'entry' ? target.entryId ?? queue[(steps ?? 1) - 1]?.id : undefined
-    const command: Transition = { id, controller, steps, continuation: intent === 'continue' }
+    const command: Transition = { id, skippedEntryId, controller, steps, continuation: intent === 'continue' }
     pending.current = command
     if (intent === 'resume' && needsTap && audio) {
       // iOS нужен play() в самом обработчике нажатия. Сразу ставим элемент на паузу,
@@ -367,7 +371,6 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }
     const onCommit = () => { command.committing = true }
     const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
-    const skippedEntryId = intent === 'skip' && audio && history.earlySkip(audio) ? current?.id : undefined
     const version = rated?.queue.revision ?? session.version
     const prepared = id && version !== undefined ? preload.take(id, version, controller.signal) : undefined
     if (prepared || (audio && intent === 'resume')) {
@@ -381,7 +384,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
       let result = await prepared?.(signal, { skippedEntryId, advanceCount: steps }, onCommit)
       let localResume: HTMLAudioElement | undefined
-      let refreshDue = false
+      let refreshDue = session.waveRefreshDue
       if (!result) {
         if (command.pause && pending.current === command) return cancel()
         // Отклонённый PUT не сдвинул очередь. Возвращаем накопленные нажатия
@@ -400,7 +403,6 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         // «Продолжить» не должно возвращать старую песню, а конец её звучания — пролистывать новую.
         const moved = changedPlayback(session, snapshot)
         const canResume = intent === 'resume' && snapshot.current?.entryId === current?.id
-        refreshDue = canResume && !!snapshot.waveRefreshDue
         if (moved && (autoAdvance || (resumeAccount && !canResume))) {
           finishTransition()
           update(snapshot, undefined, true)
@@ -467,6 +469,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
             command.steps++
           }
         }
+        // Срок обновления приходит в GET, а первое включение после паузы
+        // может начаться с другой позиции или с «Дальше».
+        refreshDue ||= snapshot.waveRefreshDue
       }
       const { audio: nextAudio, queue, preparationId } = result
       if (controller.signal.aborted) return release(nextAudio)
@@ -478,7 +483,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       const localPosition = localResume && (localResume.ended ? 0 : localResume.currentTime)
       setSession(s => ({
         ...order(queue), current: next, audio: nextAudio, preparationId, playing: false,
-        waveRefreshDue: refreshDue || queue.waveRefreshDue,
+        waveRefreshDue: queue.waveRefreshDue || (target.type !== 'wave' && target.type !== 'list' && refreshDue),
         startPaused: command.pause ?? rated?.paused,
         earlySkips: skippedEntryId || (command.continuation && s.earlySkips)
           ? (s.earlySkips ?? 0) + (command.steps ?? 1) : 0,

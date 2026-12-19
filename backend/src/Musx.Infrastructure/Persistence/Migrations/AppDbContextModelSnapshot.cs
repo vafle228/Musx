@@ -171,9 +171,15 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PlayId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ActivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Artist")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("CatalogRecording")
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("Category")
                         .HasColumnType("text");
@@ -204,6 +210,12 @@ namespace Musx.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("ListenedMs")
                         .HasColumnType("bigint");
+
+                    b.Property<long?>("MediaDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.PrimitiveCollection<long[]>("PlayedRangesMs")
+                        .HasColumnType("bigint[]");
 
                     b.Property<long>("PositionMs")
                         .HasColumnType("bigint");

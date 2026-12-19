@@ -70,6 +70,73 @@ public sealed class WaveHistoryTests
         profile.Confirmed(Song("song")).Should().Be(confirmed);
     }
 
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void Confirmed_CombinesTwoHalvesOnlyWhenContinuingTheSameCycle(bool loop, bool confirmed)
+    {
+        var first = Play("song", 90_000, entry: "same", chosen: true, ended: loop);
+        var second = Play("song", 90_000, entry: "same", ended: true);
+
+        var profile = new WaveProfile([first, second], [], [], [], Now);
+
+        profile.Confirmed(Song("song")).Should().Be(confirmed);
+    }
+
+    [TestCase(179_980, true, null, null, true)]
+    [TestCase(179_980, false, null, null, false)]
+    [TestCase(178_900, true, null, null, false)]
+    [TestCase(178_900, true, null, 178_900L, true)]
+    [TestCase(180_000, true, 90_000L, null, false)]
+    public void Confirmed_ChecksCoverageAtNaturalEnd(
+        int listened, bool ended, long? covered, long? duration, bool confirmed)
+    {
+        var song = Play("song", listened, chosen: true);
+        song.TryUpdate(1, listened, listened, ended, playedRangesMs: [0, covered ?? listened], mediaDurationMs: duration);
+
+        var profile = new WaveProfile([song], [], [], [], Now);
+
+        profile.Confirmed(Song("song")).Should().Be(confirmed);
+    }
+
+    [TestCase(0, 90_000, true)]
+    [TestCase(90_000, 180_000, false)]
+    [TestCase(20_000, 110_000, false)]
+    public void Confirmed_DoesNotCountAnOverlapTwice_WhenContinuingOnAnotherDevice(int from, int to, bool confirmed)
+    {
+        var first = Play("song", 90_000, entry: "same", chosen: true);
+        var resumed = Play("song", 90_000, entry: "same");
+        first.TryUpdate(1, to, 90_000, playedRangesMs: [from, to]);
+        resumed.TryUpdate(1, 180_000, 90_000, ended: true, playedRangesMs: [90_000, 180_000]);
+
+        var profile = new WaveProfile([first, resumed], [], [], [], Now);
+
+        profile.Confirmed(Song("song")).Should().Be(confirmed);
+    }
+
+    [TestCase(19_900, true, false)]
+    [TestCase(19_900, false, true)]
+    [TestCase(19_799, true, true)]
+    public void Protected_RequiresTheWholeShortSongForTheFiftiethListen(int listened, bool ended, bool expected)
+    {
+        var song = Play("short", listened, duration: 20_000, ended: ended);
+        var history = Intervening(49).Prepend(Play("first")).Append(song);
+
+        var profile = new WaveProfile(history, [], [], [], Now);
+
+        profile.Protected(Song("first")).Should().Be(expected);
+    }
+
+    [Test]
+    public void Protected_IgnoresPartialLoopsOfAShortSong_EvenAfterThirtySeconds()
+    {
+        var loops = Enumerable.Range(0, 3).Select(_ => Play("short", 10_000, duration: 20_000, entry: "same", ended: true));
+        var history = Intervening(49).Prepend(Play("first")).Concat(loops);
+
+        var profile = new WaveProfile(history, [], [], [], Now);
+
+        profile.Protected(Song("first")).Should().BeTrue();
+    }
+
     [TestCase(600_000, false)]
     [TestCase(7_200_000, true)]
     public void Confirmed_RequiresTheFullMixForExplicitSelection_EvenWhenWeightIsCapped(int listened, bool confirmed)

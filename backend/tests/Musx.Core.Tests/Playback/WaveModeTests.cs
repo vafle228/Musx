@@ -89,6 +89,18 @@ public sealed class WaveModeTests
         selected.Should().Equal("favorite");
     }
 
+    [Test]
+    public void Pick_AvoidsTheSameArtistOnBothSidesOfAFixedEntry_EvenForAFavorite()
+    {
+        var profile = new WaveProfile([], [], ["favorite"], [], Now, mode: WaveModes.Familiar);
+        WaveCandidate?[] positions = [null, Song("fixed", "Nova - Topic") with { Manual = true }, null];
+        var source = new WaveRanking(1, [Song("favorite", "Nova"), Song("Mira"), Song("Atlas")]);
+
+        var selected = profile.Pick([source], [], positions, 2);
+
+        selected.Should().BeEquivalentTo("Mira", "Atlas");
+    }
+
     [TestCase(0, 0.3)]
     [TestCase(30, 0.225)]
     [TestCase(60, 0.15)]

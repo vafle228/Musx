@@ -44,10 +44,10 @@ public sealed class WaveService
     {
         Validate(request);
         var selected = SelectEntry(session.Queue, request);
-        if (selected.Origin == "wave" && session.Discovery is { Pending: null } discovery)
+        if (session.Queue.WaveActive && selected.Origin != "manual" && session.Discovery is { Pending: null } discovery)
         {
             var seed = discovery.Direction
-                ?? new WaveSeed(session.Queue.Upcoming.First(entry => entry.Origin == "wave").Track);
+                ?? new WaveSeed(session.Queue.Upcoming.First(entry => entry.Origin != "manual").Track);
             if (!owner.Guest && session.MoodId is null)
             {
                 // Оценка могла измениться на другом устройстве после выдачи очереди.
@@ -150,7 +150,7 @@ public sealed class WaveService
 
         // При планировании учитываем категорию до реакции на песню. Подготовка не записывает прослушивание.
         var current = session.Queue.Current!;
-        if (target.Type != "list" && current is { Origin: "wave", Explicit: false, Pinned: false })
+        if (current is { Origin: "wave", Explicit: false, Pinned: false })
         {
             current = current with { Category = preferences.Profile.Category(Candidate(current.Track)) };
             session = session with { Queue = session.Queue with { Current = current } };
@@ -164,32 +164,27 @@ public sealed class WaveService
         PlaybackOwner owner, PlaybackSession session, string[]? likes, CancellationToken cancellationToken)
     {
         var preferences = await LoadPreferencesAsync(owner, session, likes, null, cancellationToken);
-        var original = session.Queue.Upcoming;
-        var kept = original.Where(entry => entry.Origin != "wave" || entry.Pinned).ToArray();
         var plan = session with
         {
-            Queue = session.Queue with { Upcoming = kept },
             Rotation = session.Rotation.Update(preferences.Directions.Select(seed => seed.Key)),
             Discovery = null
         };
-        var filled = await FillAsync(owner, plan, preferences, false, false, [],
+
+        return await FillAsync(owner, plan, preferences, false, false, [],
             cancellationToken, refreshing: true);
-
-        // Заполняем только свободные места, сохраняя ручные повторы и перестановки.
-        var upcoming = filled.Queue.Upcoming.Skip(kept.Length).ToList();
-        foreach (var (index, entry) in original.Index())
-        {
-            if (entry.Origin != "wave" || entry.Pinned)
-                upcoming.Insert(Math.Min(index, upcoming.Count), entry);
-        }
-
-        return filled with { Queue = filled.Queue with { Upcoming = upcoming.ToArray() } };
     }
 
     private async Task<WavePreferences> LoadPreferencesAsync(
         PlaybackOwner owner, PlaybackSession session, string[]? likedIds, Track? skipped, CancellationToken cancellationToken)
     {
         var history = await plays.WaveHistoryAsync(owner, cancellationToken);
+        if (session.SkippedEntryId is { } skippedEntryId)
+        {
+            // В плане учитываем пропуск сразу, в историю пишем только после подтверждения перехода.
+            foreach (var row in history.Where(row => row.EntryId == skippedEntryId))
+                row.Skipped = true;
+        }
+
         var feedback = owner.Guest ? session.GuestFeedback : await database.WaveFeedback.AsNoTracking()
             .Where(row => row.UserId == owner.Id).ToArrayAsync(cancellationToken);
         ResolveHistoryKinds(owner, history);
@@ -207,8 +202,11 @@ public sealed class WaveService
             .Select(FromHistory)).DistinctBy(track => track.TrackId).ToArray();
 
         // После разрешения аудио YouTube может вернуть другие название и канал для того же ID.
+        var original = session.Plays.Where(play => play.CatalogRecording is not null)
+            .Select(play => new WaveCandidate(play.TrackId, play.CatalogRecording!.Artist, TrackKinds.Music,
+                Recording: play.CatalogRecording));
         var profile = new WaveProfile(history, feedback, likes, skipped is null ? [] : [Candidate(skipped)], clock.GetUtcNow(),
-            library.Concat(session.Pool).Select(Candidate).Concat(signals.Select(item => item.Track)), signals,
+            library.Concat(session.Pool).Select(Candidate).Concat(original).Concat(signals.Select(item => item.Track)), signals,
             session.Queue.WaveMode, session.ModeSince, PlaySignals.MoodSince(history, session.MoodSince), random);
         var connected = connections.Find(owner) is not null;
         var favorites = library
@@ -395,18 +393,23 @@ public sealed class WaveService
         var (profile, favorites, directions, recent) = preferences;
         var queue = session.Queue;
         var current = queue.Current!.Track;
-        var remaining = Math.Max(0, Ahead - queue.Upcoming.Count(item => item.Origin == "wave"));
-        var upcoming = queue.Upcoming.Select(item => Candidate(item.Track) with
-        {
-            Manual = item.Origin != "wave" || item.Pinned
-        }).ToArray();
-        var planned = upcoming.Prepend(Candidate(current) with
-        {
-            Manual = refreshing || queue.Current.Category is null
-        }).ToArray();
-        var pool = session.Pool;
+
+        // При обновлении освобождаем только автоматические позиции, сохраняя порядок остальных.
+        var slots = queue.Upcoming.Select(item => refreshing && item.Origin == "wave" && !item.Pinned ? null : item)
+            .ToArray();
+        var remaining = Math.Max(0, Ahead - slots.Count(item => item is { Origin: "wave" or "list" }));
+        var hasUpcoming = slots.Any(item => item is not null);
+        var planned = slots.Select(item => item is null
+                ? null
+                : Candidate(item.Track) with { Manual = item.Origin != "wave" || item.Pinned })
+            .Prepend(Candidate(current) with { Manual = refreshing || queue.Current.Category is null }).ToArray();
+
+        // После перезапуска запас сохраняется в БД, а подключение к Яндексу может отсутствовать.
+        var pool = connections.Find(owner) is null
+            ? session.Pool.Where(track => !IsYandex(track.TrackId)).ToArray()
+            : session.Pool;
         var omitted = session.Scrolled.Concat(scrolled).Concat(session.Omitted).Select(Candidate).ToArray();
-        var used = recent.Concat(planned).Concat(omitted).ToArray();
+        var used = recent.Concat(planned.OfType<WaveCandidate>()).Concat(omitted).ToArray();
         var previous = queue.Previous?.Track;
         var newSeed = previous is not null && session.MoodId is null && profile.Allows(Candidate(previous))
             && profile.Preference(previous.TrackId) > 0 && previous.Kind is TrackKinds.Music or TrackKinds.Mix
@@ -435,7 +438,7 @@ public sealed class WaveService
             if (!preloaded)
                 fresh = await catalog.DiscoverAsync(owner, session.MoodId, seed, cancellationToken);
             else if (discovery?.Pending is { Pool: var pending } && (pending.IsCompletedSuccessfully
-                || upcoming.Length == 0 && available == 0 && CountAvailable(WaveCatalog.Reserve, used, profile) == 0))
+                || !hasUpcoming && available == 0 && CountAvailable(WaveCatalog.Reserve, used, profile) == 0))
                 // На последней позиции позднюю выдачу уже некому будет забрать.
                 fresh = await pending.WaitAsync(cancellationToken);
 
@@ -464,13 +467,13 @@ public sealed class WaveService
         var reserve = new WaveRanking(0.2, WaveCatalog.Reserve.Select(Candidate).ToArray());
         if (selected.Length < remaining)
         {
-            var pending = planned.Concat(selected.Select(id => Candidate(byId[id]))).ToArray();
+            var pending = FillSlots(planned, selected.Select(id => Candidate(byId[id]))).ToArray();
             var fallback = profile.Pick([reserve], recent, pending, remaining - selected.Length, omitted);
             selected = [.. selected, .. fallback];
         }
 
         // Сначала возвращаем старые пролистанные без звука. Ручные удаления всегда сохраняем.
-        if (selected.Length == 0 && upcoming.Length == 0)
+        if (selected.Length == 0 && !hasUpcoming)
         {
             var all = sources.Append(reserve);
             for (var offset = 1; selected.Length == 0 && offset <= session.Scrolled.Length; offset++)
@@ -482,19 +485,30 @@ public sealed class WaveService
 
         var additions = selected.Select(id => EntryFactory.Create(byId[id], "wave")
             with { Category = profile.Category(Candidate(byId[id])) });
+        var upcoming = FillSlots(slots, additions).OfType<Entry>().ToArray();
 
         return session with
         {
             Queue = queue with
             {
-                Upcoming = [.. queue.Upcoming, .. additions],
-                WaveExhausted = selected.Length == 0 && upcoming.Length == 0
+                Upcoming = upcoming,
+                WaveExhausted = upcoming.Length == 0
             },
             Pool = pool,
             Rotation = rotation,
             Scrolled = session.Scrolled.Concat(scrolled).TakeLast(PlaybackSession.RecentLimit).ToArray(),
             Discovery = discovery
         };
+    }
+
+    private static IEnumerable<T?> FillSlots<T>(IEnumerable<T?> slots, IEnumerable<T> additions) where T : class
+    {
+        using var next = additions.GetEnumerator();
+        foreach (var slot in slots)
+            yield return slot ?? (next.MoveNext() ? next.Current : null);
+
+        while (next.MoveNext())
+            yield return next.Current;
     }
 
     private static WaveRanking[] Sources(Track[] pool, Track[] favorites) =>
@@ -514,10 +528,11 @@ public sealed class WaveService
                 entries.Remove(row.EntryId);
         }
 
-        var tracks = session.Plays.Where(play => entries.Contains(play.EntryId)).Select(play => play.TrackId).ToHashSet();
+        var pending = session.Plays.Where(play => entries.Contains(play.EntryId)).ToArray();
+        var tracks = pending.Select(play => play.TrackId).ToHashSet();
+        var recent = session.Recent.Select(Candidate).Where(track => tracks.Contains(track.TrackId) || !profile.HasPlayed(track));
 
-        return session.Recent.Select(Candidate).Where(track => tracks.Contains(track.TrackId) || !profile.HasPlayed(track))
-            .ToArray();
+        return pending.Select(play => play.PendingTrack).OfType<Track>().Select(Candidate).Concat(recent).ToArray();
     }
 
     private async Task<PlaybackSession> StartCollectionAsync(
@@ -561,7 +576,7 @@ public sealed class WaveService
     private static PlaybackSession StartPlaylist(PlaybackSession session)
     {
         var queue = session.Queue;
-        var list = WaveCatalog.Playlist.Select(track => EntryFactory.Create(track, "wave")).ToArray();
+        var list = WaveCatalog.Playlist.Select(track => EntryFactory.Create(track, "list")).ToArray();
         var manual = queue.Upcoming.Where(entry => entry.Origin == "manual");
 
         return session with

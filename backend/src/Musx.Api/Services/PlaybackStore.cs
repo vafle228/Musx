@@ -188,10 +188,16 @@ public sealed class PlaybackStore
             if (preparationId is not null)
             {
                 activation = tickets.PrepareActivation(owner, preparationId, next, session.Queue.Revision);
+                var selected = TrackFactory.Candidate(next.Queue.Current!.Track).Recording;
                 next = Activate(activation, session, next);
                 var current = next.Queue.Current!;
-                var context = new PlayContext(current.Track, current.EntryId, current.Explicit, current.Category);
-                next = signals.Remember(next, activation.Id, context, skippedEntryId) with { SkippedEntryId = null };
+                // Радио может не вернуть исходную карточку в следующей выдаче.
+                var audio = TrackFactory.Candidate(current.Track).Recording;
+                var play = new RecentPlay(activation.Id, current.EntryId, current.Track.TrackId,
+                    current.Explicit, current.Category, ActivatedAt: clock.GetUtcNow(),
+                    CatalogRecording: selected == audio ? null : selected);
+                var plays = await signals.RememberAsync(owner, session, play, skippedEntryId, cancellationToken);
+                next = next with { Plays = plays, SkippedEntryId = null };
             }
 
             if (revision is not null)

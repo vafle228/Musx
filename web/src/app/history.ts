@@ -18,6 +18,8 @@ type Sample = {
   sample: number
   positionMs: number
   listenedMs: number
+  playedRangesMs?: number[]
+  mediaDurationMs?: number
   ended?: boolean
   likedTrackIds?: string[]
 }
@@ -33,37 +35,63 @@ function newPlayId() {
   return hex.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')
 }
 
+type Segment = { start: number; end: number }
+
+function positionOf(audio: HTMLAudioElement) {
+  return Math.max(0, Math.round(audio.currentTime * 1000))
+}
+
+// Повторно звучавшие секунды добавляют время прослушивания, но не закрывают пропуски после перемотки.
+function addSegment(segments: Segment[], start: number, end: number) {
+  let first = 0
+  while (first < segments.length && segments[first].end < start) first++
+  let after = first
+  while (after < segments.length && segments[after].start <= end) {
+    start = Math.min(start, segments[after].start)
+    end = Math.max(end, segments[after].end)
+    after++
+  }
+  segments.splice(first, after - first, { start, end })
+}
+
 // У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
 function playback(entry: Entry, preparationId: string, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
   let play: Play | undefined
   let previous: Sample | undefined
-  let listened = 0
-  let from: number | undefined
+  let listenedMs = 0
+  const segments: Segment[] = []
+  let fromMs: number | undefined
 
   function resume(audio: HTMLAudioElement) {
-    if (play && !audio.paused && !audio.seeking) from ??= audio.currentTime
+    if (play && !audio.paused && !audio.seeking) fromMs ??= positionOf(audio)
   }
 
   function count(audio: HTMLAudioElement) {
-    if (from === undefined) return
-    if (!audio.seeking) listened += Math.max(0, audio.currentTime - from)
-    from = audio.currentTime
+    const positionMs = positionOf(audio)
+    if (fromMs === undefined) return positionMs
+    if (!audio.seeking && positionMs > fromMs) {
+      listenedMs += positionMs - fromMs
+      addSegment(segments, fromMs, positionMs)
+    }
+    fromMs = positionMs
+    return positionMs
   }
 
   function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended', likedTrackIds?: string[]) {
     if (!play) return
-    count(audio)
-    const positionMs = Math.round(audio.currentTime * 1000)
-    const listenedMs = Math.round(listened * 1000)
+    const positionMs = count(audio)
     // Перед ended браузер может прислать pause с той же позицией, даже если звук короче записи в каталоге.
     if (previous && event !== 'ended') {
       if (event === 'timeupdate' && listenedMs - previous.listenedMs < 15_000) return
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
+    const mediaDurationMs = Math.round(audio.duration * 1000)
     previous = {
       preparationId: tracker.preparationId,
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
+      ...(listenedMs > 0 && { playedRangesMs: segments.flatMap(({ start, end }) => [start, end]) }),
+      ...(event === 'ended' && Number.isSafeInteger(mediaDurationMs) && mediaDurationMs > 0 && { mediaDurationMs }),
       ...(event === 'ended' && { ended: true }),
       ...(likedTrackIds && { likedTrackIds }),
     }
@@ -73,16 +101,16 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
   // Считаем только пройденные участки дорожки. Перед перемоткой закрываем предыдущий участок.
   function stop(audio?: HTMLAudioElement) {
     if (audio) count(audio)
-    from = undefined
+    fromMs = undefined
   }
 
   const tracker = {
     id: entry.id, preparationId, resume, update, stop,
     earlySkip(audio: HTMLAudioElement) {
       count(audio)
-      return !!play && listened < 30
+      return !!play && listenedMs < 30_000
     },
-    playedMinute: () => listened >= 60,
+    playedMinute: () => listenedMs >= 60_000,
     playing(audio: HTMLAudioElement, likedTrackIds?: string[]) {
       if (!play) {
         play = record(entry)
@@ -98,7 +126,8 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
       stop(audio)
       update(audio, 'ended')
       play = previous = undefined
-      listened = 0
+      listenedMs = 0
+      segments.length = 0
     },
   }
   return tracker
