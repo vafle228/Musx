@@ -120,6 +120,23 @@ public sealed class PlaybackStore
 
     public Track? GetActivatedTrack(Guid userId, string trackId) => cache.Get<Track>((userId, trackId));
 
+    // Для отложенного отчёта нужна только карточка. Билет и URL аудио остаются временными.
+    internal Task RememberDownloadAsync(Guid userId, Track track, CancellationToken cancellationToken) =>
+        database.Database.ExecuteSqlAsync($"""
+            INSERT INTO "DownloadMetadata" ("UserId", "TrackId", "Track")
+            VALUES ({userId}, {track.TrackId}, {JsonSerializer.Serialize(track)}::jsonb)
+            ON CONFLICT ("UserId", "TrackId") DO UPDATE SET "Track" = EXCLUDED."Track"
+            """, cancellationToken);
+
+    internal async Task<Track> GetDownloadAsync(Guid userId, string trackId, CancellationToken cancellationToken)
+    {
+        var metadata = await database.DownloadMetadata.AsNoTracking()
+            .SingleOrDefaultAsync(row => row.UserId == userId && row.TrackId == trackId, cancellationToken)
+            ?? throw new ApiException(ApiErrors.UnknownPlayback);
+
+        return JsonSerializer.Deserialize<Track>(metadata.Track)!;
+    }
+
     public Task DisconnectYandexAsync(Guid userId, Guid? connectionId, CancellationToken cancellationToken) =>
         ChangeAsync(new PlaybackOwner(userId), null, session =>
         {

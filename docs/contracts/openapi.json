@@ -1219,6 +1219,7 @@
           "Library"
         ],
         "summary": "Записать старт или обновить время прослушивания",
+        "description": "Для записи с устройства передайте offline=true, исходное время startedAt и тот же playId при повторе. Указывать preparationId не нужно.",
         "operationId": "RecordPlayback",
         "parameters": [
           {
@@ -1682,7 +1683,8 @@
         "tags": [
           "Playback"
         ],
-        "summary": "Подготовить звук для трека, волны, подборки или перехода по очереди",
+        "summary": "Подготовить звук для воспроизведения или загрузки на устройство",
+        "description": "Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.",
         "operationId": "PrepareAudio",
         "requestBody": {
           "content": {
@@ -3952,6 +3954,27 @@
           }
         }
       },
+      "OfflineEntry": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "explicit": {
+            "type": "boolean",
+            "default": false
+          },
+          "skipped": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
       "PlaybackQueue": {
         "required": [
           "revision",
@@ -4153,6 +4176,20 @@
               "string"
             ],
             "format": "int64"
+          },
+          "offline": {
+            "type": "boolean",
+            "default": false
+          },
+          "offlineEntry": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfflineEntry"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -4549,8 +4586,7 @@
             "default": true
           },
           "downloadable": {
-            "type": "boolean",
-            "default": false
+            "type": "boolean"
           }
         }
       },

@@ -21,6 +21,213 @@ public sealed class HistoryControllerTests : AccountFixture
     private PlaySample FirstSample => new(0, VideoId, "yt_" + VideoId, Clock.Now, 0, 0);
 
     [Test]
+    public async Task RecordPlayback_StoresOfflineTimeOnce_WhenBothHostsReceiveTheFirstReportWithoutAQueue()
+    {
+        var account = await RegisterAsync();
+        var download = await PrepareDownloadAsync();
+        using var cancel = await Client.DeleteAsync($"/preparations/{download.PreparationId}");
+        cancel.EnsureSuccessStatusCode();
+        (await GetHistoryAsync()).Items.Should().BeEmpty();
+        var report = FirstSample with { Offline = true, Sample = 1, ListenedMs = 25_000, PositionMs = 60_000 };
+        var id = Guid.NewGuid();
+        Clock.Now = Clock.Now.AddDays(1);
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+
+        var phoneRequest = phone.PutAsJsonAsync($"/history/{id}", report);
+        var desktopRequest = RecordAsync(id, report);
+        using var phoneResponse = await phoneRequest;
+        using var desktopResponse = await desktopRequest;
+
+        phoneResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        desktopResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var item = (await GetHistoryAsync()).Items.Should().ContainSingle().Which;
+        item.PlayId.Should().Be(id);
+        item.Track.Should().BeEquivalentTo(download.Track);
+        item.StartedAt.Should().BeCloseTo(report.StartedAt, TimeSpan.FromMicroseconds(1));
+        item.PositionMs.Should().Be(report.PositionMs);
+        item.ListenedMs.Should().Be(report.ListenedMs);
+        var row = (await ReadSignalsAsync(account)).Should().ContainSingle().Which;
+        row.LastSoundAt.Should().Be(item.StartedAt.AddMilliseconds(report.ListenedMs));
+        row.EntryId.Should().BeNull();
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.Revision.Should().Be(0);
+        Resolver.RequestCount.Should().Be(1);
+    }
+
+    [Test]
+    public async Task RecordPlayback_KeepsLatestOfflinePosition_WhenAnOlderReportArrives()
+    {
+        await RegisterAsync();
+        await PrepareDownloadAsync();
+        var id = Guid.NewGuid();
+        var first = FirstSample with { Offline = true };
+        var latest = first with { Sample = 1, ListenedMs = 25_000, PositionMs = 60_000 };
+        using var saved = await RecordAsync(id, latest);
+        saved.EnsureSuccessStatusCode();
+
+        using var late = await RecordAsync(id, first);
+
+        late.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var item = (await GetHistoryAsync()).Items.Should().ContainSingle().Which;
+        item.PositionMs.Should().Be(latest.PositionMs);
+        item.ListenedMs.Should().Be(latest.ListenedMs);
+    }
+
+    [Test]
+    public async Task RecordPlayback_RejectsOfflineRetry_WhenPositionChangesForTheSameSample()
+    {
+        await RegisterAsync();
+        await PrepareDownloadAsync();
+        var id = Guid.NewGuid();
+        var report = FirstSample with { Offline = true, Sample = 1, ListenedMs = 25_000, PositionMs = 60_000 };
+        using var saved = await RecordAsync(id, report);
+        saved.EnsureSuccessStatusCode();
+
+        using var conflict = await RecordAsync(id, report with { PositionMs = 40_000 });
+
+        await AssertProblemAsync(conflict, HttpStatusCode.Conflict, "sample_conflict");
+        (await GetHistoryAsync()).Items.Should().ContainSingle().Which.PositionMs.Should().Be(report.PositionMs);
+    }
+
+    [Test]
+    public async Task RecordPlayback_IsolatesOfflineReports_FromTheActiveTrackOnAnotherDevice()
+    {
+        await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var online = FirstSample with { PreparationId = playing.PreparationId, PositionMs = 5000, ListenedMs = 5000 };
+        var playId = Guid.NewGuid();
+        using var active = await RecordAsync(playId, online);
+        active.EnsureSuccessStatusCode();
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        await PrepareDownloadAsync();
+        var offline = FirstSample with { Offline = true };
+        var id = Guid.NewGuid();
+
+        using var first = await RecordAsync(id, offline);
+        using var update = await RecordAsync(id, offline with { Sample = 1, PositionMs = 9000, ListenedMs = 9000 });
+
+        first.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        update.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(queue);
+        var items = (await GetHistoryAsync()).Items;
+        items.Should().HaveCount(2);
+        items.Single(row => row.PlayId == id).ListenedMs.Should().Be(9000);
+        items.Single(row => row.PlayId == playId).ListenedMs.Should().Be(5000);
+    }
+
+    [Test]
+    public async Task RecordPlayback_RejectsOfflineReport_WithAnActivePreparationId()
+    {
+        await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        await PrepareDownloadAsync();
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        var id = Guid.NewGuid();
+        var first = FirstSample with { Offline = true };
+        var latest = first with { Sample = 1, PositionMs = 9000, ListenedMs = 9000 };
+        using var saved = await RecordAsync(id, latest);
+        saved.EnsureSuccessStatusCode();
+        var invalid = first with { PreparationId = playing.PreparationId, PositionMs = 5000, ListenedMs = 5000 };
+
+        using var response = await RecordAsync(id, invalid);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        (await GetHistoryAsync()).Items.Should().ContainSingle().Which.ListenedMs.Should().Be(latest.ListenedMs);
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(queue);
+    }
+
+    [Test]
+    public async Task RecordPlayback_RejectsOfflineReport_WhenPlayIdBelongsToOnlinePlayback()
+    {
+        await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var online = FirstSample with { PreparationId = playing.PreparationId, PositionMs = 5000, ListenedMs = 5000 };
+        var playId = Guid.NewGuid();
+        using var active = await RecordAsync(playId, online);
+        active.EnsureSuccessStatusCode();
+        await PrepareDownloadAsync();
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        var offline = FirstSample with { Offline = true, Sample = 1, ListenedMs = 8000 };
+
+        using var collision = await RecordAsync(playId, offline);
+
+        await AssertProblemAsync(collision, HttpStatusCode.Conflict, "sample_conflict");
+        (await GetHistoryAsync()).Items.Should().ContainSingle().Which.ListenedMs.Should().Be(online.ListenedMs);
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(queue);
+    }
+
+    [Test]
+    public async Task RecordPlayback_GroupsOfflineRepeatsForWave_WhileKeepingBothHistoryItems()
+    {
+        var account = await RegisterAsync();
+        await PrepareDownloadAsync();
+        var firstId = Guid.NewGuid();
+        var cycle = FirstSample with
+        {
+            Offline = true, OfflineEntry = new OfflineEntry(firstId, Explicit: true),
+            StartedAt = Clock.Now.AddMinutes(-1), ListenedMs = 30_000, PositionMs = 30_000,
+            MediaDurationMs = 30_000, Ended = true
+        };
+
+        using var first = await RecordAsync(firstId, cycle);
+        using var second = await RecordAsync(Guid.NewGuid(), cycle with { StartedAt = cycle.StartedAt.AddSeconds(30) });
+
+        first.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        second.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var rows = await ReadSignalsAsync(account);
+        rows.Should().HaveCount(2).And.OnlyContain(row => row.Explicit && row.EntryId != null);
+        rows.Select(row => row.EntryId).Distinct().Should().ContainSingle();
+        var profile = new WaveProfile(rows, [], [], [], Clock.Now);
+        profile.CurrentWeight.Should().BeApproximately(0.03, 0.0001);
+    }
+
+    [Test]
+    public async Task RecordPlayback_RetainsOfflineSkip_WhenFirstReportArrivesAgain()
+    {
+        var account = await RegisterAsync();
+        await PrepareDownloadAsync();
+        var id = Guid.NewGuid();
+        var entry = new OfflineEntry(id);
+        var start = FirstSample with { Offline = true, OfflineEntry = entry };
+        using var first = await RecordAsync(id, start);
+        first.EnsureSuccessStatusCode();
+
+        using var skipped = await RecordAsync(id, start with { Sample = 1, OfflineEntry = entry with { Skipped = true } });
+        using var late = await RecordAsync(id, start);
+
+        skipped.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        late.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadSignalsAsync(account)).Should().ContainSingle().Which.Skipped.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task RecordPlayback_RejectsOfflineEntry_ForOnlinePlayback()
+    {
+        await RegisterAsync();
+        await PrepareAndActivateAsync();
+        var sample = FirstSample with { OfflineEntry = new OfflineEntry(Guid.NewGuid(), Explicit: true) };
+
+        using var response = await RecordAsync(Guid.NewGuid(), sample);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        (await GetHistoryAsync()).Items.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task RecordPlayback_RejectsOfflineReport_WithoutADownloadForThisAccount()
+    {
+        await RegisterAsync();
+        await PrepareDownloadAsync();
+        await RegisterAsync();
+        await PrepareAndActivateAsync();
+
+        using var response = await RecordAsync(Guid.NewGuid(), FirstSample with { Offline = true });
+
+        await AssertProblemAsync(response, HttpStatusCode.NotFound, "not_found");
+        (await GetHistoryAsync()).Items.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task RecordPlayback_RetainsActivationOnAnotherHost_WhenFirstReportArrivesAfterThirtyChanges()
     {
         var account = await RegisterAsync();

@@ -64,6 +64,8 @@ public sealed class HistoryService
         PlaybackOwner owner, Guid playId, PlaySample sample, CancellationToken cancellationToken)
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
+            || sample.Offline && (owner.Guest || sample.PreparationId is not null || sample.LikedTrackIds is not null)
+            || sample.OfflineEntry is { } entry && (!sample.Offline || entry.Id == Guid.Empty)
             || !PlayedRanges.IsValid(sample.PlayedRangesMs, sample.ListenedMs)
             || sample.MediaDurationMs is <= 0 || sample.MediaDurationMs.HasValue && !sample.Ended
             || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId)
@@ -86,16 +88,20 @@ public sealed class HistoryService
     private async Task RecordAccountAsync(
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
-        // Такой же порядок блокировок, как при переходе. Если переход первым записал пропуск,
-        // запоздалый первый отчёт подхватит его из снимка той же очереди.
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        var saved = await playback.LockPlaybackAsync(owner.Id, cancellationToken)
+        // Поздний отчёт может изменить границу сессии в другой строке. До чтения запуска
+        // согласуем записи всех устройств, даже если у слушателя ещё нет общей очереди.
+        await database.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({owner.Id}::text, 0))", cancellationToken);
+
+        // Если переход первым записал пропуск, запоздалый первый отчёт подхватит его из снимка очереди.
+        var saved = sample.Offline ? null : await playback.LockPlaybackAsync(owner.Id, cancellationToken)
             ?? throw new ApiException(ApiErrors.UnknownPlayback);
         var row = await database.Listenings.FindAsync([owner.Id, playId], cancellationToken);
         if (row is null)
         {
-            var session = JsonSerializer.Deserialize<PlaybackSession>(saved.Snapshot)!;
-            var play = ResolvePlay(session, saved.PreparationId, sample);
+            var session = saved is null ? PlaybackSession.Empty : JsonSerializer.Deserialize<PlaybackSession>(saved.Snapshot)!;
+            var play = saved is null ? null : ResolvePlay(session, saved.PreparationId, sample);
             if (play?.Category is not null && await database.Listenings.AnyAsync(
                 item => item.UserId == owner.Id && item.EntryId == play.EntryId, cancellationToken))
                 play = play with { Category = null };
@@ -109,7 +115,7 @@ public sealed class HistoryService
 
         // Только активная подготовка может менять позицию. Для повторов на одном билете
         // сравниваем время старта, а не часы разных устройств.
-        if (sample.PreparationId is not null && saved.PreparationId == sample.PreparationId
+        if (sample.PreparationId is not null && saved?.PreparationId == sample.PreparationId
             && saved.TrackId == row.TrackId && (saved.StartedAt is null || saved.StartedAt <= row.StartedAt))
         {
             saved.PositionMs = row.ResumePositionMs();
@@ -163,15 +169,33 @@ public sealed class HistoryService
     {
         var newer = sample.Sample > row.Sample;
         var previous = row.LastSoundAt;
-        if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
+
+        if (row.Offline != sample.Offline || row.TrackId != sample.TrackId || row.StartedAt != startedAt
+            || sample.Offline && !MatchesLocalEntry(row, sample)
             || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow(),
                 sample.PlayedRangesMs, sample.MediaDurationMs))
             throw new ApiException(ApiErrors.SampleConflict);
 
         if (newer)
+        {
+            row.Skipped |= sample.OfflineEntry?.Skipped ?? false;
             await signals.DetectBreakAsync(owner, row, previous, cancellationToken);
+        }
 
         return newer;
+    }
+
+    // Даже с тем же UUID локальный автоповтор не объединяется с позицией общей очереди.
+    private static string? LocalEntryId(PlaySample sample) =>
+        sample.OfflineEntry is { } entry ? $"offline-{entry.Id:N}" : null;
+
+    private static bool MatchesLocalEntry(Listening row, PlaySample sample)
+    {
+        if (row.EntryId != LocalEntryId(sample) || row.Explicit != (sample.OfflineEntry?.Explicit ?? false))
+            return false;
+
+        var skipped = sample.OfflineEntry?.Skipped ?? false;
+        return sample.Sample < row.Sample || row.Skipped == skipped || sample.Sample > row.Sample && skipped;
     }
 
     private static RecentPlay? ResolvePlay(PlaybackSession session, string? currentPreparationId, PlaySample sample)
@@ -194,9 +218,11 @@ public sealed class HistoryService
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, PlaybackSession session,
         RecentPlay? play, CancellationToken cancellationToken)
     {
-        var track = play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
-            ? session.Queue.Current.Track
-            : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
+        var track = sample.Offline
+            ? await playback.GetDownloadAsync(owner.Id, sample.TrackId, cancellationToken)
+            : play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
+                ? session.Queue.Current.Track
+                : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
         if (track is null && !owner.Guest)
             track = playback.GetActivatedTrack(owner.Id, sample.TrackId);
         if (track is null)
@@ -206,10 +232,11 @@ public sealed class HistoryService
         {
             UserId = owner.Id,
             PlayId = playId,
-            EntryId = play?.EntryId,
-            ActivatedAt = play?.ActivatedAt ?? clock.GetUtcNow(),
+            Offline = sample.Offline,
+            EntryId = play?.EntryId ?? LocalEntryId(sample),
+            ActivatedAt = sample.Offline ? null : play?.ActivatedAt ?? clock.GetUtcNow(),
             CatalogRecording = play?.CatalogRecording,
-            Explicit = play?.Explicit ?? false,
+            Explicit = play?.Explicit ?? sample.OfflineEntry?.Explicit ?? false,
             Category = play?.Category is null ? null
                 : await signals.CategoryAsync(owner, session, track, play, sample.LikedTrackIds, cancellationToken),
             Skipped = play?.Skipped ?? false,

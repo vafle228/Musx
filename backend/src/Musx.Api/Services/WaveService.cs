@@ -649,7 +649,7 @@ public sealed class WaveService
             EntryFactory.ValidateTrack(target.TrackId, request.SourceId);
     }
 
-    private async Task<Track> TrackForPreparationAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
+    internal async Task<Track> TrackForPreparationAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
     {
         if (catalog.Find(owner, id) is { } cached)
             return cached;

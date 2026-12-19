@@ -17,6 +17,8 @@ public sealed class PreparationService
 {
     public const string PreloadLimiterKey = "preload";
 
+    private const string DownloadTarget = "download";
+    private const string ManualOrigin = "manual";
     private static readonly TimeSpan PreparationTimeout = TimeSpan.FromSeconds(45);
 
     private readonly ConcurrencyLimiter limiter;
@@ -57,11 +59,35 @@ public sealed class PreparationService
         PrepareRequest request,
         CancellationToken cancellationToken)
     {
-        var item = await RunAsync(token => PreparePlaybackAsync(owner, baseUrl, request, token),
-            cancellationToken, request.Preload);
+        var download = request.Target?.Type == DownloadTarget;
+        var item = await RunAsync(token => download
+            ? PrepareDownloadAsync(owner, baseUrl, request, token)
+            : PreparePlaybackAsync(owner, baseUrl, request, token), cancellationToken, request.Preload || download);
         tickets.Save(item);
 
         return item.Preparation;
+    }
+
+    private async Task<Reservation> PrepareDownloadAsync(
+        PlaybackOwner owner, string baseUrl, PrepareRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Target is not { TrackId: { } id, MoodId: null, EntryId: null, ListId: null }
+            || request.Preload || request.AdvanceCount is not null || request.SkippedEntryId is not null
+            || request.LikedTrackIds is not null)
+            throw new ApiException(ApiErrors.InvalidRequest);
+
+        EntryFactory.ValidateTrack(id, request.SourceId);
+
+        var connection = TrackFactory.IsYandex(id) ? connections.Require(owner) : null;
+        var track = await wave.TrackForPreparationAsync(owner, id, cancellationToken);
+        var prepared = await PrepareTrackAsync(id, connection, cancellationToken);
+        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+        var item = PreparationFactory.Create(ticket, EntryFactory.Create(track, ManualOrigin, request.SourceId), download: true);
+
+        if (!owner.Guest)
+            await store.RememberDownloadAsync(owner.Id, item.Preparation.Track, cancellationToken);
+
+        return item;
     }
 
     internal async Task<MediaTicket> PreparePreviewAsync(
@@ -145,11 +171,11 @@ public sealed class PreparationService
                 SkippedEntryId: request.SkippedEntryId, AdvanceCount: request.AdvanceCount);
             next = await wave.PlanAsync(owner, session, selection, cancellationToken, preloaded: true);
         }
-        else if (request.SkippedEntryId is not null || request.AdvanceCount is not null)
+        else if (next is null || request.SkippedEntryId is not null || request.AdvanceCount is not null)
             throw new ApiException(ApiErrors.InvalidRequest);
 
         // Чтение профиля было вне блокировки. Повторно проверим версию и билет при записи.
-        return await store.ActivateAsync(owner, request.PreparationId, revision, next!, cancellationToken);
+        return await store.ActivateAsync(owner, request.PreparationId, revision, next, cancellationToken);
     }
 
     private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(

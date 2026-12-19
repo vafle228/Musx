@@ -1,26 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { getToken, request } from './api'
 import { trackSong, type Song, type TrackData } from './catalog'
 import type { Entry } from './usePlayer'
+import type { OfflineReport } from './offlineStore'
+import { useOfflineHistory } from './useOfflineHistory'
 
-type Play = { playId: string; time: number; song: Song; source: SourceName }
+type Play = { playId: string; time: number; song: Song; source: SourceName; local?: boolean }
 type HistoryPage = {
   items: { playId: string; startedAt: string; sourceId: string; track: TrackData }[]
   nextCursor?: string
 }
 type PageState = { state: 'loading' | 'ready' | 'error'; cursor?: string }
-type Sample = {
-  preparationId: string
-  trackId: string
-  sourceId: string
-  startedAt: string
-  sample: number
-  positionMs: number
-  listenedMs: number
-  playedRangesMs?: number[]
-  mediaDurationMs?: number
-  ended?: boolean
+type Sample = Omit<OfflineReport, 'playId'> & {
+  preparationId?: string
   likedTrackIds?: string[]
 }
 type Pending = { data: Sample; sending?: Promise<void> }
@@ -55,8 +48,9 @@ function addSegment(segments: Segment[], start: number, end: number) {
 }
 
 // У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
-function playback(entry: Entry, preparationId: string, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
+function playback(entry: Entry, preparationId: string | undefined, record: (entry: Entry, local: boolean) => Play, save: (id: string, data: Sample) => void) {
   let play: Play | undefined
+  let offlineEntry: OfflineReport['offlineEntry']
   let previous: Sample | undefined
   let listenedMs = 0
   const segments: Segment[] = []
@@ -77,17 +71,19 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
     return positionMs
   }
 
-  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended', likedTrackIds?: string[]) {
+  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended' | 'skip', likedTrackIds?: string[]) {
     if (!play) return
     const positionMs = count(audio)
     // Перед ended браузер может прислать pause с той же позицией, даже если звук короче записи в каталоге.
-    if (previous && event !== 'ended') {
+    if (previous && event !== 'ended' && event !== 'skip') {
       if (event === 'timeupdate' && listenedMs - previous.listenedMs < 15_000) return
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
     const mediaDurationMs = Math.round(audio.duration * 1000)
+    if (offlineEntry && event === 'skip') offlineEntry = { ...offlineEntry, skipped: true }
     previous = {
       preparationId: tracker.preparationId,
+      offlineEntry,
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
       ...(listenedMs > 0 && { playedRangesMs: segments.flatMap(({ start, end }) => [start, end]) }),
@@ -113,7 +109,9 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
     playedMinute: () => listenedMs >= 60_000,
     playing(audio: HTMLAudioElement, likedTrackIds?: string[]) {
       if (!play) {
-        play = record(entry)
+        play = record(entry, !tracker.preparationId)
+        // Циклы автоповтора имеют разные playId, но остаются одним выбором для волны.
+        if (!tracker.preparationId) offlineEntry ??= { id: play.playId, explicit: !!entry.explicit, skipped: false }
         update(audio, undefined, likedTrackIds)
       }
       resume(audio)
@@ -133,7 +131,7 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
   return tracker
 }
 
-export function useHistory(token?: string) {
+export function useHistory(token?: string, owner = 'guest', notify?: (text: string) => void) {
   // При смене слушателя последнее обновление всё ещё принадлежит прежней очереди.
   const sessionToken = token ?? getToken()
   const [rows, setRows] = useState<Play[]>([])
@@ -141,6 +139,20 @@ export function useHistory(token?: string) {
   const [saveError, setSaveError] = useState(false)
   const pending = useRef(new Map<string, Pending>())
   const active = useRef<ReturnType<typeof playback> | undefined>(undefined)
+  const refreshHistory = useEffectEvent((ids: string[]) => {
+    const known = new Set(rows.map(row => row.playId))
+    if (ids.some(id => !known.has(id))) setPage({ state: 'loading' })
+  })
+  const saveOffline = useOfflineHistory(owner, token, refreshHistory, notify)
+  const previousToken = useRef(token)
+
+  useEffect(() => {
+    if (token && !previousToken.current) {
+      setRows(rows => rows.filter(row => row.local))
+      setPage({ state: 'loading' })
+    }
+    previousToken.current = token
+  }, [token])
 
   useEffect(() => {
     if (!token || page.state !== 'loading') return
@@ -161,7 +173,7 @@ export function useHistory(token?: string) {
         // Пока история загружалась, слушатель мог уже включить трек.
         setRows(current => {
           const known = new Set(current.map(row => row.playId))
-          return [...current, ...loaded.filter(row => !known.has(row.playId))]
+          return [...current, ...loaded.filter(row => !known.has(row.playId))].sort((a, b) => b.time - a.time)
         })
         setPage({ state: 'ready', cursor: nextCursor })
       } catch {
@@ -172,13 +184,17 @@ export function useHistory(token?: string) {
     return () => controller.abort()
   }, [page, token])
 
-  function record({ song, source }: Entry): Play {
-    const play = { playId: newPlayId(), song, source, time: Date.now() }
+  function record({ song, source }: Entry, local = false): Play {
+    const play = { playId: newPlayId(), song, source, time: Date.now(), local }
     setRows(list => [play, ...list])
     return play
   }
 
   function save(id: string, data: Sample) {
+    if (!data.preparationId) {
+      const { preparationId, likedTrackIds, ...sample } = data
+      return saveOffline({ playId: id, ...sample })
+    }
     const writes = pending.current
     // Если первый отчёт потерялся, повторяем лайки на момент начала звука до подтверждения.
     const likes = writes.get(id)?.data.likedTrackIds
@@ -204,7 +220,7 @@ export function useHistory(token?: string) {
     return pending.current.size === 0
   }
 
-  function forAudio(entry: Entry, preparationId: string) {
+  function forAudio(entry: Entry, preparationId?: string) {
     if (active.current?.id !== entry.id) active.current = playback(entry, preparationId, record, save)
     else active.current.preparationId = preparationId
     return active.current
@@ -223,6 +239,7 @@ export function useHistory(token?: string) {
     rows, forAudio, demo, changeSource,
     detach: () => { active.current = undefined },
     earlySkip: (audio: HTMLAudioElement) => active.current?.earlySkip(audio),
+    skipLocal: (audio: HTMLAudioElement) => active.current?.update(audio, 'skip'),
     pause: (audio: HTMLAudioElement) => active.current?.pause(audio),
     beforeSeek: (audio: HTMLAudioElement) => active.current?.stop(audio),
     status: {

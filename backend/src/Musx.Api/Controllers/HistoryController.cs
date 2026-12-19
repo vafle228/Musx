@@ -46,6 +46,7 @@ public sealed class HistoryController : ControllerBase
     [HttpPut("{playId}", Name = "RecordPlayback")]
     [Consumes(MediaTypeNames.Application.Json)]
     [EndpointSummary("Записать старт или обновить время прослушивания")]
+    [EndpointDescription("Для записи с устройства передайте offline=true, исходное время startedAt и тот же playId при повторе. Указывать preparationId не нужно.")]
     [ProducesResponseType(Status204NoContent)]
     [ProducesProblem(Status404NotFound)]
     [ProducesProblem(Status409Conflict)]

@@ -31,6 +31,7 @@ export async function searchTracks(query: string, signal: AbortSignal, provider?
 
 export function release(audio: HTMLAudioElement) {
   audio.pause()
+  if (audio.src?.startsWith('blob:')) URL.revokeObjectURL(audio.src)
   audio.removeAttribute('src')
   audio.load()
 }
@@ -84,12 +85,14 @@ export async function prepareAudio(input: PrepareRequest, signal: AbortSignal, t
   return activate(prepared, revision, signal)
 }
 
-export async function reserveAudio(input: PrepareRequest, signal: AbortSignal, token: string) {
+type DownloadRequest = { target: { type: 'download'; trackId: string }; sourceId?: string }
+
+export async function reserveAudio(input: PrepareRequest | DownloadRequest, signal: AbortSignal, token: string) {
   const response = await request('/preparations', signal, 'POST', input, token)
   // Часы устройства могут спешить. Отсчитываем остаток срока от даты ответа API.
   const serverTime = Date.parse(response.headers.get('Date') ?? '')
   const offset = Number.isFinite(serverTime) ? Date.now() - serverTime : 0
-  const { preparationId, expiresAt, media } = await response.json()
+  const { preparationId, expiresAt, media, track } = await response.json()
   let cancelled = false
   const cancel = () => {
     if (cancelled) return
@@ -100,7 +103,20 @@ export async function reserveAudio(input: PrepareRequest, signal: AbortSignal, t
     cancel()
     throw signal.reason
   }
-  return { token, preparationId: String(preparationId), expiresAt: Date.parse(expiresAt) + offset, url: String(media.url), cancel }
+  return { token, preparationId: String(preparationId), expiresAt: Date.parse(expiresAt) + offset,
+    url: String(media.url), sizeBytes: Number(media.sizeBytes), track: track as TrackData, cancel }
+}
+
+export async function localAudio(file: Blob, signal: AbortSignal) {
+  const audio = new Audio()
+  try {
+    signal.throwIfAborted()
+    await buffer(audio, URL.createObjectURL(file), signal)
+    return audio
+  } catch (error) {
+    release(audio)
+    throw error
+  }
 }
 
 export type Ticket = Awaited<ReturnType<typeof reserveAudio>>

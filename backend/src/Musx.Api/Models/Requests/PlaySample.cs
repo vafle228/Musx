@@ -15,4 +15,6 @@ public sealed record PlaySample(
     bool Ended = false,
     [MaxLength(1000)] string[]? LikedTrackIds = null,
     long[]? PlayedRangesMs = null,
-    long? MediaDurationMs = null);
+    long? MediaDurationMs = null,
+    bool Offline = false,
+    OfflineEntry? OfflineEntry = null);

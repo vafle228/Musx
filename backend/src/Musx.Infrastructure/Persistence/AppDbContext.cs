@@ -16,6 +16,7 @@ public class AppDbContext : DbContext
     public DbSet<Account> Accounts { get; set; }
     public DbSet<DeviceSession> DeviceSessions { get; set; }
     public DbSet<Listening> Listenings { get; set; }
+    public DbSet<DownloadMetadata> DownloadMetadata { get; set; }
     public DbSet<SavedPlayback> SavedPlaybacks { get; set; }
     public DbSet<WaveFeedback> WaveFeedback { get; set; }
     public DbSet<TastePreference> TastePreferences { get; set; }
@@ -33,6 +34,7 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AccountConfiguration());
         modelBuilder.ApplyConfiguration(new DeviceSessionConfiguration());
         modelBuilder.ApplyConfiguration(new ListeningConfiguration());
+        modelBuilder.ApplyConfiguration(new DownloadMetadataConfiguration());
         modelBuilder.ApplyConfiguration(new SavedPlaybackConfiguration());
         modelBuilder.ApplyConfiguration(new WaveFeedbackConfiguration());
         modelBuilder.ApplyConfiguration(new TastePreferenceConfiguration());

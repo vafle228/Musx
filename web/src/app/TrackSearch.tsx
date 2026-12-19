@@ -3,6 +3,7 @@ import { Button, FilterChip, Icon, SearchField, type SourceName } from '@musx/de
 import { ApiError } from './api'
 import { albumKey, catalog, findDemoTracks, fromLink, isYandexTrack, songKey, youtube, type Provider, type Song } from './catalog'
 import { useMusic } from './music'
+import { DownloadAlbum } from './DeviceLibrary'
 import { searchTracks } from './playbackApi'
 import { Track } from './Track'
 import type { Playlist } from './useCollection'
@@ -183,6 +184,7 @@ export function TrackSearch({ onStart, children }: Props) {
     {!query.trim() ? children?.(openAlbum) : album ? <>
       <h2>{imported?.name ?? 'Альбом YouTube'}</h2>
       <SaveAlbum name={album} />
+      {imported && !!imported.tracks.length && <DownloadAlbum list={imported} />}
       {player.library.busy && <p role="status">Обновляем коллекцию…</p>}
       {player.library.error && <p role="alert">{player.library.error}</p>}
       {imported?.tracks.map(song => <Track key={songKey(song)} song={song} />)}
