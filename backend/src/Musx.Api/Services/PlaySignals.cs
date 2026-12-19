@@ -146,7 +146,11 @@ public sealed class PlaySignals
         // До сохранения отчёта видим последнее звучание на всех устройствах, включая это.
         var last = await LastSoundAsync(owner, cancellationToken);
         if (now - last >= SessionBreak)
+        {
             row.SessionStartedAt = last + SessionBreak;
+            if (previous.HasValue)
+                row.ResumedAt = now;
+        }
     }
 
     private async Task InsertOfflineSoundAsync(
@@ -158,16 +162,29 @@ public sealed class PlaySignals
         var last = previous ?? await history.Where(item => item.LastSoundAt <= start)
             .MaxAsync(item => item.LastSoundAt, cancellationToken);
 
-        // Внутри интервала достаточно границ сессий и одного запуска, пересекающего его начало.
-        // После конца измениться может только ближайший перерыв.
-        var within = history.Where(item => item.LastSoundAt > start && item.LastSoundAt <= end);
-        var overlap = within.Where(item => item.SessionStartedAt == null && item.StartedAt <= start)
-            .OrderByDescending(item => item.LastSoundAt).Take(1);
-        var later = await within.Where(item => item.SessionStartedAt != null).Concat(overlap)
-            .Concat(history.Where(item => item.LastSoundAt > end).OrderBy(item => item.LastSoundAt).Take(1))
-            .ToArrayAsync(cancellationToken);
-        foreach (var next in later)
+        // Короткая песня с другого устройства может целиком прозвучать внутри микса.
+        // Ближайший перерыв определяет начало звучания, даже если микс закончился позже песни.
+        // Если пауза уже закрыта или весь отчёт предшествует ей, учитываем исходное начало.
+        // Для старых строк без времени возобновления остаётся только время последнего отчёта.
+        var breakAfterEnd = end + SessionBreak;
+        var sounds = history.Where(item => item.LastSoundAt > start).Select(item => new
         {
+            Row = item,
+            First = item.StartedAt < item.SessionStartedAt && item.SessionStartedAt < breakAfterEnd
+                ? item.ResumedAt ?? item.LastSoundAt
+                : item.StartedAt > item.LastSoundAt ? item.LastSoundAt : item.StartedAt
+        });
+        var following = sounds.Where(sound => sound.Row.LastSoundAt > end)
+            .OrderBy(sound => sound.First).ThenByDescending(sound => sound.Row.SessionStartedAt != null)
+            .Take(1);
+        var within = sounds.Where(sound => sound.Row.LastSoundAt <= end);
+        var overlap = within.Where(sound => sound.Row.SessionStartedAt == null && sound.First <= start)
+            .OrderByDescending(sound => sound.Row.LastSoundAt).Take(1);
+        var later = await within.Where(sound => sound.Row.SessionStartedAt != null).Concat(overlap).Concat(following)
+            .ToArrayAsync(cancellationToken);
+        foreach (var sound in later)
+        {
+            var next = sound.Row;
             // При возобновлении одного запуска его LastSoundAt уже перезаписан.
             // Начало предшествующей паузы известно из сохранённой границы.
             var pausedAt = next.SessionStartedAt - SessionBreak;
@@ -176,15 +193,13 @@ public sealed class PlaySignals
             if (pausedAt < start && (last is null || pausedAt > last))
                 last = pausedAt;
 
-            var resumed = next.StartedAt < next.SessionStartedAt;
-            var first = resumed || next.StartedAt > next.LastSoundAt ? next.LastSoundAt : next.StartedAt;
-            if (first <= start)
+            if (sound.First <= start)
             {
                 last = start;
                 continue;
             }
 
-            next.SessionStartedAt = first - end >= SessionBreak ? end + SessionBreak : null;
+            next.SessionStartedAt = sound.First >= breakAfterEnd ? breakAfterEnd : null;
         }
 
         if (start - last >= SessionBreak)
@@ -204,14 +219,19 @@ public sealed class PlaySignals
 
         var older = plays[..^PlaybackSession.RecentLimit];
         var recent = plays[^PlaybackSession.RecentLimit..];
-        var cutoff = clock.GetUtcNow() - ReportLifetime;
+        var now = clock.GetUtcNow();
+        var cutoff = now - ReportLifetime;
         var candidates = older.Where(play => play.ActivatedAt > cutoff).ToArray();
         if (candidates.Length == 0)
             return recent;
 
-        var ids = candidates.Select(play => play.EntryId).ToArray();
-        var reported = owner.Guest
-            ? GuestRows(owner).Select(row => row.EntryId).ToHashSet()
+        // У продолжения другой билет, но тот же EntryId. Отчёт одной подготовки не подтверждает
+        // остальные. Пока билет действует, автоповтор также может прислать новый playId.
+        var resumed = plays.Where(play => play.PreparationId != play.EntryId).Select(play => play.EntryId).ToHashSet();
+        var ids = candidates.Where(play => !resumed.Contains(play.EntryId) && play.MediaExpiresAt <= now)
+            .Select(play => play.EntryId).ToArray();
+        var reported = ids.Length == 0 ? [] : owner.Guest
+            ? GuestRows(owner).Select(row => row.EntryId).Intersect(ids).ToHashSet()
             : await database.Listenings.Where(row => row.UserId == owner.Id && ids.Contains(row.EntryId!))
                 .Select(row => row.EntryId).ToHashSetAsync(cancellationToken);
         var pending = candidates.Where(play => !reported.Contains(play.EntryId)).Select(play => play with

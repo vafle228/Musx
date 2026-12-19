@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, renderHook } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { App } from './App'
 import { catalog, fromLink, youtube } from './catalog'
 import type { PlaybackQueue, QueueEntry } from './queue'
 import { usePlayer } from './usePlayer'
@@ -132,6 +133,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  sessionStorage.clear()
+  localStorage.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -1509,6 +1512,38 @@ function writes() {
     String(url).startsWith('/api/history/') && options?.method === 'PUT'
       ? [{ url, headers: options.headers, ...JSON.parse(String(options.body)) }] : [])
 }
+
+test('до восстановления профиля очередь и история используют один сеанс аккаунта', async () => {
+  const expiresAt = new Date(Date.now() + 60_000).toISOString()
+  const downloads = JSON.stringify({ owner: 'listener', expiresAt })
+  sessionStorage.setItem('musx.session', JSON.stringify({ accessToken: 'account', expiresAt }))
+  sessionStorage.setItem('musx.downloads.owner', downloads)
+  localStorage.setItem('musx.downloads.owner', downloads)
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Нет связи'))
+  vi.stubGlobal('scrollTo', vi.fn())
+  await act(async () => { render(<App />) })
+  expect(screen.getByRole('heading', { name: 'На устройстве' })).toBeTruthy()
+  expect(fetch).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Включить Ёлка/ })) })
+  await act(async () => { fireEvent.canPlay(players[0]) })
+
+  const headers = expect.objectContaining({ Authorization: 'Bearer account' })
+  expect(fetch).toHaveBeenCalledWith('/api/preparations', expect.objectContaining({ headers }))
+  expect(writes()).toMatchObject([{ trackId: youtube[0].trackId, headers }])
+  expect(calls.some(path => path.startsWith('GET /api/history'))).toBe(false)
+
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ userId: 'listener', name: 'Алиса' }))
+  await act(async () => { fireEvent(window, new Event('online')) })
+  expect(calls).toContain('GET /api/history?limit=20')
+  expect(players).toHaveLength(1)
+  players[0].currentTime = 16
+  await act(async () => { fireEvent.timeUpdate(players[0]) })
+  const [start, update] = writes()
+  expect(update).toMatchObject({ url: start.url, sample: 1, headers })
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/queue/plays/'))).toBe(false)
+})
 
 test('при входе видна общая очередь без звука, продолжение берёт позицию на момент подтверждения', async () => {
   server = { ...server, current: entry(5), previous: entry(2), upcoming: [entry(3, 'manual'), entry(1)],

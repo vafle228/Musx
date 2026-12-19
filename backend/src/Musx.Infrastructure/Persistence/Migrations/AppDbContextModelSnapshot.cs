@@ -243,6 +243,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<long>("PositionMs")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTimeOffset?>("ResumedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("Sample")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");

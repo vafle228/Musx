@@ -227,8 +227,9 @@ public sealed class HistoryControllerTests : AccountFixture
         (await GetHistoryAsync()).Items.Should().BeEmpty();
     }
 
-    [Test]
-    public async Task RecordPlayback_RetainsActivationOnAnotherHost_WhenFirstReportArrivesAfterThirtyChanges()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RecordPlayback_RetainsActivationOnAnotherHost_WhenFirstReportArrivesAfterThirtyChanges(bool resume)
     {
         var account = await RegisterAsync();
         var first = await PrepareAndActivateAsync();
@@ -237,6 +238,20 @@ public sealed class HistoryControllerTests : AccountFixture
         {
             PreparationId = first.PreparationId, StartedAt = Clock.Now.AddMinutes(1), ListenedMs = 40_000
         };
+        var revision = 1;
+        if (resume)
+        {
+            Clock.Now = Clock.Now.AddMinutes(2);
+            using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("current")));
+            response.EnsureSuccessStatusCode();
+            var prepared = (await response.Content.ReadFromJsonAsync<Preparation>())!;
+            using var resumed = await ActivateAsync(prepared, revision++);
+            resumed.EnsureSuccessStatusCode();
+            using var report = await RecordAsync(Guid.NewGuid(), FirstSample with { PreparationId = prepared.PreparationId });
+            report.EnsureSuccessStatusCode();
+        }
+
+        Clock.Now = Clock.Now.AddHours(5);
         for (var i = 1; i <= 31; i++)
         {
             Clock.Now = Clock.Now.AddSeconds(2);
@@ -244,19 +259,22 @@ public sealed class HistoryControllerTests : AccountFixture
             using var response = await Client.PostAsJsonAsync("/preparations", request);
             response.EnsureSuccessStatusCode();
             var ready = (await response.Content.ReadFromJsonAsync<Preparation>())!;
-            using var next = await ActivateAsync(ready, i);
+            using var next = await ActivateAsync(ready, revision++);
             next.EnsureSuccessStatusCode();
         }
         await using var host = CreateApplication();
         using var phone = CreateClientWithSameSession(host);
-        var path = $"/history/{Guid.NewGuid()}";
+        var playId = Guid.NewGuid();
+        var path = $"/history/{playId}";
 
         using var accepted = await phone.PutAsJsonAsync(path, delayed);
         using var retry = await phone.PutAsJsonAsync(path, delayed);
 
         accepted.StatusCode.Should().Be(HttpStatusCode.NoContent);
         retry.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        var row = (await ReadSignalsAsync(account)).Should().ContainSingle().Which;
+        var rows = await ReadSignalsAsync(account);
+        rows.Should().HaveCount(resume ? 2 : 1);
+        var row = rows.Single(item => item.PlayId == playId);
         row.TrackId.Should().Be(VideoId);
         row.EntryId.Should().Be(first.PreparationId);
         row.ActivatedAt.Should().BeCloseTo(activationTime, TimeSpan.FromMicroseconds(1));

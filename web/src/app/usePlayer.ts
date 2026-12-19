@@ -42,6 +42,7 @@ type Session = {
 type AdvanceIntent = 'skip' | 'advance' | 'continue'
 type Transition = {
   id?: string
+  local?: Entry
   skippedEntryId?: string
   controller: AbortController
   unlocking?: HTMLAudioElement
@@ -52,7 +53,7 @@ type Transition = {
   pause?: boolean
 }
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
-type Request = { song?: Song; wave?: boolean; failure?: { message: string; retry: () => void } }
+type Request = { song?: Song; wave?: boolean; local?: Entry; failure?: { message: string; retry: () => void } }
 
 const initial: Session = { queue: [], past: [], position: 0, playing: false, waveMode: 'balanced' }
 const sessionBreakMs = 2 * 60 * 60 * 1000
@@ -98,11 +99,14 @@ function message(error: unknown) {
   return 'Сервер долго не отвечает'
 }
 
-export function usePlayer(token?: string, notify?: (text: string) => void, owner = 'guest') {
-  const history = useHistory(token, owner, notify)
-  const downloads = useDownloads(owner, token, notify)
+export function usePlayer(token?: string, notify?: (text: string) => void, { owner = 'guest', profileReady = true } = {}) {
+  // Пока восстанавливаем профиль, явный запуск и отчёт о звуке уже принадлежат одному сеансу.
+  // Фоновый обмен и запись загрузок ждут подтверждения владельца.
+  const profileToken = profileReady ? token : undefined
+  const history = useHistory({ token, owner, profileToken }, notify)
+  const downloads = useDownloads(owner, profileToken, notify)
   const [session, setSession] = useState<Session>(initial)
-  const library = useCollection(token, notify)
+  const library = useCollection(profileToken, notify)
   const { likes, liked, like } = library
   const [sources, setSources] = useState(() => new Map<Song, SourceName>())
   const [volume, changeVolume] = useState(70)
@@ -129,9 +133,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
     !!pending.current, (session.earlySkips ?? 0) >= 2)
 
   useEffect(() => {
-    if (!session.local) return
+    const opening = pending.current?.local ?? request?.local
+    if (!session.local && !opening) return
     const saved = new Set(downloads.tracks.map(item => item.song.trackId))
     const available = (entry: Entry) => saved.has(entry.song.trackId)
+    if (opening && !available(opening)) cancel()
+    if (!session.local) return
     setSession(s => {
       if (!s.local || (s.queue.every(available) && s.past.every(available))) return s
       return { ...s, queue: s.queue.filter(available), past: s.past.filter(available) }
@@ -666,12 +673,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
   }
 
   // Локальный переход не ждёт очереди сервера и не подтверждает смену трека на других устройствах.
-  async function switchLocal(item: Entry, past: Entry[], queue: Entry[], skip = false) {
+  async function switchLocal(item: Entry, arrange: Arrange, skip = false) {
     cancel()
     const earlySkip = skip && audio && history.earlySkip(audio)
     const controller = new AbortController()
     const { signal } = controller
-    pending.current = { controller, id: item.id }
+    pending.current = { controller, id: item.id, local: item }
     const { song } = item
     try {
       const file = await readAudio(owner, song.trackId!)
@@ -681,15 +688,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
       if (signal.aborted) return release(nextAudio)
       if (earlySkip && audio) history.skipLocal(audio)
       finishTransition()
+      // Пока открывался файл, слушатель мог изменить порядок или состав очереди.
       setSession(s => ({
-        ...initial, local: true, current: item, audio: nextAudio, past, queue, waveMode: s.waveMode,
+        ...initial, local: true, current: item, audio: nextAudio, ...arrange(s), waveMode: s.waveMode,
       }))
     } catch {
       if (signal.aborted) return
       pending.current = null
-      setRequest({ song, failure: {
+      setRequest({ song, local: item, failure: {
         message: 'Не удалось открыть трек на устройстве',
-        retry: () => switchLocal(item, past, queue, skip),
+        retry: () => switchLocal(item, arrange, skip),
       } })
     }
   }
@@ -698,11 +706,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
     const entries = songs.map(localEntry)
     const index = selected ?? 0
     if (selected !== undefined && entries[index]) entries[index].explicit = true
-    if (entries[index]) void switchLocal(entries[index], entries.slice(0, index), entries.slice(index + 1))
+    if (entries[index]) void switchLocal(entries[index], () => ({
+      past: entries.slice(0, index), queue: entries.slice(index + 1),
+    }))
   }
 
   function retryCurrent(item: Entry) {
-    if (session.local) return switchLocal(item, past, queue)
+    if (session.local) return switchLocal(item, s => ({ past: s.past, queue: s.queue }))
     switchTo({ type: 'current' }, item.song)
   }
 
@@ -772,8 +782,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
     if (advancingAfterFeedback()) return
     const next = queue[index ?? 0]
     if (!next) return
-    if (session.local) return switchLocal({ ...next, explicit: index !== undefined },
-      pastWithCurrent(session), queue.filter(e => e !== next), !ended)
+    if (session.local) return switchLocal({ ...next, explicit: index !== undefined }, s => ({
+      past: pastWithCurrent(s), queue: s.queue.filter(e => e.id !== next.id),
+    }), !ended)
     if (next.song.trackId) {
       if (index !== undefined) return switchTo({ type: 'entry', entryId: next.id }, next.song, 'skip')
       const command = pending.current
@@ -792,7 +803,9 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
     if (advancingAfterFeedback()) return
     const last = past.at(-1)
     if (!last || !current) return
-    if (session.local) return switchLocal({ ...last, explicit: false }, past.slice(0, -1), [current, ...queue])
+    if (session.local) return switchLocal({ ...last, explicit: false }, s => ({
+      past: s.past.filter(e => e.id !== last.id), queue: [current, ...s.queue],
+    }))
     if (last.song.trackId) return switchTo({ type: 'previous' }, last.song)
     demo(last, s => ({ queue: [current, ...s.queue], past: s.past.slice(0, -1) }))
   }
@@ -826,7 +839,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
   }
 
   function remove(entry: Entry) {
-    if (pending.current?.id === entry.id) cancel()
+    if (pending.current?.id === entry.id || request?.local?.id === entry.id) cancel()
     if (!session.local && entry.song.trackId) return change({ method: 'DELETE', path: `entries/${entry.id}` })
     setSession(s => ({ ...s, queue: s.queue.filter(e => e !== entry) }))
   }
@@ -903,7 +916,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
       update(latest, undefined, true)
   })
   useEffect(() => {
-    if (!token) return
+    if (!profileToken) return
     void restore()
     const onReturn = () => { if (!document.hidden) void restore() }
     const timer = window.setInterval(() => { if (!document.hidden) void restore(true) }, 30_000)
@@ -914,7 +927,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, owner
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }
-  }, [token])
+  }, [profileToken])
   useMediaSession(clip?.song ?? (session.audible ? current?.song : undefined), clip?.audio ?? audio,
     clip ? clip.status === 'playing' : playing, clip?.elapsed ?? position, clip?.duration ?? duration ?? 0, clip ? {
       play: preview.play, pause: preview.pause, next: null, previous: null, seek: () => {},

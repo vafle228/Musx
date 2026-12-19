@@ -53,7 +53,7 @@ export function App() {
 function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const [notice, setNotice] = useState(account.expired ? 'Сеанс завершён. Войди снова через профиль.' : '')
   const token = account.profile && account.token
-  const player = usePlayer(token, setNotice, account.owner)
+  const player = usePlayer(account.token, setNotice, { owner: account.owner, profileReady: !!account.profile })
   const { downloads } = player
   useLayoutEffect(() => {
     if (downloads.tracks.length) account.rememberDownloads()

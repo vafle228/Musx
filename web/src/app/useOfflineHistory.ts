@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ApiError, request } from './api'
-import { confirmReport, pendingReports, saveReport, type OfflineReport } from './offlineStore'
+import { pendingReports, saveReport, settleReport, type OfflineReport } from './offlineStore'
 
 // Историю можно отправить только с подтверждённым сеансом того же слушателя.
 // В хранилище остаётся последний полный отчёт каждого запуска, включая время до паузы.
@@ -30,11 +30,12 @@ export function useOfflineHistory(owner: string, token: string | undefined, onSa
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
           try {
             await request('/history/' + playId, timeout, 'PUT', { ...data, offline: true }, token)
-            await confirmReport(owner, playId, data.sample)
+            await settleReport(owner, playId, data.sample, 'confirmed')
             saved.push(playId)
           } catch (error) {
             // Один отклонённый запуск не должен заблокировать остальные.
             if (!(error instanceof ApiError) || ![400, 404, 409, 422].includes(error.status)) throw error
+            await settleReport(owner, playId, data.sample, 'rejected')
             notify?.('Не все прослушивания удалось перенести в историю')
           }
         }

@@ -12,4 +12,5 @@ internal sealed record RecentPlay(
     bool Skipped = false,
     DateTimeOffset? ActivatedAt = null,
     Recording? CatalogRecording = null,
-    Track? PendingTrack = null);
+    Track? PendingTrack = null,
+    DateTimeOffset? MediaExpiresAt = null);
