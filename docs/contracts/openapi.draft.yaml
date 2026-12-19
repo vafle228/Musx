@@ -864,7 +864,10 @@ paths:
       operationId: UpdateSettings
       summary: Сохранить выбранные разделы настроек
       description: |
-        Переданный раздел заменяется целиком. Пропущенные разделы остаются без изменений. Материал в режиме auto определяется на устройстве. Рекомендации меняются со следующей волны.
+        Переданный раздел заменяется целиком. Пропущенные разделы остаются без изменений. Материал в режиме auto определяется на устройстве.
+        Новый режим волны (recommendations.balance) действует сразу на всех устройствах аккаунта.
+        Будущие рекомендации обновляются в фоне. Текущая запись, позиция воспроизведения, ручные добавления и переставленные слушателем записи сохраняются.
+        Настройки allowMixes и useHistory действуют со следующей волны.
       requestBody:
         required: true
         content:
@@ -1702,7 +1705,11 @@ components:
           additionalProperties: false
           required: [balance, allowMixes, useHistory]
           properties:
-            balance: { type: string, enum: [familiar, balanced, discovery] }
+            balance:
+              type: string
+              enum: [familiar, balanced, discovery]
+              default: balanced
+              description: Режим волны. Значения familiar, balanced и discovery соответствуют режимам «Больше знакомого», «Баланс» и «Больше нового».
             allowMixes: { type: boolean }
             useHistory:
               type: boolean
