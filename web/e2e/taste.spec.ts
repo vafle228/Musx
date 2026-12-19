@@ -253,6 +253,35 @@ test('после ошибки превью доступен повтор, пер
   expect(unexpected).toEqual([])
 })
 
+test('выход из превью возобновляет трек, который сменился при открытом редакторе', async ({ page }) => {
+  const { unexpected } = await fixture(page, [], 'light')
+  const entries = await mockYouTube(page)
+  await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
+  await page.route('**/api/taste/preview', route => route.fulfill({
+    json: { url: '/fixture/preview', startSeconds: 0, durationSeconds: 15 },
+  }))
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      HTMLMediaElement.prototype.play = play
+      window.addEventListener('finish-track', () => this.dispatchEvent(new Event('ended')), { once: true })
+      return play.call(this)
+    }
+  })
+  await button(page, 'Включить подборку YouTube').click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await button(page, 'Моя волна').click()
+  await button(page, 'Настроить волну').click()
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-track')))
+  await expect(page.locator('.mx-mini')).toContainText(entries[1].track.title)
+  await button(page, 'Послушать 15 с · Signal Bend').click()
+  await expect(button(page, 'Пауза превью · Signal Bend')).toBeVisible()
+  await button(page, 'Закрыть настройку').click()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText(entries[1].track.title)
+  await expect(button(page, 'Пауза')).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
 test('карточки без примеров включают следующий фрагмент после ответа, пауза выключает автопрослушивание', async ({ page }) => {
   const first = { ...cards, examples: [] }
   const second = { ...first, current: tracks[5], undoCount: 1, answers: [{ track: tracks[4], answer: 'like' }] }

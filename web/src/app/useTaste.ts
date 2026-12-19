@@ -23,7 +23,7 @@ type Change =
   | { action: 'rate'; kind: Example['kind']; trackId: string; answer: Answer }
   | { action: 'toggle'; kind: Example['kind']; trackId: string }
   | { action: 'answer'; answer: Answer }
-  | { action: 'examples' | 'cards' | 'undo' | 'finish' | 'skip' | 'reset' }
+  | { action: 'examples' | 'cards' | 'undo' | 'undo_transfer' | 'finish' | 'skip' | 'reset' }
 
 export type Taste = ReturnType<typeof useTaste>
 

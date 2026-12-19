@@ -43,7 +43,8 @@ public sealed class WaveService
         var selected = SelectEntry(session.Queue, request);
         if (selected.Origin == "wave" && session.Discovery is { Pending: null } discovery)
         {
-            var seed = discovery.Direction ?? session.Queue.Upcoming.First(entry => entry.Origin == "wave").Track;
+            var seed = discovery.Direction
+                ?? new WaveSeed(session.Queue.Upcoming.First(entry => entry.Origin == "wave").Track);
             if (!owner.Guest && session.MoodId is null)
             {
                 // Оценка могла измениться на другом устройстве после выдачи очереди.
@@ -51,7 +52,7 @@ public sealed class WaveService
                 var declined = (taste?.Answers ?? []).Where(item => item.Answer == "less_similar")
                     .Select(item => new WaveTaste(Candidate(item.Track), false));
                 var profile = new WaveProfile([], [], [], [], clock.GetUtcNow(), taste: declined);
-                seed = RadioSeed(seed, profile);
+                seed = discovery.Direction is null ? RadioSeed(seed.Track, profile) : Direction(seed.Track, profile);
             }
             discovery.Start(seed, () => catalog.DiscoverInBackgroundAsync(owner, session.MoodId, seed));
         }
@@ -126,7 +127,7 @@ public sealed class WaveService
         }
 
         var (profile, favorites, directions) = await LoadPreferencesAsync(owner, session, request, cancellationToken);
-        var rotation = session.Rotation.Update(directions.Select(track => track.TrackId));
+        var rotation = session.Rotation.Update(directions.Select(seed => seed.Key));
         if (rotation != session.Rotation)
         {
             // Черновик не меняет радио. После сохранения оставляем выданную очередь и заменяем запас.
@@ -140,7 +141,7 @@ public sealed class WaveService
             preloaded, scrolled, cancellationToken);
     }
 
-    private async Task<(WaveProfile Profile, Track[] Favorites, Track[] Directions)> LoadPreferencesAsync(
+    private async Task<(WaveProfile Profile, Track[] Favorites, WaveSeed[] Directions)> LoadPreferencesAsync(
         PlaybackOwner owner, PlaybackSession session, PrepareRequest request, CancellationToken cancellationToken)
     {
         var history = owner.Guest ? [] : await database.Listenings.AsNoTracking()
@@ -180,7 +181,8 @@ public sealed class WaveService
             .DistinctBy(track => track.TrackId)
             .Where(track => profile.Allows(Candidate(track)))
             .GroupBy(track => WaveCandidate.NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase)
-            .SelectMany(group => group.Index()).OrderBy(item => item.Index).Select(item => item.Item).ToArray();
+            .SelectMany(group => group.Index()).OrderBy(item => item.Index)
+            .Select(item => Direction(item.Item, profile)).ToArray();
 
         return (profile, favorites, directions);
     }
@@ -205,7 +207,7 @@ public sealed class WaveService
     }
 
     private async Task<PlaybackSession> StartAsync(
-        PlaybackOwner owner, PlaybackSession session, PrepareRequest request, Track[] favorites, Track[] directions,
+        PlaybackOwner owner, PlaybackSession session, PrepareRequest request, Track[] favorites, WaveSeed[] directions,
         WaveProfile profile, CancellationToken cancellationToken)
     {
         var queue = session.Queue;
@@ -222,12 +224,13 @@ public sealed class WaveService
             : [];
         Track? first = null;
         if (target.TrackId is { } chosen)
-            first = favorites.Concat(directions).FirstOrDefault(track => track.TrackId == chosen)
+            first = favorites.Concat(directions.Select(seed => seed.Track)).FirstOrDefault(track => track.TrackId == chosen)
                 ?? TrackForPreparation(owner, chosen);
         else if (automatic)
-            first = AutomaticStarter(favorites, seeds, profile, reserved, recent, queue.Current?.Track.TrackId);
+            first = AutomaticStarter(favorites, seeds.Where(seed => !seed.ArtistOnly).Select(seed => seed.Track),
+                profile, reserved, recent, queue.Current?.Track.TrackId);
 
-        var references = seeds.Select(Candidate).ToArray();
+        var references = seeds.Select(seed => Candidate(seed.Track)).ToArray();
         var favorite = favorites.FirstOrDefault();
         Track[] pool;
         if (seeds.Length > 0)
@@ -238,11 +241,9 @@ public sealed class WaveService
         }
         else
         {
-            var station = automatic ? favorite ?? first : first;
-            if (automatic && station is not null)
-                station = RadioSeed(station, profile);
-
-            pool = await catalog.DiscoverAsync(owner, mood, station ?? WaveCatalog.Playlist[0], cancellationToken);
+            var track = (automatic ? favorite ?? first : first) ?? WaveCatalog.Playlist[0];
+            var station = automatic ? RadioSeed(track, profile) : new WaveSeed(track);
+            pool = await catalog.DiscoverAsync(owner, mood, station, cancellationToken);
         }
 
         // Знакомая песня может звучать первой. Пример и его копии допускаем лишь в отсутствие других песен.
@@ -275,7 +276,7 @@ public sealed class WaveService
     }
 
     private static Track? AutomaticStarter(
-        Track[] favorites, Track[] seeds, WaveProfile profile, WaveCandidate[] reserved, WaveCandidate[] recent,
+        Track[] favorites, IEnumerable<Track> seeds, WaveProfile profile, WaveCandidate[] reserved, WaveCandidate[] recent,
         string? currentId)
     {
         var starters = WaveCatalog.Playlist.Where(track => track.Kind == TrackKinds.Music).Shuffle()
@@ -287,13 +288,18 @@ public sealed class WaveService
             ?? options.FirstOrDefault(track => track.TrackId != currentId);
     }
 
-    private static Track RadioSeed(Track track, WaveProfile profile)
+    private static WaveSeed Direction(Track track, WaveProfile profile) =>
+        new(track, profile.TrackTaste(Candidate(track)) == false);
+
+    private static WaveSeed RadioSeed(Track track, WaveProfile profile)
     {
         if (profile.TrackTaste(Candidate(track)) != false)
-            return track;
+            return new WaveSeed(track);
 
-        return WaveCatalog.Reserve.FirstOrDefault(item => profile.TrackTaste(Candidate(item)) is null
-            && profile.Allows(Candidate(item))) ?? track;
+        var reserve = WaveCatalog.Reserve.FirstOrDefault(item => profile.TrackTaste(Candidate(item)) is null
+            && profile.Allows(Candidate(item)));
+
+        return reserve is null ? new WaveSeed(track, ArtistOnly: true) : new WaveSeed(reserve);
     }
 
     private static Track[] Blend(Track[][] pools, double[] weights)
@@ -321,7 +327,7 @@ public sealed class WaveService
     }
 
     private async Task<PlaybackSession> FillAsync(
-        PlaybackOwner owner, PlaybackSession session, Track[] favorites, Track[] directions, WaveProfile profile,
+        PlaybackOwner owner, PlaybackSession session, Track[] favorites, WaveSeed[] directions, WaveProfile profile,
         bool start, bool preloaded, Track[] scrolled, CancellationToken cancellationToken)
     {
         var queue = session.Queue;
@@ -338,8 +344,9 @@ public sealed class WaveService
             && profile.TrackTaste(Candidate(previous)) != false;
 
         var discovery = start ? null : session.Discovery;
-        // При изменении только «Не моё» список направлений прежний. Проверяем сам ориентир уже начатого радио.
-        if (session.MoodId is null && discovery?.Pending is { } radio && profile.TrackTaste(Candidate(radio.Seed)) == false)
+        // Даже если направления прежние, песня уже запущенного радио могла попасть в «Не моё».
+        if (session.MoodId is null && discovery?.Pending is { Seed.ArtistOnly: false } radio
+            && profile.TrackTaste(Candidate(radio.Seed.Track)) == false)
             discovery = null;
 
         var rotation = session.Rotation;
@@ -348,7 +355,7 @@ public sealed class WaveService
         if (!start && remaining > 0 && (direction is not null || newSeed || available < remaining + 2))
         {
             Track[]? fresh = null;
-            var seed = direction ?? (newSeed ? previous! : RadioSeed(current, profile));
+            var seed = direction ?? RadioSeed(newSeed ? previous! : current, profile);
             if (preloaded && discovery?.Pending is null)
             {
                 // Вкус мог измениться после предзагрузки. Позднее радио не должно задерживать переход.

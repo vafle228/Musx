@@ -4,8 +4,12 @@ import type { Answer, Example, Selection } from './useTaste'
 export type Rating = Exclude<Answer, 'unknown'>
 export type Rated = Example & { rating?: Rating }
 
+function withoutTopic(artist: string) {
+  return artist.replace(/ - Topic$/i, '')
+}
+
 export function artistName(track: TrackData) {
-  return track.artist.trim().replace(/ - Topic$/i, '')
+  return withoutTopic(track.artist.trim())
 }
 
 export function exampleName({ kind, track }: Example) {
@@ -22,18 +26,20 @@ function songTitle(track: TrackData, artist: string) {
   return title.replace(/ (?:\((?:official )?audio\)|\[(?:official )?audio\])$/, '')
 }
 
-// Те же границы, что в Recording.Identify. Не объединяем миксы, ремиксы или неизвестных исполнителей.
+// WaveCandidate.ArtistKey сохраняет внутренние пробелы. Recording.Identify сжимает их до снятия суффикса.
 function matches(a: Example, b: Example) {
   if (a.kind !== b.kind) return false
-  const artist = normalized(artistName(a.track))
-  if (a.kind === 'artist') return artist === normalized(artistName(b.track))
+  if (a.kind === 'artist') return artistName(a.track).toLowerCase() === artistName(b.track).toLowerCase()
   if (a.track.trackId === b.track.trackId) return true
-  if (a.track.kind !== 'music' || b.track.kind !== 'music' || !artist || artist === 'youtube' ||
-    artist === 'яндекс музыка' || artist !== normalized(artistName(b.track))) return false
+  if (a.track.kind !== 'music' || b.track.kind !== 'music') return false
+  const artist = withoutTopic(normalized(a.track.artist))
+  if (!artist || artist === 'youtube' || artist === 'яндекс музыка' ||
+    artist !== withoutTopic(normalized(b.track.artist))) return false
   const left = a.track.sources[0].durationMs
   const right = b.track.sources[0].durationMs
-  return left > 0 && right > 0 && Math.abs(left - right) <= 2000 &&
-    songTitle(a.track, artist) === songTitle(b.track, artist)
+  if (left <= 0 || right <= 0 || Math.abs(left - right) > 2000) return false
+  const title = songTitle(a.track, artist)
+  return !!title && title === songTitle(b.track, artist)
 }
 
 export function tasteLists(selection?: Selection | null) {
@@ -55,8 +61,8 @@ export function searchTaste(all: Rated[], items: TrackData[], term: string, init
   const artists = new Set<string>()
   const tracks: Rated[] = []
   for (const track of items) {
-    const name = normalized(artistName(track))
-    if (query && name.includes(query) && !artists.has(name)) {
+    const name = artistName(track).toLowerCase()
+    if (query && normalized(name).includes(query) && !artists.has(name)) {
       artists.add(name)
       catalog.push({ kind: 'artist', track })
     }

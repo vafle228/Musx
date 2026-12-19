@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Musx.Api.Exceptions;
 using Musx.Api.Factories;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Persistence;
@@ -11,6 +12,10 @@ namespace Musx.Api.Services;
 
 public sealed class TasteService
 {
+    private const string Like = "like";
+    private const string LessSimilar = "less_similar";
+    private const string Unknown = "unknown";
+
     private readonly AppDbContext database;
     private readonly TasteCatalog catalog;
 
@@ -68,7 +73,10 @@ public sealed class TasteService
             || change.Action is not ("answer" or "rate") && change.Answer is not null)
             throw new ApiException(ApiErrors.InvalidRequest);
 
-        var draft = state.Draft ?? state.Confirmed ?? new TasteSelection("examples", [], null, []);
+        var draft = state.Draft as TasteDraft
+            ?? new TasteDraft("examples", state.Confirmed?.Examples ?? [], null, state.Confirmed?.Answers ?? []);
+        var transfer = draft.LastTransfer;
+        draft = draft with { LastTransfer = null };
         switch (change.Action)
         {
             case "skip":
@@ -82,7 +90,12 @@ public sealed class TasteService
                     throw new ApiException(ApiErrors.InvalidRequest);
 
                 var track = GetTrack(userId, state, change.TrackId!);
-                draft = Edit(draft, change.Kind, track, change.Answer);
+                draft = change.Action == "toggle"
+                    ? Toggle(draft, change.Kind, track)
+                    : Rate(draft, change.Kind, track, change.Answer!);
+                break;
+            case "undo_transfer" when draft.Step == "examples" && transfer is not null:
+                draft = UndoTransfer(draft, transfer);
                 break;
             case "examples":
                 draft = draft with { Step = "examples", Current = null, UndoCount = 0 };
@@ -90,7 +103,7 @@ public sealed class TasteService
             case "cards":
                 draft = draft with { Step = "cards" };
                 break;
-            case "answer" when draft.Current is not null && change.Answer is "like" or "less_similar" or "unknown":
+            case "answer" when draft.Current is not null && change.Answer is Like or LessSimilar or Unknown:
                 var answer = new TasteAnswer(draft.Current, change.Answer);
                 draft = draft with
                 {
@@ -108,7 +121,7 @@ public sealed class TasteService
                 };
                 break;
             case "finish":
-                var answers = VisibleDraft(draft).Answers.Where(item => item.Answer != "unknown").ToArray();
+                var answers = VisibleDraft(draft).Answers.Where(item => item.Answer != Unknown).ToArray();
                 var confirmed = new TasteSelection("examples", draft.Examples, null, answers);
                 return state with { Status = "completed", Confirmed = confirmed, Draft = null };
             default:
@@ -129,7 +142,7 @@ public sealed class TasteService
         if (draft.Examples.Length == 0 || draft.Answers.Length == 0)
             return draft;
 
-        // До «Готово» лишь скрываем ответы на выбранные треки. Снятие примера возвращает ответ на своё место.
+        // До сохранения лишь скрываем ответы на выбранные треки. Снятие примера возвращает ответ на своё место.
         var songs = draft.Examples.Where(item => item.Kind == "track")
             .Select(item => TrackFactory.Candidate(item.Track)).ToArray();
         var answers = draft.Answers.Where(item => !songs.Any(TrackFactory.Candidate(item.Track).SameRecording));
@@ -150,32 +163,74 @@ public sealed class TasteService
     }
 
     private static bool ValidRating(string kind, string? answer) =>
-        answer is "like" or "unknown" || kind == "track" && answer == "less_similar";
+        answer is Like or Unknown || kind == "track" && answer == LessSimilar;
 
-    private static TasteSelection Edit(TasteSelection draft, string kind, Track track, string? answer)
+    private static int ExampleIndex(TasteSelection draft, string kind, Track track)
     {
         var candidate = TrackFactory.Candidate(track);
-        var selected = draft.Examples.Where(item => item.Kind == kind).FirstOrDefault(item => kind == "artist"
+        return Array.FindIndex(draft.Examples, item => item.Kind == kind && (kind == "artist"
             ? candidate.ArtistKey.Equals(TrackFactory.Candidate(item.Track).ArtistKey, StringComparison.OrdinalIgnoreCase)
-            : candidate.SameRecording(TrackFactory.Candidate(item.Track)));
-        if (answer is null && selected is not null && selected.Track.TrackId != track.TrackId)
+            : candidate.SameRecording(TrackFactory.Candidate(item.Track))));
+    }
+
+    private static TasteDraft Toggle(TasteDraft draft, string kind, Track track)
+    {
+        var index = ExampleIndex(draft, kind, track);
+        if (index < 0)
+            return draft with { Examples = [.. draft.Examples, new TasteExample(kind, track)] };
+        if (draft.Examples[index].Track.TrackId != track.TrackId)
             throw new ApiException(ApiErrors.InvalidRequest);
 
-        // toggle временно скрывает ответ. Явная оценка в редакторе заменяет его окончательно в черновике.
-        if (kind == "track" && answer is not null)
-        {
-            var answers = draft.Answers.Where(item => !candidate.SameRecording(TrackFactory.Candidate(item.Track)));
-            if (answer == "less_similar")
-                answers = answers.Append(new TasteAnswer(track, answer));
+        return draft with { Examples = [.. draft.Examples[..index], .. draft.Examples[(index + 1)..]] };
+    }
 
-            draft = draft with { Answers = answers.ToArray() };
+    private static TasteDraft Rate(TasteDraft draft, string kind, Track track, string answer)
+    {
+        var index = ExampleIndex(draft, kind, track);
+        if (kind == "track")
+        {
+            var candidate = TrackFactory.Candidate(track);
+            var previous = Array.FindIndex(draft.Answers, item => candidate.SameRecording(TrackFactory.Candidate(item.Track)));
+            if (index >= 0 && answer == LessSimilar)
+                draft = draft with { LastTransfer = new TasteTransfer(draft.Examples[index].Track, index, null) };
+
+            if (previous >= 0)
+            {
+                var old = draft.Answers[previous];
+                if (index < 0 && old.Answer == answer)
+                    return draft;
+                if (index < 0 && old.Answer != Unknown && answer != Unknown)
+                    draft = draft with { LastTransfer = new TasteTransfer(old.Track, previous, old.Answer) };
+
+                draft = draft with { Answers = [.. draft.Answers[..previous], .. draft.Answers[(previous + 1)..]] };
+            }
+
+            if (answer == LessSimilar)
+                draft = draft with { Answers = [.. draft.Answers, new TasteAnswer(track, answer)] };
         }
 
-        if (selected is not null && answer != "like")
-            return draft with { Examples = draft.Examples.Except([selected]).ToArray() };
-        if (selected is null && answer is null or "like")
+        if (index >= 0 && answer != Like)
+            return draft with { Examples = [.. draft.Examples[..index], .. draft.Examples[(index + 1)..]] };
+        if (index < 0 && answer == Like)
             return draft with { Examples = [.. draft.Examples, new TasteExample(kind, track)] };
 
         return draft;
+    }
+
+    private static TasteDraft UndoTransfer(TasteDraft draft, TasteTransfer transfer)
+    {
+        // Порядок примеров определяет старт волны, порядок ответов — следующую карточку.
+        var restored = Rate(draft, "track", transfer.Track, Unknown);
+        var index = transfer.Index;
+        if (transfer.CardAnswer is null)
+        {
+            var examples = restored.Examples;
+            var example = new TasteExample("track", transfer.Track);
+            return restored with { Examples = [.. examples[..index], example, .. examples[index..]] };
+        }
+
+        var answers = restored.Answers;
+        var answer = new TasteAnswer(transfer.Track, transfer.CardAnswer);
+        return restored with { Answers = [.. answers[..index], answer, .. answers[index..]] };
     }
 }

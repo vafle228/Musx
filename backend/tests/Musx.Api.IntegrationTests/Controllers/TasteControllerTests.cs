@@ -216,6 +216,56 @@ public sealed class TasteControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task UndoTransfer_RestoresTheOriginalOrder_WhenTheFirstExampleWasMoved()
+    {
+        await RegisterAsync();
+        await RateAsync(0, VideoId, "like");
+        await RateAsync(1, OtherId, "like");
+        await RateAsync(2, FavoriteId, "like");
+        var before = await RateAsync(3, OtherId, "like", "artist");
+        await RateAsync(4, VideoId, "less_similar");
+        var draft = await Client.GetStringAsync(Path);
+
+        var restored = await ChangeAsync(5, "undo_transfer");
+        using var repeated = await Client.PutAsJsonAsync(Path, new { revision = 6, action = "undo_transfer" });
+
+        draft.Should().NotContain("lastTransfer");
+        restored.Draft.Should().BeEquivalentTo(before.Draft, options => options.WithStrictOrdering());
+        await AssertProblemAsync(repeated, HttpStatusCode.BadRequest, "invalid");
+    }
+
+    [TestCase("like", "less_similar")]
+    [TestCase("less_similar", "like")]
+    public async Task UndoTransfer_RestoresTheCardAnswer_WhenTheTrackCameFromCards(string rating, string target)
+    {
+        await RegisterAsync();
+        var cards = await ChangeAsync(0, "cards");
+        var id = cards.Draft!.Current!.TrackId;
+        await AnswerAsync(1, rating);
+        await AnswerAsync(2, "like");
+        var before = await ChangeAsync(3, "examples");
+        await RateAsync(4, id, target);
+
+        var restored = await ChangeAsync(5, "undo_transfer");
+
+        restored.Draft.Should().BeEquivalentTo(before.Draft, options => options.WithStrictOrdering());
+    }
+
+    [Test]
+    public async Task UndoTransfer_RejectsAnOlderTransfer_AfterAnotherEdit()
+    {
+        await RegisterAsync();
+        await RateAsync(0, VideoId, "like");
+        await RateAsync(1, VideoId, "less_similar");
+        var latest = await RateAsync(2, OtherId, "like");
+
+        using var response = await Client.PutAsJsonAsync(Path, new { revision = 3, action = "undo_transfer" });
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        (await ReadAsync()).Should().BeEquivalentTo(latest);
+    }
+
+    [Test]
     public async Task Rate_RejectsATrackFromAnotherAccount_WithoutItsOwnSearch()
     {
         await RegisterAsync();
@@ -546,8 +596,11 @@ public sealed class TasteControllerTests : AccountFixture
         Resolver.RequestCount.Should().Be(1);
     }
 
-    [Test]
-    public async Task StartWave_PrefersAnotherSongToTheExampleAndItsCopy_UnlessTheListenerPickedTheExample()
+    [TestCase(true, false, "exampleid03")]
+    [TestCase(true, true, "exampleid01")]
+    [TestCase(false, false, "exampleid01")]
+    public async Task StartWave_PrefersAnotherSongToTheExampleAndItsCopy_UnlessTheListenerPickedTheExample(
+        bool hasAlternative, bool explicitChoice, string expectedId)
     {
         await RegisterAsync();
         var example = Song("exampleid01", "Apricot Sun", "Mira");
@@ -557,18 +610,13 @@ public sealed class TasteControllerTests : AccountFixture
         await ChangeAsync(1, "finish");
         var copy = Song("exampleid02", "Apricot Sun (Audio)", "Mira - Topic");
         var similar = Song("exampleid03", "Blue", "Neri");
-        Search.Results = [example, copy, similar];
+        Search.Results = hasAlternative ? [example, copy, similar] : [copy];
 
-        var automatic = await PrepareWaveAsync();
-        using var chosen = await Client.PostAsJsonAsync("/preparations",
-            new PrepareRequest(new Target("wave", TrackId: example.VideoId)));
-        chosen.EnsureSuccessStatusCode();
-        Search.Results = [copy];
-        var fallback = await PrepareWaveAsync();
+        var request = new PrepareRequest(new Target("wave", TrackId: explicitChoice ? example.VideoId : null));
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.EnsureSuccessStatusCode();
 
-        automatic.Track.TrackId.Should().Be(similar.VideoId);
-        (await chosen.Content.ReadFromJsonAsync<Preparation>())!.Track.TrackId.Should().Be(example.VideoId);
-        fallback.Track.TrackId.Should().Be(example.VideoId);
+        (await response.Content.ReadFromJsonAsync<Preparation>())!.Track.TrackId.Should().Be(expectedId);
     }
 
     [Test]

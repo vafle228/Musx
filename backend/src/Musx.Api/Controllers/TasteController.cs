@@ -51,6 +51,7 @@ public sealed class TasteController : ControllerBase
         "только для трека, unknown снимает оценку. toggle переключает пример по kind и trackId. " +
         "examples и cards меняют шаг, answer оценивает или пропускает текущую карточку. " +
         "undo отменяет ответ в текущей серии карточек, пока undoCount больше нуля. " +
+        "undo_transfer возвращает трек на прежнее место после последнего переноса между списками. " +
         "finish подтверждает выбор, в том числе пустой, " +
         "skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.")]
     [ProducesResponseType<TasteState>(Status200OK, MediaTypeNames.Application.Json)]

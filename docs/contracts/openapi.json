@@ -2604,7 +2604,7 @@
           "Taste"
         ],
         "summary": "Изменить настройку вкуса с проверкой версии",
-        "description": "rate принимает kind, trackId и answer. like добавляет пример, less_similar доступно только для трека, unknown снимает оценку. toggle переключает пример по kind и trackId. examples и cards меняют шаг, answer оценивает или пропускает текущую карточку. undo отменяет ответ в текущей серии карточек, пока undoCount больше нуля. finish подтверждает выбор, в том числе пустой, skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.",
+        "description": "rate принимает kind, trackId и answer. like добавляет пример, less_similar доступно только для трека, unknown снимает оценку. toggle переключает пример по kind и trackId. examples и cards меняют шаг, answer оценивает или пропускает текущую карточку. undo отменяет ответ в текущей серии карточек, пока undoCount больше нуля. undo_transfer возвращает трек на прежнее место после последнего переноса между списками. finish подтверждает выбор, в том числе пустой, skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.",
         "operationId": "ChangeTaste",
         "requestBody": {
           "content": {
@@ -4006,7 +4006,7 @@
             "format": "int64"
           },
           "action": {
-            "pattern": "toggle|rate|examples|cards|answer|undo|finish|skip|reset",
+            "pattern": "toggle|rate|examples|cards|answer|undo_transfer|undo|finish|skip|reset",
             "type": "string"
           },
           "kind": {

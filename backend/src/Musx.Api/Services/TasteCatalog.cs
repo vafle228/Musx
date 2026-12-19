@@ -79,8 +79,9 @@ public sealed class TasteCatalog
         var sessionId = connections.Find(owner)?.Id;
         var shown = draft.Examples.Select(item => Candidate(item.Track))
             .Concat(draft.Answers.Select(item => Candidate(item.Track))).ToArray();
-        var declined = draft.Answers.Where(item => item.Answer == "less_similar")
-            .Select(item => WaveCandidate.NormalizeArtist(item.Track.Artist)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rejected = draft.Answers.Where(item => item.Answer == "less_similar")
+            .Select(item => Candidate(item.Track)).ToArray();
+        var declined = rejected.Select(track => track.ArtistKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var count = draft.Answers.Length;
         var unknown = count >= 2 && draft.Answers.TakeLast(2).All(item => item.Answer == "unknown");
         var discover = !unknown && (count + 1) % DiscoveryInterval == 0;
@@ -88,7 +89,8 @@ public sealed class TasteCatalog
 
         foreach (var (slot, seed) in seeds.DistinctBy(item => item.Seed.TrackId).Take(PoolLimit))
         {
-            var pool = await LoadAsync(owner, sessionId, slot, seed, cancellationToken);
+            var station = new WaveSeed(seed, rejected.Any(Candidate(seed).SameRecording));
+            var pool = await LoadAsync(owner, sessionId, slot, station, cancellationToken);
             var card = Pick(pool, shown, declined, seed, discover);
             if (card is not null)
                 return cache.Set(ExampleKey(userId, sessionId, card.TrackId), card, CacheLifetime);
@@ -115,16 +117,16 @@ public sealed class TasteCatalog
     }
 
     private async Task<Track[]> LoadAsync(
-        PlaybackOwner owner, Guid? sessionId, int slot, Track seed, CancellationToken cancellationToken)
+        PlaybackOwner owner, Guid? sessionId, int slot, WaveSeed seed, CancellationToken cancellationToken)
     {
         // До трёх выдач на аккаунт. При смене примера или подключения Яндекса устаревшую выдачу не используем.
         var key = (typeof(TasteCatalog), owner, slot % PoolLimit);
         var cached = cache.Get<(Guid? SessionId, string SeedId, Track[] Pool)>(key);
-        if (cached.SessionId == sessionId && cached.SeedId == seed.TrackId)
+        if (cached.SessionId == sessionId && cached.SeedId == seed.Key)
             return cached.Pool;
 
         var pool = await catalog.DiscoverMetadataAsync(owner, null, seed, cancellationToken);
-        cache.Set(key, (sessionId, seed.TrackId, pool), pool.Length == 0 ? RetryDelay : CacheLifetime);
+        cache.Set(key, (sessionId, seed.Key, pool), pool.Length == 0 ? RetryDelay : CacheLifetime);
 
         return pool;
     }

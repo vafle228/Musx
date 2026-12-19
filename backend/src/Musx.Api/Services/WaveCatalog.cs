@@ -155,7 +155,7 @@ public sealed class WaveCatalog
         return tracks.ToArray();
     }
 
-    internal async Task<Track[]> DiscoverInBackgroundAsync(PlaybackOwner owner, string? moodId, Track seed)
+    internal async Task<Track[]> DiscoverInBackgroundAsync(PlaybackOwner owner, string? moodId, WaveSeed seed)
     {
         try
         {
@@ -173,7 +173,7 @@ public sealed class WaveCatalog
     }
 
     internal async Task<Track[]> DiscoverAsync(
-        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
+        PlaybackOwner owner, string? moodId, WaveSeed seed, CancellationToken cancellationToken)
     {
         var tracks = await DiscoverMetadataAsync(owner, moodId, seed, cancellationToken);
         Remember(owner, tracks);
@@ -182,7 +182,7 @@ public sealed class WaveCatalog
     }
 
     internal async Task<Track[][]> DiscoverDirectionsAsync(
-        PlaybackOwner owner, Track[] seeds, CancellationToken cancellationToken)
+        PlaybackOwner owner, WaveSeed[] seeds, CancellationToken cancellationToken)
     {
         // Все направления делят таймаут одного радио. При опоздании оставляем готовые выдачи.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -205,7 +205,7 @@ public sealed class WaveCatalog
     }
 
     internal async Task<Track[]> DiscoverMetadataAsync(
-        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
+        PlaybackOwner owner, string? moodId, WaveSeed seed, CancellationToken cancellationToken)
     {
         if (moodId is not null && !Moods.ContainsKey(moodId))
             throw new ApiException(ApiErrors.InvalidRequest);
@@ -218,8 +218,8 @@ public sealed class WaveCatalog
         timeout.CancelAfter(DiscoveryTimeout);
         try
         {
-            var seedId = moodId is null ? seed?.TrackId : null;
-            var query = moodId is not null ? Moods[moodId] : seed?.Artist ?? "";
+            var seedId = moodId is null ? seed.RadioId : null;
+            var query = moodId is not null ? Moods[moodId] : seed.Artist;
             var results = await SearchAsync(owner, query, RadioLimit, null, seedId, timeout.Token);
 
             return results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix).ToArray();

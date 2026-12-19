@@ -40,6 +40,75 @@ public sealed class WaveTasteTests : AccountFixture
     }
 
     [Test]
+    public async Task StartWave_SearchesByArtist_WhenTheRepresentativeSongIsDeclined()
+    {
+        var song = Seed(1) with { Artist = "Artist 1 - Topic" };
+        var copy = Seed(2) with { Title = song.Title, Artist = "Artist 1" };
+        await SaveAsync(new TasteSelection("examples", [new("artist", song)], null, [new(copy, "less_similar")]));
+
+        var queue = await PlayAsync(new PrepareRequest(new Target("wave")), 0);
+
+        radio.Seeds.Should().BeEmpty();
+        radio.Queries.Should().Equal("Artist 1");
+        queue.Current!.Track.TrackId.Should().Be("byartist001");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PlayEntry_SearchesByArtist_WhenTheNextDirectionHasADeclinedSong(bool preload)
+    {
+        await SaveAsync(new TasteSelection("examples",
+            [new("track", Seed(1)), new("track", Seed(2)), new("track", Seed(3)), new("artist", Seed(4))],
+            null, [new(Seed(4), "less_similar")]));
+        var queue = await PlayAsync(new PrepareRequest(new Target("wave")), 0);
+        var next = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+
+        await PlayAsync(new PrepareRequest(next, Preload: preload), queue.Revision);
+
+        radio.Seeds.Should().NotContain(Seed(4).TrackId);
+        radio.Queries.Should().Equal(Seed(4).Artist);
+    }
+
+    [Test]
+    public async Task PlayEntry_ReplacesTheArtistRadio_WhenItsSongIsDeclinedDuringPlayback()
+    {
+        var song = Seed(1);
+        await SaveAsync(new TasteSelection("examples", [new("artist", song)], null, []));
+        var queue = await PlayAsync(new PrepareRequest(new Target("wave")), 0);
+        var next = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+
+        await DeclineAsync(song.TrackId);
+        var continued = await PlayAsync(new PrepareRequest(next, Preload: true), queue.Revision);
+
+        radio.Seeds.Should().Equal(song.TrackId);
+        radio.Queries.Should().Equal(song.Artist);
+        continued.Upcoming[..^1].Should().BeEquivalentTo(queue.Upcoming[1..], options => options.WithStrictOrdering());
+        continued.Upcoming[^1].Track.TrackId.Should().Be("byartist001");
+    }
+
+    [Test]
+    public async Task Cards_RefreshesCachedRadioByArtist_WhenTheRepresentativeSongIsDeclined()
+    {
+        var song = Seed(1);
+        await SaveAsync(new TasteSelection("examples", [new("artist", song)], null, []));
+        using var first = await Client.PutAsJsonAsync("/taste", new { revision = 1, action = "cards" });
+        first.EnsureSuccessStatusCode();
+        using var back = await Client.PutAsJsonAsync("/taste", new { revision = 2, action = "examples" });
+        back.EnsureSuccessStatusCode();
+        using var declined = await Client.PutAsJsonAsync("/taste",
+            new { revision = 3, action = "rate", kind = "track", trackId = song.TrackId, answer = "less_similar" });
+        declined.EnsureSuccessStatusCode();
+
+        using var cards = await Client.PutAsJsonAsync("/taste", new { revision = 4, action = "cards" });
+        cards.EnsureSuccessStatusCode();
+        var state = await cards.Content.ReadFromJsonAsync<TasteState>();
+
+        radio.Seeds.Should().Equal(song.TrackId);
+        radio.Queries.Should().Equal(song.Artist);
+        state!.Draft!.Current!.TrackId.Should().Be("byartist001");
+    }
+
+    [Test]
     public async Task StartWave_IncreasesTheListenedDirection_WhenOneArtistHasRepeatedPlays()
     {
         await SaveAsync(new TasteSelection("examples", [new("artist", Seed(1)), new("track", Seed(2))],
@@ -153,6 +222,7 @@ public sealed class WaveTasteTests : AccountFixture
     private async Task SaveAsync(TasteSelection taste, Track? listened = null)
     {
         radio.Seeds.Clear();
+        radio.Queries.Clear();
         var account = await RegisterAsync();
         await using var host = CreateApplication();
         using var scope = host.Services.CreateScope();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Artwork, Button, Icon, IconButton, SearchField } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import suave from '@musx/design/assets/suave.webp'
@@ -127,15 +127,27 @@ function Examples({ taste, close, done }: StepProps) {
     } else close()
   }
 
-  async function rate(item: Rated, answer: Answer, undo = false) {
+  function openSearch() {
+    if (initial || searching) return
+    scroll.current = list.current?.scrollTop ?? 0
+    setSearching(true)
+  }
+
+  async function rate(item: Rated, answer: Answer) {
     if (saving || !data) return
     if (item.kind === 'track' && preview.fragment?.song.trackId === item.track.trackId &&
       (item.rating || answer === 'less_similar')) preview.stop()
     const ok = await change({ action: 'rate', kind: item.kind, trackId: item.track.trackId, answer })
     if (!ok) return
     const from = item.rating
-    setTransfer(!undo && from && answer !== 'unknown' && from !== answer
+    setTransfer(from && answer !== 'unknown' && from !== answer
       ? { item, from, revision: data.revision + 1 } : undefined)
+  }
+
+  function undoTransfer() {
+    if (!moved || saving) return
+    if (previewId === moved.item.track.trackId) preview.stop()
+    void change({ action: 'undo_transfer' }, moved.revision)
   }
 
   function rows(group: Rated[], simple = false) {
@@ -163,12 +175,8 @@ function Examples({ taste, close, done }: StepProps) {
       <div className="taste-search">
         {searching && <IconButton icon="left" label="К спискам" onClick={back} />}
         <SearchField label="Найти трек или исполнителя" placeholder="Найти трек или исполнителя"
-          value={query} maxLength={2048} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')}
-          onFocus={() => {
-            if (initial || searching) return
-            scroll.current = list.current?.scrollTop ?? 0
-            setSearching(true)
-          }} />
+          value={query} maxLength={2048} onFocus={openSearch} onClear={() => setQuery('')}
+          onChange={event => { openSearch(); setQuery(event.target.value) }} />
       </div>
     </header>
     {!catalog && <div role="tablist" aria-label="Оценки" className="taste-tabs" onKeyDown={event => {
@@ -209,7 +217,7 @@ function Examples({ taste, close, done }: StepProps) {
       {(taste.error || preview.error) && <p role="alert">{taste.error || preview.error}</p>}
       {moved ? <div className="taste-moved" role="status">
         <span>{moved.item.track.title} в «{moved.from === 'like' ? 'Не моё' : 'Подходит'}»</span>
-        <button type="button" disabled={saving} onClick={() => rate(moved.item, moved.from, true)}>Вернуть</button>
+        <button type="button" disabled={saving} onClick={undoTransfer}>Вернуть</button>
       </div> : refine}
       <div className="taste-confirm">
         {initial && count > 0 ? <Button variant="secondary" onClick={() => {
@@ -296,11 +304,12 @@ export function TasteEditor({ taste, close }: { taste: Taste; close: () => void 
   const { go, player: { preview } } = useMusic()
   const editor = useRef<HTMLElement>(null)
   const Step = taste.selection?.step === 'cards' ? Cards : Examples
+  const stopPreview = useEffectEvent(() => preview.stop())
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
     editor.current?.focus({ preventScroll: true })
     preview.auto.current = false
-    return () => preview.stop()
+    return () => stopPreview()
   }, [Step])
 
   async function done() {

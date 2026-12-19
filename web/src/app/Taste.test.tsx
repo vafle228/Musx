@@ -170,6 +170,24 @@ test('двойное нажатие даёт один ответ, его мож�
   expect(JSON.parse(String(api.mock.calls[3][1]?.body))).toEqual({ action: 'undo', revision: 4 })
 })
 
+test('после Escape повторный ввод возвращает к поиску без потери фокуса', async () => {
+  const confirmed = { ...empty, status: 'completed', confirmed: draft }
+  api.mockImplementation(async () => Response.json(confirmed))
+  await act(async () => { render(<App />) })
+  await click('Профиль')
+  await click('Изменить выбор')
+  const search = screen.getByRole('searchbox')
+  await act(async () => { search.focus() })
+  fireEvent.change(search, { target: { value: 'Mira' } })
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(screen.getByRole('tab', { name: 'Подходит 1' })).toBeTruthy()
+
+  fireEvent.change(search, { target: { value: 'Signal' } })
+  expect(document.activeElement).toBe(search)
+  expect(screen.getByText('Твои оценки')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'К спискам' })).toBeTruthy()
+})
+
 test('редактор объединяет ответы и примеры, перенос и возврат затрагивают только выбранный трек', async () => {
   const other = { ...track, trackId: 'second', title: 'Low Tide' }
   const selection = { ...draft, answers: [{ track: other, answer: 'like' }] }
@@ -193,6 +211,6 @@ test('редактор объединяет ответы и примеры, пе
   const writes = api.mock.calls.filter(([, init]) => init?.method === 'PUT')
   expect(writes.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
     { revision: 0, action: 'rate', kind: 'track', trackId: 'second', answer: 'less_similar' },
-    { revision: 1, action: 'rate', kind: 'track', trackId: 'second', answer: 'like' },
+    { revision: 1, action: 'undo_transfer' },
   ])
 })
