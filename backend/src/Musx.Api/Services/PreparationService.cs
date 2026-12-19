@@ -54,10 +54,59 @@ public sealed class PreparationService
         PrepareRequest request,
         CancellationToken cancellationToken)
     {
+        var item = await RunAsync(token => PreparePlaybackAsync(owner, baseUrl, request, token),
+            cancellationToken, request.Preload);
+        store.Save(item);
+
+        return item.Preparation;
+    }
+
+    internal async Task<MediaTicket> PreparePreviewAsync(
+        PlaybackOwner owner, string baseUrl, string trackId, CancellationToken cancellationToken)
+    {
+        var connection = TrackFactory.IsYandex(trackId) ? connections.Require(owner) : null;
+        var prepared = await RunAsync(token => PrepareTrackAsync(trackId, connection, token), cancellationToken);
+        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+        store.Save(ticket);
+
+        return ticket;
+    }
+
+    private async Task<Reservation> PreparePlaybackAsync(
+        PlaybackOwner owner, string baseUrl, PrepareRequest request, CancellationToken cancellationToken)
+    {
+        var session = store.GetSession(owner);
+        var yandex = connections.Find(owner);
+        Entry selected;
+        PreparedAudio prepared;
+        PreloadedEntry? preload = null;
+        PlaybackSession? next = null;
+        if (request.Preload)
+        {
+            selected = await wave.SelectPreloadAsync(owner, session, request, cancellationToken);
+            prepared = await PrepareTrackAsync(selected.Track.TrackId, yandex, cancellationToken);
+            preload = new PreloadedEntry(selected.EntryId, request.LikedTrackIds);
+        }
+        else
+        {
+            var plan = await wave.PlanAsync(owner, session, request, cancellationToken);
+            (next, prepared) = await PrepareSelectionAsync(plan, request.Target, yandex, cancellationToken);
+            selected = next.Queue.Current!;
+        }
+
+        var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
+        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+
+        return PreparationFactory.Create(ticket, selected) with { Next = next, Preload = preload };
+    }
+
+    private async Task<T> RunAsync<T>(
+        Func<CancellationToken, Task<T>> prepare, CancellationToken cancellationToken, bool preload = false)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         // Фон занимает не больше трёх общих мест. Последнее оставляем для явного выбора слушателя.
-        using var background = request.Preload ? preloadLimiter.AttemptAcquire() : null;
+        using var background = preload ? preloadLimiter.AttemptAcquire() : null;
         if (background is { IsAcquired: false })
             throw new ApiException(ApiErrors.Busy);
 
@@ -65,47 +114,14 @@ public sealed class PreparationService
         if (!lease.IsAcquired)
             throw new ApiException(ApiErrors.Busy);
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(PreparationTimeout);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(PreparationTimeout);
-
-            var session = store.GetSession(owner);
-            var yandex = connections.Find(owner);
-            Entry selected;
-            PreparedAudio prepared;
-            PreloadedEntry? preload = null;
-            PlaybackSession? next = null;
-            if (request.Preload)
-            {
-                selected = wave.SelectPreload(owner, session, request);
-                prepared = await PrepareTrackAsync(selected.Track.TrackId, yandex, timeout.Token);
-                preload = new PreloadedEntry(selected.EntryId, request.LikedTrackIds);
-            }
-            else
-            {
-                var plan = await wave.PlanAsync(owner, session, request, timeout.Token);
-                (next, prepared) = await PrepareSelectionAsync(plan, request.Target, yandex, timeout.Token);
-                selected = next.Queue.Current!;
-            }
-
+            var result = await prepare(timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
 
-            var now = clock.GetUtcNow();
-            if (prepared.Audio.ExpiresAt <= now)
-                throw new YouTubeException(YouTubeErrorCode.InvalidLink);
-
-            var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
-            var item = PreparationFactory.Create(owner, baseUrl, selected, prepared, now) with
-            {
-                Next = next,
-                Preload = preload,
-                ConnectionId = connection?.Id,
-                Disconnected = connection?.Disconnected ?? default
-            };
-            store.Save(item);
-
-            return item.Preparation;
+            return result;
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {

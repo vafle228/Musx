@@ -1,19 +1,16 @@
 using Musx.Api.Models.Responses;
-using Musx.Core.Playback;
-using Musx.Infrastructure.Providers.Models;
 
 namespace Musx.Api.Models;
 
-internal sealed record Reservation(
-    PlaybackOwner Owner,
-    string Ticket,
-    Preparation Preparation,
-    PreparationState State,
-    PreparedAudio Audio,
-    PlaybackSession? Next = null,
-    PreloadedEntry? Preload = null,
-    Guid? ConnectionId = null,
-    CancellationToken Disconnected = default)
+internal sealed record Reservation : MediaTicket
 {
+    public Reservation(MediaTicket ticket, Preparation preparation) : base(ticket)
+    {
+        Preparation = preparation;
+    }
+
+    public Preparation Preparation { get; }
+    public PlaybackSession? Next { get; init; }
+    public PreloadedEntry? Preload { get; init; }
     public TaskCompletionSource<bool> Activation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

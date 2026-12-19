@@ -114,9 +114,9 @@ public sealed class PrefixCache
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(remaining < ReadTimeout ? remaining : ReadTimeout);
 
-        var bytes = new byte[Math.Min(PrefixBytes, reservation.Audio.SizeBytes)];
+        var bytes = new byte[Math.Min(PrefixBytes, reservation.Prepared.SizeBytes)];
         using var destination = new MemoryStream(bytes);
-        var read = client.CopyToAsync(reservation.Audio, 0, bytes.Length - 1, destination, timeout.Token);
+        var read = client.CopyToAsync(reservation.Prepared, 0, bytes.Length - 1, destination, timeout.Token);
         if (await Task.WhenAny(read, reservation.Activation.Task) != read)
             await timeout.CancelAsync();
 

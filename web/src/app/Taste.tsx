@@ -1,26 +1,14 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Artwork, Button, Icon, IconButton, SearchField } from '@musx/design'
 import firstCover from '@musx/design/assets/first-track.webp'
 import suave from '@musx/design/assets/suave.webp'
-import { trackSong, type TrackData } from './catalog'
+import { trackSong } from './catalog'
 import { useMusic } from './music'
 import { PlayerCover } from './Playback'
+import { PreviewButton, TasteRow } from './TasteRow'
+import { artistName, searchTaste, tasteLists, type Rated, type Rating } from './tasteLists'
 import { useTasteSearch, type Answer, type Example, type Taste } from './useTaste'
 import './taste.css'
-
-function artistName(track: TrackData) {
-  return track.artist.trim().replace(/ - Topic$/i, '')
-}
-
-function exampleName({ kind, track }: Example) {
-  return kind === 'artist' ? artistName(track) : track.title
-}
-
-function sameExample(a: Example, b: Example) {
-  return a.kind === b.kind && (a.kind === 'artist'
-    ? artistName(a.track).toLowerCase() === artistName(b.track).toLowerCase()
-    : a.track.trackId === b.track.trackId)
-}
 
 function Covers({ examples = [] }: { examples?: Example[] }) {
   return <span className="taste-covers">
@@ -38,7 +26,7 @@ export function TasteInvitation({ taste }: { taste: Taste }) {
     <div>
       <button type="button" aria-label="Настроить волну" disabled={taste.saving} onClick={() => go('taste')}>
         <Covers />
-        <span>Настроить волну<small>Выбери любимые треки<span> или исполнителей</span></small></span>
+        <span>Настроить волну<small>Выбери треки<span> или исполнителей</span></small></span>
       </button>
       <IconButton icon="close" label="Пропустить настройку волны" disabled={taste.saving}
         onClick={() => taste.change({ action: 'skip' })} />
@@ -53,13 +41,15 @@ export function TasteProfile({ taste }: { taste: Taste }) {
   const resetRevision = useRef<number>(undefined)
   const { data, selection, saving, error, change } = taste
   const title = data?.draft ? 'Продолжить настройку' : data?.confirmed ? 'Изменить выбор' : 'Настроить волну'
-  const description = data?.draft ? 'Есть черновик' : selection?.examples.map(exampleName).join(' · ')
+  const { positive, negative } = tasteLists(selection)
+  const description = data?.draft ? 'Есть черновик' : selection &&
+    ('Подходит ' + positive.length + ' · Не моё ' + negative.length)
   return <section className="taste-profile" aria-label="Музыкальный вкус">
     <div>
-      <Covers examples={selection?.examples} />
+      <Covers examples={positive} />
       <div>
         <h2>Музыкальный вкус</h2>
-        <small>{description || 'Выбери любимые треки или исполнителей'}</small>
+        <small>{description || 'Выбери треки или исполнителей'}</small>
       </div>
       {data && <Button variant="quiet" disabled={saving} onClick={() => go('taste')}>{title}</Button>}
       {selection && <Button variant="quiet" className="taste-reset" disabled={saving} onClick={() => {
@@ -84,119 +74,215 @@ export function TasteProfile({ taste }: { taste: Taste }) {
   </section>
 }
 
-function artistMatches(items: TrackData[], term: string) {
-  const artists = new Map<string, TrackData[]>()
-  for (const track of items) {
-    const name = artistName(track).toLowerCase()
-    if (!name.includes(term.toLowerCase())) continue
-    const group = artists.get(name) ?? []
-    group.push(track)
-    artists.set(name, group)
-  }
-  return [...artists.values()].slice(0, 3)
-}
-
-function ExampleButton({ item, taste, grid, detail }: {
-  item: Example; taste: Taste; grid?: boolean; detail?: string
-}) {
-  const examples = taste.selection?.examples ?? []
-  const selected = examples.find(example => sameExample(example, item))
-  const blocked = taste.saving || (!selected && examples.length >= 2)
-  const name = exampleName(item)
-  const label = item.kind === 'artist' ? 'Исполнитель ' + name : name + ' · ' + artistName(item.track)
-  return <button type="button" aria-pressed={!!selected} aria-disabled={blocked} aria-label={label} title={label}
-    className={grid ? 'taste-tile' : 'taste-row'} data-kind={item.kind} onClick={() => {
-      if (!blocked) void taste.change({ action: 'toggle', kind: item.kind, trackId: (selected ?? item).track.trackId })
-    }}>
-    <Artwork src={trackSong(item.track).cover} />
-    <span>{name}{!grid && <small>{detail || artistName(item.track)}</small>}</span>
-    <span className="taste-mark"><Icon name={selected ? 'check' : 'close'} /></span>
-  </button>
-}
 
 type StepProps = { taste: Taste; close: () => void; done: () => void }
+type Transfer = { item: Rated; from: Rating; revision: number }
 
 function Examples({ taste, close, done }: StepProps) {
-  const { data, saving, change } = taste
-  const examples = taste.selection?.examples ?? []
-  const { query, setQuery, term, items, error, retry } = useTasteSearch()
-  const artists = term && items ? artistMatches(items, term) : []
-  const search = useRef<HTMLDivElement>(null)
-  const focusSearch = () => search.current?.querySelector('input')?.focus()
-  return <>
-    <div className="taste-heading" ref={search}>
-      <h1>Настроить волну</h1>
-      <IconButton icon="close" label="Закрыть настройку" onClick={close} />
-      <p>Выбери 1–2 трека или исполнителя</p>
-      <SearchField label="Найти трек или исполнителя" placeholder="Найти трек или исполнителя" value={query} maxLength={2048}
-        onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')}
-        onKeyDown={event => {
-          if (event.key === 'Escape' && query) {
-            event.stopPropagation()
-            setQuery('')
-          }
-        }} />
-    </div>
-    {error ? <div className="taste-empty">
-      <p role="alert">{error}</p><Button variant="secondary" onClick={retry}>Повторить</Button>
-    </div> : !items ? <p role="status">{term ? 'Ищем…' : 'Загружаем обложки…'}</p> :
-      !items.length ? <div className="taste-empty">
-        <h2>Ничего не нашлось</h2>
-        <p>Попробуй другое название</p>
-        {term && <Button variant="secondary" onClick={() => { setQuery(''); focusSearch() }}>К обложкам</Button>}
-      </div> : !term ? <div className="taste-grid">
-        {items.map(track => <ExampleButton key={track.trackId} item={{ kind: 'track', track }} taste={taste} grid />)}
-        <button type="button" className="taste-find" onClick={focusSearch}><Icon name="search" size={28} />Найти своё</button>
-      </div> : <div className="taste-results">
-        {artists.length > 0 && <h2>{artists.length === 1 ? 'Исполнитель' : 'Исполнители'}</h2>}
-        {artists.map(group => <ExampleButton key={artistName(group[0])} taste={taste} item={{ kind: 'artist', track: group[0] }}
-          detail={group.slice(0, 2).map(t => t.title).join(', ')} />)}
-        <h2>Треки</h2>
-        {items.map(track => <ExampleButton key={track.trackId} taste={taste} item={{ kind: 'track', track }} />)}
+  const { player: { preview } } = useMusic()
+  const { data, selection, change, saving } = taste
+  const [reviewing, setReviewing] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [negative, setNegative] = useState(false)
+  const [transfer, setTransfer] = useState<Transfer>()
+  const initial = !data?.confirmed && !reviewing
+  const lists = useMemo(() => tasteLists(selection), [selection])
+  const { query, setQuery, term, items, error, retry } = useTasteSearch(initial || searching)
+  const results = useMemo(() => searchTaste(lists.all, items ?? [], term, initial), [lists, items, term, initial])
+  const list = useRef<HTMLDivElement>(null)
+  const scroll = useRef(0)
+  const restore = useRef(false)
+  const catalog = initial || searching
+  const selected = negative ? lists.negative : lists.positive
+  const moved = transfer?.revision === data?.revision ? transfer : undefined
+  const dirty = !!data?.draft
+  const count = lists.all.length
+  const previewId = preview.fragment?.song.trackId
+  useEffect(() => {
+    if (!previewId) return
+    const isPlaying = (item: Rated) => item.kind === 'track' && item.track.trackId === previewId
+    if (catalog ? !results.rated.some(isPlaying) && !results.fresh.some(isPlaying) : !selected.some(isPlaying))
+      preview.stop()
+  }, [previewId, results, selected, catalog])
+
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = restore.current ? scroll.current : 0
+    restore.current = false
+    preview.stop()
+  }, [searching, negative, term, initial])
+  useEffect(() => {
+    if (!moved) return
+    const timer = setTimeout(() => setTransfer(undefined), 6000)
+    return () => clearTimeout(timer)
+  }, [moved])
+
+  function back() {
+    if (searching) {
+      setSearching(false)
+      setQuery('')
+      restore.current = true
+    } else if (reviewing) {
+      setReviewing(false)
+      setQuery('')
+    } else close()
+  }
+
+  function openSearch() {
+    if (initial || searching) return
+    scroll.current = list.current?.scrollTop ?? 0
+    setSearching(true)
+  }
+
+  async function rate(item: Rated, answer: Answer) {
+    if (saving || !data) return
+    if (item.kind === 'track' && preview.fragment?.song.trackId === item.track.trackId &&
+      (item.rating || answer === 'less_similar')) preview.stop()
+    const ok = await change({ action: 'rate', kind: item.kind, trackId: item.track.trackId, answer })
+    if (!ok) return
+    const from = item.rating
+    setTransfer(from && answer !== 'unknown' && from !== answer
+      ? { item, from, revision: data.revision + 1 } : undefined)
+  }
+
+  function undoTransfer() {
+    if (!moved || saving) return
+    if (previewId === moved.item.track.trackId) preview.stop()
+    void change({ action: 'undo_transfer' }, moved.revision)
+  }
+
+  function rows(group: Rated[], simple = false) {
+    return group.map(item => <TasteRow key={item.kind + item.track.trackId} item={item}
+      initial={simple} saving={saving} rate={rate} />)
+  }
+
+  const refine = <button className="taste-refine" type="button" disabled={saving}
+    onClick={() => { preview.stop(); void change({ action: 'cards' }) }}>
+    {!initial && <Covers examples={lists.positive} />}Уточнить вкус<Icon name="right" />
+  </button>
+
+  return <div className="taste-lists" onKeyDown={e => {
+    if (e.key !== 'Escape' || (e.target as HTMLElement).closest('dialog')) return
+    e.stopPropagation()
+    if (initial && query) setQuery('')
+    else back()
+  }}>
+    <header className="taste-heading">
+      {!searching && <>
+        {reviewing && <IconButton icon="left" label="К выбору треков" onClick={back} />}
+        <h1>{initial ? 'Настроить волну' : 'Музыкальный вкус'}</h1>
+        <IconButton icon="close" label="Закрыть настройку" onClick={close} />
+      </>}
+      <div className="taste-search">
+        {searching && <IconButton icon="left" label="К спискам" onClick={back} />}
+        <SearchField label="Найти трек или исполнителя" placeholder="Найти трек или исполнителя"
+          value={query} maxLength={2048} onFocus={openSearch} onClear={() => setQuery('')}
+          onChange={event => { openSearch(); setQuery(event.target.value) }} />
+      </div>
+    </header>
+    {!catalog && <div role="tablist" aria-label="Оценки" className="taste-tabs" onKeyDown={event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      event.preventDefault()
+      const next = event.key === 'End' || (event.key !== 'Home' && !negative)
+      setNegative(next)
+      event.currentTarget.querySelectorAll('button')[Number(next)].focus()
+    }}>
+      {['Подходит', 'Не моё'].map((label, index) => <button key={label} type="button" role="tab"
+        aria-selected={!!index === negative} aria-controls="taste-panel" tabIndex={!!index === negative ? 0 : -1}
+        onClick={() => setNegative(!!index)}>{label} <span>{index ? lists.negative.length : lists.positive.length}</span>
+      </button>)}
+    </div>}
+    <div className="taste-results" ref={list} id="taste-panel" role={catalog ? undefined : 'tabpanel'}
+      aria-label={catalog ? undefined : negative ? 'Не моё' : 'Подходит'}>
+      {catalog ? <>
+        {!!results.rated.length && <><h2>Твои оценки</h2>{rows(results.rated)}</>}
+        {!!results.fresh.length && <>
+          {term && <h2>В каталоге</h2>}
+          {rows(results.fresh, initial && !term)}
+        </>}
+        {error ? <div className="taste-empty"><p role="alert">{error}</p>
+          <Button variant="secondary" onClick={retry}>Повторить</Button></div> :
+          !items ? <p role="status">{term ? 'Ищем…' : 'Загружаем обложки…'}</p> :
+          !results.fresh.length && !results.rated.length && <div className="taste-empty">
+            <h2>{term ? 'Ничего не нашлось' : 'Новых песен пока нет'}</h2>
+            <p>Попробуй другое название</p>
+            {term && <Button variant="secondary" onClick={() => setQuery('')}>К обложкам</Button>}
+          </div>}
+      </> : selected.length ? rows(selected) : <div className="taste-empty">
+        <h2>Список пока пуст</h2>
+        <p>{negative ? 'Отметь трек «Не моё», чтобы реже слышать похожую музыку.'
+          : 'Воспользуйся поиском или нажми «Уточнить вкус».'}</p>
       </div>}
+    </div>
     <footer className="taste-actions">
-      <span className="mx-visually-hidden" role="status">
-        Выбрано {examples.length} из 2. {examples.length === 2 && 'Чтобы заменить пример, сними один из выбранных.'}
-      </span>
-      {taste.error && <p role="alert">{taste.error}</p>}
-      {examples.length ? <>
-        <div>
-          {examples.map(item => <button type="button" key={item.kind + item.track.trackId}
-            title={'Убрать ' + exampleName(item)} aria-label={'Убрать ' + exampleName(item)} disabled={saving}
-            onClick={() => change({ action: 'toggle', kind: item.kind, trackId: item.track.trackId })}>
-            {exampleName(item)}
-          </button>)}
-        </div>
-        <Button variant="secondary" disabled={saving} onClick={done}>Готово</Button>
-        <Button disabled={saving} onClick={() => change({ action: 'cards' })}>Уточнить вкус <span aria-hidden="true">→</span></Button>
-      </> : <Button variant="quiet" disabled={saving} onClick={done}>{data?.confirmed ? 'Отменить изменения' : 'Пропустить'}</Button>}
+      {(taste.error || preview.error) && <p role="alert">{taste.error || preview.error}</p>}
+      {moved ? <div className="taste-moved" role="status">
+        <span>{moved.item.track.title} в «{moved.from === 'like' ? 'Не моё' : 'Подходит'}»</span>
+        <button type="button" disabled={saving} onClick={undoTransfer}>Вернуть</button>
+      </div> : refine}
+      <div className="taste-confirm">
+        {initial && count > 0 ? <Button variant="secondary" onClick={() => {
+          setQuery(''); setNegative(!lists.positive.length); setReviewing(true)
+        }}>Выбрано {count}</Button> :
+          !initial && <Button variant="quiet" disabled={saving}
+            onClick={async () => { if (!dirty || await change({ action: 'skip' })) close() }}>Отменить правки</Button>}
+        {initial && !dirty && !count
+          ? <Button variant="quiet" disabled={saving} onClick={async () => {
+            if (await change({ action: 'skip' })) close()
+          }}>Пропустить</Button>
+          : <Button disabled={saving} onClick={done}>Сохранить</Button>}
+      </div>
     </footer>
-  </>
+  </div>
 }
 
 const reactions = [
   ['less_similar', 'less', 'Не моё'],
-  ['unknown', 'down', 'Не знаю'],
-  ['like', 'heart', 'Нравится'],
+  ['unknown', 'next', 'Пропустить'],
+  ['like', 'check', 'Подходит'],
 ] as const
 
 function Cards({ taste, close, done }: StepProps) {
   const { data, saving, change, error } = taste
   const track = data?.draft?.current
-  const back = () => change({ action: 'examples' })
-  const answer = (answer: Answer) => change({ action: 'answer', answer })
+  const { player: { preview } } = useMusic()
+  const advance = useRef(false)
+
+  useEffect(() => {
+    if (advance.current && track && preview.auto.current) void preview.start(track, true)
+    else if (advance.current || (preview.fragment && preview.fragment.song.trackId !== track?.trackId)) preview.stop()
+    advance.current = false
+  }, [track?.trackId, taste.conflict])
+
+  async function answer(answer: Answer) {
+    if (saving) return
+    advance.current = preview.auto.current
+    // При переходе к следующей карточке не включаем основную песню между фрагментами.
+    preview.stop(!advance.current)
+    if (!await change({ action: 'answer', answer })) {
+      advance.current = false
+      preview.stop()
+    }
+  }
+
+  function back() {
+    preview.stop()
+    void change({ action: 'examples' })
+  }
+
   return <>
     <div className="taste-toolbar">
-      <IconButton icon="down" label="К примерам" disabled={saving} onClick={back} />
-      <h1>Настроить волну</h1>
-      <Button className="taste-done" disabled={saving} onClick={done}>Готово</Button>
+      <IconButton icon="left" label="К примерам" disabled={saving} onClick={back} />
+      <h1>Уточнить вкус</h1>
+      <Button className="taste-done" disabled={saving} onClick={done}>Сохранить</Button>
       <IconButton icon="close" label="Закрыть настройку" onClick={close} />
     </div>
     {track ? <div className="taste-card">
-      <h2>Тебе нравится эта песня?</h2>
+      <h2>Хочешь больше такой музыки?</h2>
       <PlayerCover key={track.trackId} song={trackSong(track)} />
-      <strong aria-live="polite" title={track.title} data-long={track.title.length > 36 || undefined}>{track.title}</strong>
-      <div>
+      <strong aria-live="polite" title={track.title}>{track.title}</strong>
+      <small>{artistName(track)}</small>
+      <PreviewButton track={track} cards saving={saving} />
+      <div className="taste-reactions">
         {reactions.map(([value, icon, label]) => <button key={value} data-answer={value}
           type="button" aria-disabled={saving} onClick={() => answer(value)}>
           <span><Icon name={icon} size={28} /></span>{label}
@@ -204,29 +290,30 @@ function Cards({ taste, close, done }: StepProps) {
       </div>
     </div> : <div className="taste-empty">
       <h2>Новых песен пока нет</h2>
-      <p>Добавь другой пример или нажми «Готово»</p>
+      <p>Добавь другой пример или сохрани выбор</p>
       <Button variant="secondary" disabled={saving} onClick={back}>Изменить выбор</Button>
     </div>}
-    {error && <p role="alert">{error}</p>}
+    {(error || preview.error) && <p role="alert">{error || preview.error}</p>}
     {saving && <p role="status">Сохраняем…</p>}
-    {!!data?.draft?.answers.length && <Button variant="quiet" className="taste-undo" disabled={saving}
-      onClick={() => change({ action: 'undo' })}><Icon name="undo" />Отменить ответ</Button>}
+    {!!data?.draft?.undoCount && <Button variant="quiet" className="taste-undo" disabled={saving}
+      onClick={() => { preview.stop(); void change({ action: 'undo' }) }}><Icon name="undo" />Отменить ответ</Button>}
   </>
 }
 
 export function TasteEditor({ taste, close }: { taste: Taste; close: () => void }) {
-  const { go } = useMusic()
+  const { go, player: { preview } } = useMusic()
   const editor = useRef<HTMLElement>(null)
-  const { selection } = taste
-  const Step = selection?.step === 'cards' ? Cards : Examples
+  const Step = taste.selection?.step === 'cards' ? Cards : Examples
+  const stopPreview = useEffectEvent(() => preview.stop())
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
     editor.current?.focus({ preventScroll: true })
+    preview.auto.current = false
+    return () => stopPreview()
   }, [Step])
 
   async function done() {
-    const action = selection?.examples.length ? 'finish' : 'skip'
-    if (await taste.change({ action }) && editor.current) go('home')
+    if (await taste.change({ action: 'finish' }) && editor.current) go('home')
   }
 
   return <section className="content taste-editor" ref={editor} tabIndex={-1} aria-busy={taste.saving}>
@@ -234,6 +321,6 @@ export function TasteEditor({ taste, close }: { taste: Taste; close: () => void 
       <p role="alert">{taste.error}</p>
       <Button onClick={taste.retry}>Повторить</Button>
       <Button variant="quiet" onClick={close}>Закрыть</Button>
-    </div> : <Step taste={taste} close={close} done={done} />}
+    </div> : <Step taste={taste} close={() => { if (editor.current) close() }} done={done} />}
   </section>
 }

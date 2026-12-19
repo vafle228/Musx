@@ -9,7 +9,7 @@ public sealed class TasteChange
     [Range(0, long.MaxValue)]
     public required long Revision { get; init; }
 
-    [Required, RegularExpression("toggle|examples|cards|answer|undo|finish|skip|reset")]
+    [Required, RegularExpression("toggle|rate|examples|cards|answer|undo_transfer|undo|finish|skip|reset")]
     public required string Action { get; init; }
 
     [RegularExpression("track|artist")]

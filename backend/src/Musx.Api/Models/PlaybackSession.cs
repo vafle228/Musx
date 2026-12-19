@@ -14,6 +14,7 @@ internal sealed record PlaybackSession
     public Track[] Skipped { get; init; } = [];
     public Track[] Scrolled { get; init; } = [];
     public Track[] Pool { get; init; } = [];
+    public WaveRotation Rotation { get; init; } = new([]);
     public WaveDiscovery? Discovery { get; init; }
     public WaveFeedback[] GuestFeedback { get; init; } = [];
     public Track[] Omitted { get; init; } = [];

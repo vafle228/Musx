@@ -5,10 +5,11 @@ import type { Page } from './music'
 
 export type Example = { kind: 'track' | 'artist'; track: TrackData }
 export type Answer = 'like' | 'less_similar' | 'unknown'
-type Selection = {
+export type Selection = {
   step: 'examples' | 'cards'
   examples: Example[]
   current: TrackData | null
+  undoCount: number
   answers: { track: TrackData; answer: Answer }[]
 }
 type Preferences = {
@@ -19,9 +20,10 @@ type Preferences = {
 }
 
 type Change =
+  | { action: 'rate'; kind: Example['kind']; trackId: string; answer: Answer }
   | { action: 'toggle'; kind: Example['kind']; trackId: string }
   | { action: 'answer'; answer: Answer }
-  | { action: 'examples' | 'cards' | 'undo' | 'finish' | 'skip' | 'reset' }
+  | { action: 'examples' | 'cards' | 'undo' | 'undo_transfer' | 'finish' | 'skip' | 'reset' }
 
 export type Taste = ReturnType<typeof useTaste>
 
@@ -107,7 +109,7 @@ export function useTaste(token: string | undefined, page: Page) {
   return { data, selection, saving, error: message, conflict, change, retry: () => load() }
 }
 
-export function useTasteSearch() {
+export function useTasteSearch(enabled: boolean) {
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<TrackData[]>()
   const [error, setError] = useState('')
@@ -115,6 +117,7 @@ export function useTasteSearch() {
   const term = query.trim()
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     setItems(undefined)
     setError('')
@@ -132,7 +135,7 @@ export function useTasteSearch() {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [term, attempt])
+  }, [term, attempt, enabled])
 
   return { query, setQuery, term, items, error, retry: () => setAttempt(n => n + 1) }
 }

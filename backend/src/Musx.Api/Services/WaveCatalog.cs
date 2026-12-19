@@ -14,6 +14,7 @@ namespace Musx.Api.Services;
 public sealed class WaveCatalog
 {
     private const int RadioLimit = 30;
+    private const int ParallelRadios = 2;
     private static readonly TimeSpan DiscoveryTimeout = TimeSpan.FromSeconds(10);
 
     // Проверенные записи из «Слушать на YouTube» в порядке подборки и запас на случай сбоя радио.
@@ -154,7 +155,7 @@ public sealed class WaveCatalog
         return tracks.ToArray();
     }
 
-    internal async Task<Track[]> DiscoverInBackgroundAsync(PlaybackOwner owner, string? moodId, Track seed)
+    internal async Task<Track[]> DiscoverInBackgroundAsync(PlaybackOwner owner, string? moodId, WaveSeed seed)
     {
         try
         {
@@ -172,7 +173,7 @@ public sealed class WaveCatalog
     }
 
     internal async Task<Track[]> DiscoverAsync(
-        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
+        PlaybackOwner owner, string? moodId, WaveSeed seed, CancellationToken cancellationToken)
     {
         var tracks = await DiscoverMetadataAsync(owner, moodId, seed, cancellationToken);
         Remember(owner, tracks);
@@ -180,8 +181,31 @@ public sealed class WaveCatalog
         return tracks;
     }
 
+    internal async Task<Track[][]> DiscoverDirectionsAsync(
+        PlaybackOwner owner, WaveSeed[] seeds, CancellationToken cancellationToken)
+    {
+        // Все направления делят таймаут одного радио. При опоздании оставляем готовые выдачи.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(DiscoveryTimeout);
+        var pools = seeds.Select(_ => Array.Empty<Track>()).ToArray();
+        var options = new ParallelOptions { MaxDegreeOfParallelism = ParallelRadios, CancellationToken = timeout.Token };
+        try
+        {
+            await Parallel.ForEachAsync(seeds.Index(), options, async (item, token) =>
+            {
+                pools[item.Index] = await DiscoverAsync(owner, null, item.Item, token);
+            });
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return pools;
+        }
+
+        return pools;
+    }
+
     internal async Task<Track[]> DiscoverMetadataAsync(
-        PlaybackOwner owner, string? moodId, Track? seed, CancellationToken cancellationToken)
+        PlaybackOwner owner, string? moodId, WaveSeed seed, CancellationToken cancellationToken)
     {
         if (moodId is not null && !Moods.ContainsKey(moodId))
             throw new ApiException(ApiErrors.InvalidRequest);
@@ -194,8 +218,8 @@ public sealed class WaveCatalog
         timeout.CancelAfter(DiscoveryTimeout);
         try
         {
-            var seedId = moodId is null ? seed?.TrackId : null;
-            var query = moodId is not null ? Moods[moodId] : seed?.Artist ?? "";
+            var seedId = moodId is null ? seed.RadioId : null;
+            var query = moodId is not null ? Moods[moodId] : seed.Artist;
             var results = await SearchAsync(owner, query, RadioLimit, null, seedId, timeout.Token);
 
             return results.Where(item => item.Kind is TrackKinds.Music or TrackKinds.Mix).ToArray();

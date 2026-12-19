@@ -3,30 +3,41 @@ using Musx.Api.Models;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Providers.Models;
+using Musx.Infrastructure.Providers.YouTube.Exceptions;
 
 namespace Musx.Api.Factories;
 
 internal static class PreparationFactory
 {
-    public static Reservation Create(
+    public static MediaTicket CreateTicket(
         PlaybackOwner owner,
         string baseUrl,
-        Entry selected,
+        YandexSession? connection,
         PreparedAudio prepared,
         DateTimeOffset now)
     {
+        if (prepared.Audio.ExpiresAt <= now)
+            throw new YouTubeException(YouTubeErrorCode.InvalidLink);
+
         var id = Guid.NewGuid().ToString("N");
         var ticket = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var state = new PreparationState(now, prepared.Audio.ExpiresAt);
+        var url = $"{baseUrl}/media/{id}?ticket={ticket}";
 
-        var audio = prepared.Audio;
-        var state = new PreparationState(now, audio.ExpiresAt);
+        return new MediaTicket(owner, id, ticket, url, state, prepared, connection?.Id, connection?.Disconnected ?? default);
+    }
+
+    public static Reservation Create(MediaTicket ticket, Entry selected)
+    {
+        var audio = ticket.Prepared.Audio;
         var track = TrackFactory.Create(selected.Track.TrackId, audio);
         if (selected.Track.Kind != TrackKinds.Uncertain)
             track = track with { Kind = selected.Track.Kind };
 
-        var media = new Media($"{baseUrl}/media/{id}?ticket={ticket}", state.MediaExpiresAt, prepared.SizeBytes, audio.ContentType);
-        var preparation = new Preparation(id, track, selected.SourceId, selected.SelectionMode, state.ExpiresAt, media);
+        var media = new Media(ticket.Url, ticket.State.MediaExpiresAt, ticket.Prepared.SizeBytes, audio.ContentType);
+        var preparation = new Preparation(ticket.Id, track, selected.SourceId, selected.SelectionMode,
+            ticket.State.ExpiresAt, media);
 
-        return new Reservation(owner, ticket, preparation, state, prepared);
+        return new Reservation(ticket, preparation);
     }
 }

@@ -6,14 +6,16 @@ namespace Musx.Api.Models;
 // его результат сможет использовать следующее подтверждение в той же волне.
 internal sealed class WaveDiscovery
 {
-    private Lazy<Task<Track[]>>? radio;
+    public WaveSeed? Direction { get; init; }
 
-    public void Start(Func<Task<Track[]>> load)
+    private Lazy<(WaveSeed Seed, Task<Track[]> Pool)>? radio;
+
+    public void Start(WaveSeed seed, Func<Task<Track[]>> load)
     {
-        var candidate = new Lazy<Task<Track[]>>(load);
+        var candidate = new Lazy<(WaveSeed Seed, Task<Track[]> Pool)>(() => (seed, load()));
         var shared = Interlocked.CompareExchange(ref radio, candidate, null) ?? candidate;
         _ = shared.Value;
     }
 
-    public Task<Track[]>? Pending => Volatile.Read(ref radio)?.Value;
+    public (WaveSeed Seed, Task<Track[]> Pool)? Pending => Volatile.Read(ref radio)?.Value;
 }

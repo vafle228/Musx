@@ -1,6 +1,7 @@
 using System.Net.Mime;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Musx.Api.Extensions;
 using Musx.Api.Filters;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
@@ -48,7 +49,7 @@ public sealed class PreparationsController : ControllerBase
         [FromBody] PrepareRequest request,
         CancellationToken cancellationToken)
     {
-        var baseUrl = GetPublicBaseUrl();
+        var baseUrl = Request.GetPublicBaseUrl(settings);
         var preparation = await preparations.PrepareAsync(session.Owner, baseUrl, request, cancellationToken);
 
         return Created($"{baseUrl}/preparations/{preparation.PreparationId}", preparation);
@@ -65,15 +66,5 @@ public sealed class PreparationsController : ControllerBase
         await store.CancelAsync(session.Owner, preparationId, cancellationToken);
 
         return NoContent();
-    }
-
-    private string GetPublicBaseUrl()
-    {
-        if (!string.IsNullOrEmpty(settings.PublicBaseUrl))
-            return settings.PublicBaseUrl.TrimEnd('/');
-
-        var prefix = Request.Headers["X-Forwarded-Prefix"] == "/api" ? "/api" : "";
-
-        return $"{Request.Scheme}://{Request.Host}{Request.PathBase}{prefix}";
     }
 }

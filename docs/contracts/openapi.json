@@ -2604,7 +2604,7 @@
           "Taste"
         ],
         "summary": "Изменить настройку вкуса с проверкой версии",
-        "description": "toggle принимает kind и trackId примера, answer принимает ответ на текущую карточку. examples и cards меняют шаг, undo отменяет последний ответ. finish подтверждает выбор, skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.",
+        "description": "rate принимает kind, trackId и answer. like добавляет пример, less_similar доступно только для трека, unknown снимает оценку. toggle переключает пример по kind и trackId. examples и cards меняют шаг, answer оценивает или пропускает текущую карточку. undo отменяет ответ в текущей серии карточек, пока undoCount больше нуля. undo_transfer возвращает трек на прежнее место после последнего переноса между списками. finish подтверждает выбор, в том числе пустой, skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.",
         "operationId": "ChangeTaste",
         "requestBody": {
           "content": {
@@ -2736,6 +2736,88 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      }
+    },
+    "/taste/preview": {
+      "post": {
+        "tags": [
+          "Taste"
+        ],
+        "summary": "Подготовить превью трека при настройке вкуса",
+        "description": "Временная ссылка даёт доступ к аудио. Плеер начинает со startSeconds и играет durationSeconds, максимум 15 секунд. Подтвердить переход по этой ссылке нельзя.",
+        "operationId": "PreviewTasteTrack",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TastePreviewRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TastePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TastePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3924,7 +4006,7 @@
             "format": "int64"
           },
           "action": {
-            "pattern": "toggle|examples|cards|answer|undo|finish|skip|reset",
+            "pattern": "toggle|rate|examples|cards|answer|undo_transfer|undo|finish|skip|reset",
             "type": "string"
           },
           "kind": {
@@ -3964,6 +4046,47 @@
             "$ref": "#/components/schemas/Track"
           }
         }
+      },
+      "TastePreview": {
+        "required": [
+          "url",
+          "startSeconds",
+          "durationSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "startSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "durationSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "TastePreviewRequest": {
+        "required": [
+          "trackId"
+        ],
+        "type": "object",
+        "properties": {
+          "trackId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "TasteSearch": {
         "required": [
@@ -4011,6 +4134,15 @@
             "items": {
               "$ref": "#/components/schemas/TasteAnswer"
             }
+          },
+          "undoCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 0
           }
         }
       },

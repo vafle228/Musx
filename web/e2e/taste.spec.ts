@@ -11,7 +11,7 @@ const artist = { track: tracks[3], kind: 'artist' }
 const examples = { step: 'examples', examples: [example], current: null, answers: [] }
 const both = { ...examples, examples: [example, artist] }
 const cards = { ...both, step: 'cards', current: tracks[4] }
-const rated = { ...cards, answers: [{ track: tracks[4], answer: 'less_similar' }], current: tracks[5] }
+const rated = { ...cards, undoCount: 1, answers: [{ track: tracks[4], answer: 'less_similar' }], current: tracks[5] }
 
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
@@ -62,12 +62,12 @@ test('обложки, поиск исполнителя и карточки со
     { status: 'completed', confirmed: both },
   ], 'light')
   await button(page, 'Настроить волну').click()
-  const tiles = page.locator('.taste-tile')
+  const tiles = page.locator('.taste-pick')
   await expect(tiles).toHaveCount(9)
   await tiles.nth(1).press('Space')
   await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'true')
   await expect(tiles.nth(1)).toBeFocused()
-  await button(page, 'Найти своё').click()
+  await page.getByRole('searchbox').focus()
   const search = page.getByRole('searchbox')
   await expect(search).toBeFocused()
   await search.fill('Neeri')
@@ -78,19 +78,19 @@ test('обложки, поиск исполнителя и карточки со
   await button(page, 'Исполнитель Neri').click()
   await expect(button(page, 'Убрать Neri')).toBeVisible()
   await button(page, 'Очистить поиск').click()
-  await expect(tiles.nth(2)).toBeDisabled()
+  await expect(tiles.nth(2)).toBeEnabled()
   await button(page, 'Уточнить вкус').click()
   await expect(page.getByText('Apricot Sun')).toBeVisible()
   await button(page, 'Не моё').click()
   await expect(page.getByText('Low Tide')).toBeVisible()
   await button(page, 'Отменить ответ').click()
   await expect(page.getByText('Apricot Sun')).toBeVisible()
-  await button(page, 'Готово').click()
+  await button(page, 'Сохранить').click()
   await expect(button(page, 'Своя волна')).toBeVisible()
   await expect(button(page, 'Настроить волну')).toHaveCount(0)
   expect(changed).toEqual([
-    { revision: 0, action: 'toggle', kind: 'track', trackId: example.track.trackId },
-    { revision: 1, action: 'toggle', kind: 'artist', trackId: artist.track.trackId },
+    { revision: 0, action: 'rate', answer: 'like', kind: 'track', trackId: example.track.trackId },
+    { revision: 1, action: 'rate', answer: 'like', kind: 'artist', trackId: artist.track.trackId },
     { revision: 2, action: 'cards' }, { revision: 3, action: 'answer', answer: 'less_similar' },
     { revision: 4, action: 'undo' }, { revision: 5, action: 'finish' },
   ])
@@ -104,12 +104,13 @@ test('на телефоне можно снять пример из поиска
     { draft: { ...cards, examples: examples.examples } }, { status: 'skipped' },
   ], 'dark')
   await button(page, 'Настроить волну').click()
-  const tiles = page.locator('.taste-tile')
+  const tiles = page.locator('.taste-pick')
   await expect(tiles).toHaveCount(9)
-  expect((await tiles.first().boundingBox())!.width).toBeCloseTo(106, 0)
-  const mark = tiles.first().locator('.taste-mark')
-  const channels = await mark.evaluate(node => getComputedStyle(node).color.match(/\d+/g)!.map(Number))
-  expect(Math.min(...channels)).toBeGreaterThan(200)
+  const cover = page.locator('.taste-row img').first()
+  expect((await cover.boundingBox())!.width).toBeCloseTo(112, 0)
+  await cover.click()
+  expect(changed).toEqual([])
+  await expect(button(page, 'Послушать 15 с · Back to Blue')).toBeVisible()
   await tiles.nth(1).click()
   await page.getByRole('searchbox').fill('Neri')
   await button(page, 'Исполнитель Neri').click()
@@ -159,14 +160,159 @@ test('настройка во время прослушивания сохран
     if (request.method() !== 'GET' && !request.url().includes('/api/taste')) writes.push(request.url())
   })
   await button(page, 'Настроить волну').click()
-  await page.locator('.taste-tile').nth(1).click()
+  await page.locator('.taste-pick').nth(1).click()
   await button(page, 'Уточнить вкус').click()
-  await button(page, 'Нравится').click()
+  await button(page, 'Подходит').click()
   await expect(page.locator('.taste-card strong')).toHaveText('Low Tide')
-  await button(page, 'Готово').click()
+  await button(page, 'Сохранить').click()
   await expect(button(page, 'Своя волна')).toBeVisible()
   await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText(entries[0].track.title)
   await expect(button(page, 'Пауза')).toBeVisible()
   expect(writes).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+for (const mobile of [true, false]) {
+  test('три трека, обе оценки, перенос и возврат ' + (mobile ? 'на телефоне' : 'на компьютере'), async ({ page }) => {
+    const width = mobile ? 390 : 1440
+    await page.setViewportSize({ width, height: mobile ? 844 : 900 })
+    const two = { ...examples, examples: [example, { kind: 'track', track: tracks[4] }] }
+    const three = { ...two, examples: [...two.examples, { kind: 'track', track: tracks[3] }] }
+    const moved = { ...three, examples: three.examples.slice(1), answers: [{ track: tracks[1], answer: 'less_similar' }] }
+    const { changed, unexpected } = await fixture(page, [
+      { draft: examples }, { draft: two }, { draft: three }, { draft: moved }, { draft: three },
+      { draft: moved }, { draft: { ...moved, answers: [] } }, { status: 'completed', confirmed: two },
+    ], mobile ? 'dark' : 'light')
+    await button(page, 'Настроить волну').click()
+    for (const id of [1, 4, 3]) await page.locator('.taste-pick').nth(id).click()
+    await button(page, 'Выбрано 3').click()
+    const current = button(page, 'Подходит · Signal Bend')
+    await expect(current).toBeVisible()
+    const target = page.locator('.taste-row').first()
+    if (mobile) {
+      await target.dispatchEvent('touchstart', { touches: [{ identifier: 1, clientX: 230, clientY: 160 }] })
+      await target.dispatchEvent('touchend', { changedTouches: [{ identifier: 1, clientX: 100, clientY: 164 }] })
+    } else await current.click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(changed).toHaveLength(3)
+    await button(page, 'Перенести в «Не моё»').click()
+    await expect(page.getByRole('tab', { name: 'Подходит 2', selected: true })).toBeVisible()
+    await button(page, 'Вернуть').click()
+    await expect(page.getByRole('tab', { name: 'Подходит 3', selected: true })).toBeVisible()
+    await current.click()
+    await button(page, 'Перенести в «Не моё»').click()
+    await page.getByRole('tab', { name: 'Не моё 1' }).click()
+    await page.getByRole('searchbox').click()
+    await page.getByRole('searchbox').fill('Neri')
+    await expect(button(page, 'Подходит · Tidal Forms')).toHaveCount(1)
+    await expect(button(page, 'Исполнитель Neri')).toBeVisible()
+    await expect(page.locator('.taste-row')).toHaveCount(4)
+    await button(page, 'К спискам').click()
+    await expect(page.getByRole('tab', { name: 'Не моё 1', selected: true })).toBeVisible()
+    await button(page, 'Не моё · Signal Bend').click()
+    await button(page, 'Убрать из списка').click()
+    await expect(page.getByRole('tab', { name: 'Не моё 0', selected: true })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Подходит 2' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    await button(page, 'Сохранить').click()
+    await expect(button(page, 'Своя волна')).toBeVisible()
+    expect(changed.at(-1)).toMatchObject({ action: 'finish' })
+    expect(unexpected).toEqual([])
+  })
+}
+
+test('после ошибки превью доступен повтор, перенос останавливает звук и не включает соседний трек', async ({ page }) => {
+  const two = { ...examples, examples: [example, { kind: 'track', track: tracks[4] }] }
+  const moved = { ...two, examples: two.examples.slice(1), answers: [{ track: tracks[1], answer: 'less_similar' }] }
+  const { unexpected } = await fixture(page, [{ draft: examples }, { draft: two }, { draft: moved }], 'light')
+  await mockYouTube(page)
+  const requests: string[] = []
+  await page.route('**/api/taste/preview', route => {
+    requests.push(route.request().postDataJSON().trackId)
+    if (requests.length === 1) return route.abort()
+    return route.fulfill({ json: { url: '/fixture/preview', startSeconds: 0, durationSeconds: 15 } })
+  })
+  await button(page, 'Моя волна').click()
+  await button(page, 'Настроить волну').click()
+  await page.locator('.taste-pick').nth(1).click()
+  await page.locator('.taste-pick').nth(4).click()
+  await button(page, 'Выбрано 2').click()
+  const listen = button(page, 'Послушать 15 с · Signal Bend')
+  await listen.click()
+  await expect(page.getByRole('alert')).toContainText('Превью недоступно')
+  await listen.click()
+  await expect(button(page, 'Пауза превью · Signal Bend')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await button(page, 'Подходит · Signal Bend').click()
+  await button(page, 'Перенести в «Не моё»').click()
+  await expect(page.getByRole('tab', { name: 'Подходит 1', selected: true })).toBeVisible()
+  await expect(button(page, 'Послушать 15 с · Apricot Sun')).toBeVisible()
+  await page.getByRole('tab', { name: 'Не моё 1' }).click()
+  await expect(listen).toBeVisible()
+  expect(requests).toEqual(['id-1', 'id-1'])
+  expect(unexpected).toEqual([])
+})
+
+test('выход из превью возобновляет трек, который сменился при открытом редакторе', async ({ page }) => {
+  const { unexpected } = await fixture(page, [], 'light')
+  const entries = await mockYouTube(page)
+  await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
+  await page.route('**/api/taste/preview', route => route.fulfill({
+    json: { url: '/fixture/preview', startSeconds: 0, durationSeconds: 15 },
+  }))
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      HTMLMediaElement.prototype.play = play
+      window.addEventListener('finish-track', () => this.dispatchEvent(new Event('ended')), { once: true })
+      return play.call(this)
+    }
+  })
+  await button(page, 'Включить подборку YouTube').click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await button(page, 'Моя волна').click()
+  await button(page, 'Настроить волну').click()
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-track')))
+  await expect(page.locator('.mx-mini')).toContainText(entries[1].track.title)
+  await button(page, 'Послушать 15 с · Signal Bend').click()
+  await expect(button(page, 'Пауза превью · Signal Bend')).toBeVisible()
+  await button(page, 'Закрыть настройку').click()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText(entries[1].track.title)
+  await expect(button(page, 'Пауза')).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test('карточки без примеров включают следующий фрагмент после ответа, пауза выключает автопрослушивание', async ({ page }) => {
+  const first = { ...cards, examples: [] }
+  const second = { ...first, current: tracks[5], undoCount: 1, answers: [{ track: tracks[4], answer: 'like' }] }
+  const third = { ...second, current: tracks[6], undoCount: 2, answers: [...second.answers, { track: tracks[5], answer: 'unknown' }] }
+  const { unexpected } = await fixture(page, [
+    { draft: first }, { draft: second }, { draft: third },
+  ], 'dark')
+  const entries = await mockYouTube(page)
+  const clips: string[] = []
+  await page.route('**/api/taste/preview', route => {
+    clips.push(route.request().postDataJSON().trackId)
+    return route.fulfill({ json: { url: '/fixture/preview', startSeconds: 0, durationSeconds: 15 } })
+  })
+  await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
+  await page.locator('.youtube .mx-track-hit').first().click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await button(page, 'Моя волна').click()
+  await button(page, 'Настроить волну').click()
+  await button(page, 'Уточнить вкус').click()
+  await expect(page.getByText('Apricot Sun')).toBeVisible()
+  expect(clips).toEqual([])
+  await button(page, 'Послушать 15 с · Apricot Sun').click()
+  await expect(button(page, 'Пауза превью · Apricot Sun')).toBeVisible()
+  await button(page, 'Подходит').click()
+  await button(page, 'Пауза превью · Low Tide').click()
+  await expect(button(page, 'Продолжить превью · Low Tide')).toBeVisible()
+  await button(page, 'Пропустить').click()
+  await expect(button(page, 'Послушать 15 с · Nacre')).toBeVisible()
+  await button(page, 'Закрыть настройку').click()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText(entries[0].track.title)
+  await expect(button(page, 'Пауза')).toBeVisible()
+  expect(clips).toEqual(['id-4', 'id-5'])
   expect(unexpected).toEqual([])
 })

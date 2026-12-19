@@ -18,8 +18,9 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
     public string? VideoId { get; private set; }
     public Exception? Failure { get; set; }
     public Exception? FirstFailure { get; set; }
+    public TaskCompletionSource<CancellationToken>? Pending { get; set; }
 
-    public Task<AudioStream> ResolveAsync(string videoId, CancellationToken cancellationToken)
+    public async Task<AudioStream> ResolveAsync(string videoId, CancellationToken cancellationToken)
     {
         RequestCount++;
         VideoId = videoId;
@@ -29,7 +30,13 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
         if (Failure is not null)
             throw Failure;
 
-        var audio = new AudioStream(
+        if (Pending is not null)
+        {
+            Pending.SetResult(cancellationToken);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+
+        return new AudioStream(
             "Song",
             "Artist",
             TimeSpan.FromMinutes(cdn.LongMix ? 90 : 3),
@@ -37,7 +44,5 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
             cdn.SizeBytes,
             "Test",
             clock.GetUtcNow().AddHours(2));
-
-        return Task.FromResult(audio);
     }
 }

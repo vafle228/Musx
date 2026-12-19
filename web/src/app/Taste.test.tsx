@@ -51,6 +51,65 @@ test('пропуск убирает приглашение, настройка �
   expect(screen.getByRole('searchbox')).toBeTruthy()
 })
 
+test('прослушивание фрагмента с 0:30 не создаёт оценку и не меняет очередь', async () => {
+  const audio = document.createElement('audio')
+  vi.spyOn(audio, 'load').mockImplementation(() => {})
+  vi.spyOn(audio, 'play').mockImplementation(async () => { fireEvent.playing(audio) })
+  vi.spyOn(audio, 'pause').mockImplementation(() => { fireEvent.pause(audio) })
+  vi.stubGlobal('Audio', class { constructor() { return audio } })
+  api.mockResolvedValueOnce(Response.json(empty))
+    .mockResolvedValueOnce(Response.json({ url: '/test', startSeconds: 30, durationSeconds: 15 }))
+  await act(async () => { render(<App />) })
+  await click('Настроить волну')
+  const label = 'Послушать 15 с · Signal Bend'
+  const play = await screen.findByRole('button', { name: label })
+  expect(api).toHaveBeenCalledTimes(1)
+  await act(async () => { fireEvent.click(play) })
+  expect(api).toHaveBeenLastCalledWith('/api/taste/preview', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ trackId: 'track' }),
+  }))
+  await act(async () => { fireEvent.loadedMetadata(audio); fireEvent.canPlay(audio) })
+  expect(audio.currentTime).toBe(30)
+  audio.currentTime = 36
+  fireEvent.timeUpdate(audio)
+  await click('Пауза превью · Signal Bend')
+  await click('Продолжить превью · Signal Bend')
+  expect(audio.currentTime).toBe(36)
+  audio.currentTime = 45
+  fireEvent.timeUpdate(audio)
+  expect(screen.getByRole('button', { name: label })).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+test('гарнитура на паузе до загрузки фрагмента не разрешает автозапуск', async () => {
+  const handlers = new Map<string, (event: { action: string }) => void>()
+  Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: {
+    setActionHandler: (name: string, callback: (event: { action: string }) => void) => handlers.set(name, callback),
+  } })
+  const audio = document.createElement('audio')
+  vi.spyOn(audio, 'load').mockImplementation(() => {})
+  vi.spyOn(audio, 'play').mockImplementation(async () => { fireEvent.playing(audio) })
+  vi.spyOn(audio, 'pause').mockImplementation(() => {})
+  vi.stubGlobal('Audio', class { constructor() { return audio } })
+  let ready!: (value: Response) => void
+  const pending = new Promise<Response>(resolve => { ready = resolve })
+  api.mockResolvedValueOnce(Response.json(empty)).mockReturnValueOnce(pending)
+  try {
+    await act(async () => { render(<App />) })
+    await click('Настроить волну')
+    const play = await screen.findByRole('button', { name: 'Послушать 15 с · Signal Bend' })
+    await act(async () => { fireEvent.click(play) })
+    await act(async () => { handlers.get('pause')!({ action: 'pause' }) })
+    await act(async () => ready(Response.json({ url: '/media/test', startSeconds: 30, durationSeconds: 15 })))
+    await act(async () => { fireEvent.loadedMetadata(audio); fireEvent.canPlay(audio) })
+    expect(audio.play).not.toHaveBeenCalled()
+    await act(async () => { handlers.get('play')!({ action: 'play' }) })
+    expect(audio.play).toHaveBeenCalledTimes(1)
+  } finally {
+    Reflect.deleteProperty(navigator, 'mediaSession')
+  }
+})
+
 test('ошибка сохранения оставляет выбор доступным для повторной попытки', async () => {
   const complete = { status: 'completed', revision: 4, confirmed: draft, draft: null }
   api.mockImplementation(async (_path, init) => {
@@ -60,12 +119,12 @@ test('ошибка сохранения оставляет выбор досту
   await act(async () => { render(<App />) })
   await click('Профиль')
   await click('Продолжить настройку')
-  await click('Готово')
+  await click('Сохранить')
   expect(screen.getByRole('alert').textContent).toContain('Не удалось сохранить')
-  expect(screen.getByRole('button', { name: 'Убрать Signal Bend' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Выбрано 1' })).toBeTruthy()
 
   api.mockImplementation(async () => Response.json(complete))
-  await click('Готово')
+  await click('Сохранить')
   expect(screen.getByRole('button', { name: 'Своя волна' })).toBeTruthy()
   expect(screen.queryByText('Настроить волну')).toBeNull()
   expect(api.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([, init]) => JSON.parse(String(init?.body))))
@@ -79,10 +138,10 @@ test('при конфликте запрашивает свежие данные
   await act(async () => { render(<App />) })
   await click('Профиль')
   await click('Продолжить настройку')
-  await click('Готово')
+  await click('Сохранить')
 
   expect(screen.getByRole('alert').textContent).toContain('на другом устройстве')
-  expect(screen.queryByText('Готово')).toBeNull()
+  expect(screen.queryByText('Сохранить')).toBeNull()
   expect(screen.getByRole('button', { name: 'Пропустить' })).toBeTruthy()
   expect(api.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'PUT', 'GET'])
 })
@@ -98,15 +157,60 @@ test('двойное нажатие даёт один ответ, его мож�
   await act(async () => { render(<App />) })
   await click('Профиль')
   await click('Продолжить настройку')
-  await click('Не знаю')
-  await click('Не знаю')
+  await click('Пропустить')
+  await click('Пропустить')
   expect(api).toHaveBeenCalledTimes(3)
   expect(JSON.parse(String(api.mock.calls[2][1]?.body))).toEqual({ action: 'answer', revision: 3, answer: 'unknown' })
   await act(async () => finish(Response.json({ ...saved, revision: 4,
-    draft: { ...cards, current: null, answers: [{ track: current, answer: 'unknown' }] } })))
+    draft: { ...cards, current: null, undoCount: 1, answers: [{ track: current, answer: 'unknown' }] } })))
 
   expect(screen.getByText('Новых песен пока нет')).toBeTruthy()
   await click('Отменить ответ')
   expect(screen.getByText('Apricot Sun')).toBeTruthy()
   expect(JSON.parse(String(api.mock.calls[3][1]?.body))).toEqual({ action: 'undo', revision: 4 })
+})
+
+test('после Escape повторный ввод возвращает к поиску без потери фокуса', async () => {
+  const confirmed = { ...empty, status: 'completed', confirmed: draft }
+  api.mockImplementation(async () => Response.json(confirmed))
+  await act(async () => { render(<App />) })
+  await click('Профиль')
+  await click('Изменить выбор')
+  const search = screen.getByRole('searchbox')
+  await act(async () => { search.focus() })
+  fireEvent.change(search, { target: { value: 'Mira' } })
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(screen.getByRole('tab', { name: 'Подходит 1' })).toBeTruthy()
+
+  fireEvent.change(search, { target: { value: 'Signal' } })
+  expect(document.activeElement).toBe(search)
+  expect(screen.getByText('Твои оценки')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'К спискам' })).toBeTruthy()
+})
+
+test('редактор объединяет ответы и примеры, перенос и возврат затрагивают только выбранный трек', async () => {
+  const other = { ...track, trackId: 'second', title: 'Low Tide' }
+  const selection = { ...draft, answers: [{ track: other, answer: 'like' }] }
+  const confirmed = { ...empty, status: 'completed', confirmed: selection }
+  const moved = { ...selection, answers: [{ track: other, answer: 'less_similar' }] }
+  api.mockImplementation(async (_, init) => {
+    if (init?.method !== 'PUT') return Response.json(confirmed)
+    const { revision, answer } = JSON.parse(String(init.body))
+    return Response.json({ ...confirmed, revision: revision + 1, draft: answer === 'less_similar' ? moved : selection })
+  })
+  await act(async () => { render(<App />) })
+  await click('Профиль')
+  await click('Изменить выбор')
+  expect(screen.getByRole('tab', { name: 'Подходит 2' })).toBeTruthy()
+  await click('Подходит · Low Tide')
+  await click('Перенести в «Не моё»')
+  expect(screen.getByRole('tab', { name: 'Подходит 1', selected: true })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: 'Не моё 1' })).toBeTruthy()
+  await click('Вернуть')
+  expect(screen.getByRole('tab', { name: 'Подходит 2', selected: true })).toBeTruthy()
+  const writes = api.mock.calls.filter(([, init]) => init?.method === 'PUT')
+  expect(writes.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { revision: 0, action: 'rate', kind: 'track', trackId: 'second', answer: 'less_similar' },
+    { revision: 1, action: 'undo_transfer' },
+  ])
 })

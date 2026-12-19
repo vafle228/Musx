@@ -28,19 +28,19 @@
 .taste-covers { display: flex; align-items: center; flex: none; }
 .taste-covers .mx-artwork { width: var(--mx-space-16); }
 .taste-covers .mx-artwork:first-child { width: 56px; margin-right: -38px; }
-:is(.taste-invitation, .taste-profile, .taste-row) small {
+:is(.taste-invitation, .taste-profile) small {
   display: block;
   font-size: clamp(14px, 1.3vw, 18px);
   font-weight: var(--mx-weight-regular);
   letter-spacing: -.02em;
   margin-top: var(--mx-space-1);
 }
-.taste-invitation button:hover, .taste-row:hover, .taste-tile:hover { color: var(--mx-accent); }
+.taste-invitation button:hover { color: var(--mx-accent); }
 .taste-profile { max-width: 880px; margin-top: var(--mx-space-8); }
 .taste-profile > div { padding: var(--mx-space-3) var(--mx-space-5); }
 .taste-profile > div > div { flex: 1; min-width: 0; }
 .taste-profile > div h2 { margin: 0; font-size: var(--mx-type-heading); }
-.taste-profile small, .taste-row :is(span, small), .taste-tile > span:nth-child(2), .taste-actions > div button {
+.taste-profile small {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -63,169 +63,220 @@
 .taste-profile dialog .mx-button { flex: 1; min-height: 50px; font-size: var(--mx-type-body); background: var(--mx-raised); }
 .taste-profile dialog .mx-button[data-variant="primary"] { background: var(--mx-danger); color: var(--mx-danger-surface); }
 
+
+.app[data-page="taste"][data-view="catalog"] {
+  --nav-space: 0px;
+  --dock-space: 0px;
+  --feedback-space: 0px;
+  padding-bottom: var(--bottom);
+}
+.app[data-page="taste"][data-view="catalog"] .dock { display: none; }
 .taste-editor {
-  --taste-surface: light-dark(var(--mx-surface), var(--mx-raised));
-  display: flex;
-  flex-direction: column;
-  gap: clamp(22px, 3.3dvh, 30px);
-  max-width: 996px;
-  min-height: calc(100dvh - 108px - env(safe-area-inset-top) - var(--dock-space) - var(--bottom));
-  padding-top: clamp(20px, 4dvh, 36px);
+  --taste-surface: light-dark(var(--mx-hover), var(--mx-raised));
+  --taste-height: calc(100dvh - 84px - env(safe-area-inset-top) - var(--bottom));
+  max-width: 856px;
   outline: none;
 }
-.taste-heading {
-  display: grid;
-  grid-template-columns: 1fr minmax(280px, 42.5%);
-  align-items: start;
-  gap: var(--mx-space-4);
+.taste-editor .mx-icon-button { background: var(--taste-surface); }
+.taste-editor .mx-button[data-variant="secondary"] { border-color: transparent; background: var(--taste-surface); }
+.taste-editor p[role], .taste-invitation p[role] { text-align: center; }
+.taste-editor p[role="alert"], .taste-invitation p[role="alert"] { color: var(--mx-danger); }
+.taste-lists {
+  height: var(--taste-height);
+  min-height: 440px;
+  display: flex;
+  flex-direction: column;
+  padding-top: 26px;
 }
-.taste-heading h1 { font-size: clamp(32px, 3.2vw, 42px); }
-.taste-heading p { font-size: clamp(17px, 1.6vw, 22px); letter-spacing: -.035em; }
-.taste-editor .mx-icon-button { justify-self: end; background: var(--taste-surface); }
-.taste-heading .mx-search { background: var(--taste-surface); border-radius: var(--mx-radius-round); }
-.taste-editor .mx-search input { font-size: clamp(16px, 1.3vw, 18px); }
-.taste-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: clamp(20px, 4dvh, 36px) var(--gap);
-  align-items: start;
+.taste-heading, .taste-search { display: flex; align-items: center; gap: 8px; }
+.taste-heading { flex-wrap: wrap; row-gap: 26px; }
+.taste-heading h1 { font-size: 39px; flex: 1; }
+.taste-search { width: 100%; }
+.taste-heading .mx-search {
+  flex: 1;
+  min-height: 52px;
+  gap: var(--mx-space-3);
+  border-color: var(--mx-line);
+  border-radius: var(--mx-radius-round);
+  padding-inline-start: var(--mx-space-4);
 }
-.taste-tile, .taste-find, .taste-row { position: relative; border-radius: var(--mx-radius-field); }
-.taste-grid .taste-tile, .taste-results .taste-row { scroll-margin-bottom: calc(var(--dock-space) + 150px); }
-.taste-tile {
-  text-align: left;
-  font-size: clamp(14px, 1.4vw, 19px);
-  font-weight: var(--mx-weight-medium);
-  letter-spacing: -.03em;
+.taste-heading .mx-search .mx-icon-button { background: transparent; }
+.taste-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--mx-line);
+  margin-top: 12px;
 }
-.taste-tile .mx-artwork, .taste-tile .mx-artwork img { border-radius: inherit; }
-.taste-tile > span:nth-child(2) { display: block; margin-top: var(--mx-space-2); }
-.taste-mark {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
+.taste-tabs button {
+  flex: 1;
+  min-height: 54px;
+  margin-bottom: -1px;
+  font-size: 19px;
+  letter-spacing: -.02em;
+  font-weight: 500;
+  color: var(--mx-muted);
+  border-bottom: 3px solid transparent;
+}
+.taste-tabs button[aria-selected="true"] {
+  border-color: currentColor;
   color: var(--mx-accent);
-  background: var(--taste-surface);
-  width: var(--mx-target);
-  height: var(--mx-target);
+  font-weight: 650;
 }
-.taste-tile .taste-mark {
-  position: absolute;
-  right: 7px;
-  top: 7px;
-  width: clamp(26px, 2.35vw, 32px);
-  height: clamp(26px, 2.35vw, 32px);
-  color: var(--mx-glass-wave-ink);
-  background: color-mix(in srgb, var(--mx-wave-label) 75%, transparent);
+.taste-tabs span { margin-left: 10px; font-size: 14px; font-weight: 550; }
+.taste-results {
+  flex: 1;
+  margin: 9px -14px 10px;
+  padding: 0 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mx-line) transparent;
 }
-.taste-editor [aria-pressed="false"] .taste-mark .mx-icon { transform: rotate(45deg); }
-.taste-editor [aria-pressed="true"] .taste-mark {
-  background: var(--mx-accent);
-  color: var(--mx-on-accent);
-}
-.taste-editor [aria-pressed="true"] { color: var(--mx-accent); }
-.taste-tile[aria-pressed="true"] .mx-artwork::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  border: 3px solid;
-}
-.taste-editor [aria-disabled="true"] { cursor: default; }
-.taste-editor[aria-busy="true"] [aria-disabled="true"] { cursor: progress; }
-.taste-editor[aria-busy="true"] .taste-card button { opacity: .65; }
-.taste-find {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--mx-space-4);
-  aspect-ratio: 1;
-  color: var(--mx-accent);
-  background: var(--mx-selected);
-  font-weight: var(--mx-weight-medium);
-}
-.taste-results h2 { font-size: clamp(21px, 1.85vw, 26px); margin-bottom: var(--mx-space-6); }
-.taste-row + h2 { margin-top: var(--mx-space-8); }
+.taste-empty { display: grid; gap: 16px; justify-items: center; padding: 36px 12px; text-align: center; }
+.taste-empty .mx-button { font-size: var(--mx-type-body); }
+.taste-results h2 { font-size: 21px; margin-block: 16px 8px; }
 .taste-row {
-  width: 100%;
-  text-align: start;
   display: grid;
-  grid-template-columns: clamp(60px, 5.6vw, 80px) minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--mx-space-5);
-  font-size: clamp(18px, 1.6vw, 22px);
-  letter-spacing: -.025em;
-  font-weight: var(--mx-weight-medium);
+  gap: 20px;
+  padding: 10px 0;
+  touch-action: pan-y;
 }
-.taste-row + .taste-row { margin-top: var(--mx-space-4); }
+.taste-row .mx-artwork { width: 100%; }
 .taste-row[data-kind="artist"] img { border-radius: 50%; }
+.taste-track strong, .taste-track small, .taste-menu strong, .taste-menu small, .taste-moved span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taste-track strong { font-size: 21px; letter-spacing: -.025em; font-weight: 650; }
+.taste-track small, .taste-menu small { font-size: 17px; font-weight: 450; margin-top: 4px; }
+.taste-row[data-playing] strong { color: light-dark(var(--mx-player-progress), var(--mx-player)); }
+.taste-buttons, .taste-add { display: flex; align-items: center; gap: 12px; }
+.taste-buttons button, .taste-preview, .taste-refine {
+  min-height: var(--mx-target);
+  border-radius: var(--mx-radius-round);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: var(--mx-type-body);
+  font-weight: var(--mx-weight-medium);
+  letter-spacing: -.02em;
+}
+.taste-buttons button:not(.taste-preview) { color: var(--mx-accent); }
+.taste-buttons .taste-remove:not(.taste-preview) { color: var(--mx-muted); }
+.taste-buttons > :last-child { width: 148px; }
+.taste-preview {
+  position: relative;
+  overflow: hidden;
+  background: var(--taste-surface);
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+.taste-preview[data-state] { background: var(--mx-player); color: var(--mx-player-ink); }
+.taste-preview .mx-spinner { width: 16px; height: 16px; }
+.taste-progress { position: absolute; left: 0; bottom: 0; height: 5px; background: color-mix(in srgb, currentColor 44%, transparent); }
+.taste-rating, .taste-pick[aria-pressed="true"], .taste-add {
+  background: var(--mx-selected);
+  border-radius: var(--mx-radius-round);
+}
+.taste-buttons .taste-rating { gap: 12px; }
+.taste-buttons .taste-rating[aria-expanded="true"] { background: var(--mx-accent); color: var(--mx-on-accent); }
+.taste-pick[aria-pressed="false"] svg { transform: rotate(45deg); }
+.taste-add { gap: 0; }
+.taste-add button:first-child { flex: 1; padding-left: 8px; }
+.taste-add button:last-child { width: var(--mx-target); }
+.taste-add .taste-pick svg { display: none; }
 .taste-actions {
-  position: sticky;
-  bottom: calc(var(--dock-space) + var(--bottom));
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--mx-space-4);
   align-items: center;
-  margin-top: auto;
-  background: var(--mx-canvas);
-  padding-top: var(--mx-space-2);
-  box-shadow: 0 var(--bottom) var(--mx-canvas);
+  gap: 8px;
+  padding: 15px 0 6px;
+  border-top: 1px solid var(--mx-line);
 }
-.taste-actions > div { display: flex; flex: 1; min-width: 0; }
-.taste-actions > div button { min-height: var(--mx-target); padding-inline: 4px; color: var(--mx-muted); }
-.taste-actions > div button:hover { text-decoration: line-through; }
-.taste-actions > div button + button::before { content: '·'; margin-right: 8px; }
-.taste-actions .mx-button, .taste-empty .mx-button {
-  min-height: 58px;
-  padding-inline: clamp(24px, 4vw, 56px);
-  font-size: clamp(16px, 1.3vw, 18px);
+.taste-actions p { width: 100%; }
+.taste-confirm { display: flex; margin-left: auto; gap: 16px; }
+.taste-confirm .mx-button { min-width: 168px; min-height: 52px; font-size: 16px; }
+.taste-confirm .mx-button[data-variant="primary"] { min-width: 186px; }
+.taste-confirm .mx-button[data-variant="quiet"] { color: var(--mx-muted); }
+.taste-actions .taste-refine { color: var(--mx-accent); gap: 14px; min-height: 58px; font-size: 17px; }
+.taste-refine .taste-covers .mx-artwork { width: 36px; }
+.taste-refine .taste-covers .mx-artwork:first-child { margin-right: -20px; }
+.taste-refine svg { margin-left: 26px; }
+.taste-moved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 16px;
+  gap: 12px;
+  color: var(--mx-on-accent);
+  background: var(--mx-accent);
+  border-radius: var(--mx-radius-card);
+  font-weight: 550;
 }
-.taste-editor .mx-button[data-variant="secondary"] { border-color: transparent; background: var(--taste-surface); }
-.taste-editor .mx-button[data-variant="quiet"]:not(.mx-icon-button) { color: var(--mx-muted); }
-.taste-editor p[role], .taste-invitation p[role] { width: 100%; text-align: center; }
-.taste-editor p[role="alert"], .taste-invitation p[role="alert"] { color: var(--mx-danger); }
-.taste-empty { display: grid; gap: var(--mx-space-8); margin: auto; justify-items: center; text-align: center; }
-.taste-empty .mx-button { margin-top: var(--mx-space-4); }
-.taste-toolbar button:first-child .mx-icon { transform: rotate(90deg); }
-.taste-toolbar h1, .taste-card h2 { font-size: clamp(22px, 2vw, 28px); font-weight: var(--mx-weight-medium); }
-.taste-toolbar .taste-done { margin-left: auto; min-height: 48px; padding-inline: 36px; font-size: 18px; }
-.taste-editor:has(.taste-toolbar) { position: relative; padding-top: 26px; gap: var(--mx-space-6); }
-.taste-card { display: grid; justify-items: center; text-align: center; gap: var(--mx-space-5); }
-.taste-card h2 { position: absolute; top: 34px; }
-.taste-card .mx-artwork { width: min(390px, 44dvh, 77vw); }
+.taste-moved button { font-weight: 700; min-height: var(--mx-target); }
+.taste-menu {
+  position: fixed;
+  inset: var(--menu-y) auto auto var(--menu-x);
+  margin: 0;
+  width: 324px;
+  max-width: 100%;
+  border: 1px solid var(--mx-line);
+  padding: 0;
+  border-radius: 17px;
+  background: var(--mx-surface);
+  color: var(--mx-text);
+  box-shadow: 0 10px 40px var(--mx-glass-shadow);
+}
+.taste-menu::backdrop { background: transparent; }
+.taste-menu > div { padding: 8px 16px; }
+.taste-menu header, .taste-menu .mx-button { display: none; }
+.taste-menu > div > button:not(.mx-button) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 54px;
+  gap: 16px;
+  text-align: left;
+  font-size: 17px;
+  font-weight: 550;
+}
+.taste-menu > div > button:first-of-type { border-bottom: 1px solid var(--mx-line); }
+.taste-menu > div > button:first-of-type svg { color: var(--mx-accent); }
+@media (hover: hover) {
+  .taste-menu > div > button:hover, .taste-tabs button:hover { color: var(--mx-accent); }
+  .taste-buttons button:hover, .taste-preview:hover { box-shadow: inset 0 0 0 1px var(--mx-accent); }
+  .taste-refine:hover { text-decoration: underline; }
+}
+.taste-toolbar { padding-top: 16px; gap: 10px; }
+.taste-toolbar h1 { font-size: 24px; }
+.taste-toolbar .taste-done { margin-left: auto; min-height: 46px; padding-inline: 24px; font-size: 16px; }
+.taste-card { display: grid; justify-items: center; text-align: center; gap: 12px; margin-block: 22px 12px; }
+.taste-card h2 { font-size: clamp(21px, 3.5vw, 29px); }
+.taste-card .mx-artwork { width: min(380px, 41dvh, 75vw); }
 .taste-card .mx-artwork img { border-radius: var(--mx-radius-card); }
-.taste-card strong { overflow-wrap: anywhere; font-size: clamp(24px, 3vw, 36px); line-height: 1.15; letter-spacing: -.04em; }
-.taste-card strong[data-long] {
-  font-size: clamp(18px, 2vw, 24px);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.taste-card > div {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(496px, 100%);
-  margin-top: var(--mx-space-5);
-}
-.taste-card button { display: grid; justify-items: center; gap: var(--mx-space-3); border-radius: var(--mx-radius-field); }
-.taste-card button span {
+.taste-card strong { overflow-wrap: anywhere; font-size: clamp(24px, 3vw, 34px); line-height: 1.15; letter-spacing: -.04em; }
+.taste-card small { font-size: 17px; margin-top: -6px; }
+.taste-reactions { display: grid; grid-template-columns: repeat(3, 1fr); width: min(460px, 100%); margin-top: 8px; }
+.taste-reactions button { display: grid; justify-items: center; gap: 8px; border-radius: var(--mx-radius-field); }
+.taste-reactions button span {
   display: grid;
   place-items: center;
-  width: 78px;
-  height: 78px;
+  width: clamp(56px, 9dvh, 74px);
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--taste-surface);
 }
-.taste-card [data-answer="unknown"] .mx-icon { transform: rotate(-90deg); }
 .taste-card [data-answer="like"] span { background: var(--mx-accent); color: var(--mx-on-accent); }
-.taste-card button:hover span { outline: 2px solid var(--mx-accent); }
-.taste-editor .taste-undo { margin: auto auto 0; font-size: var(--mx-type-body); }
+.taste-reactions button:hover span { outline: 2px solid var(--mx-accent); }
+.taste-editor .taste-undo { display: flex; margin: 0 auto; font-size: var(--mx-type-body); }
 
 @media (max-width: 1050px) {
-  .taste-card h2 { position: static; margin-top: 12px; }
-  .taste-card .mx-artwork { width: min(340px, 40dvh, 77vw); }
   .taste-profile > div { gap: var(--mx-space-3); }
   .taste-profile .taste-covers { display: none; }
 }
@@ -243,49 +294,105 @@
   .taste-profile > div .mx-button { justify-self: start; min-height: var(--mx-target); padding: 0; font-size: 14px; }
   .taste-profile > div .mx-button:not(.taste-reset) { grid-area: 2 / 1; background: transparent; padding: 0; text-align: start; }
   .taste-profile > div .taste-reset { grid-area: 1 / 2 / 3 / 3; padding-inline: 6px; }
-  .app[data-page="taste"][data-view="catalog"] { --nav-space: 0px; --dock-space: 0px; }
-  .app[data-page="taste"][data-view="catalog"] :is(.bar, .dock) { display: none; }
+
+  .app[data-page="taste"][data-view="catalog"] .bar { display: none; }
   .app[data-page="taste"][data-view="catalog"] .taste-editor h1 { padding: 0; }
   .app .taste-editor {
-    min-height: calc(100dvh - 24px - env(safe-area-inset-top) - var(--bottom));
-    padding-top: max(4px, 24px - env(safe-area-inset-top));
-    gap: 22px;
+    --taste-height: calc(100dvh - env(safe-area-inset-top) - var(--bottom));
+    width: calc(100% - clamp(28px, 10.25vw, 40px));
   }
-  .taste-heading { grid-template-columns: 1fr auto; align-items: center; gap: 4px; }
-  .taste-heading h1 { font-size: clamp(23px, 7.4vw, 29px); }
-  .taste-heading :is(p, .mx-search) { grid-column: 1 / -1; }
-  .taste-heading p { font-size: clamp(15px, 4.1vw, 16px); }
-  .taste-heading .mx-search { margin-top: 16px; }
-  .taste-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 26px; }
-  .taste-tile .taste-mark { width: 26px; height: 26px; }
-  .taste-find { display: none; }
-  .taste-row { gap: 12px; }
-  .taste-row + .taste-row { margin-top: var(--mx-space-6); }
-  .taste-results h2 { margin-top: var(--mx-space-3); }
-  .taste-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 4px 12px; }
-  .taste-actions > div, .taste-actions .mx-button[data-variant="quiet"] { grid-column: 1 / -1; justify-content: center; }
-  .taste-actions p { grid-column: 1 / -1; }
-  .taste-actions .mx-button { padding-inline: 8px; min-height: 54px; gap: 4px; }
-  .taste-actions > div button { font-size: 15px; }
-  .taste-toolbar { gap: var(--mx-space-2); }
-  .taste-toolbar h1 { font-size: clamp(16px, 4.9vw, 19px); }
-  .taste-toolbar .taste-done { padding-inline: 14px; font-size: 16px; }
-  .taste-card { gap: 22px; }
-  .taste-card h2 { font-size: clamp(20px, 6.2vw, 24px); margin-bottom: 10px; }
-  .taste-card .mx-artwork { width: min(300px, 41dvh, 77vw); }
-  .taste-card strong { font-size: clamp(24px, 8vw, 32px); }
-  .taste-card button { font-size: 15px; }
-  .taste-card button span { width: 68px; height: 68px; }
-  .taste-empty { gap: var(--mx-space-5); }
+  .taste-lists { padding-top: max(8px, 24px - env(safe-area-inset-top)); }
+  .taste-heading { row-gap: 18px; }
+  .taste-heading h1 { font-size: clamp(21px, 6.95vw, 27px); }
+  .taste-heading:has(button + h1) h1 { font-size: clamp(17px, 5vw, 23px); }
+  .taste-heading .mx-search { min-height: 50px; }
+  .taste-tabs button { font-size: 17px; }
+  .taste-results { margin-top: 5px; }
+  .taste-row {
+    grid-template-columns: clamp(74px, calc(100% - 238px), 112px) minmax(0, 1fr);
+    gap: 8px 16px;
+    padding-block: 12px;
+  }
+  .taste-row > .mx-artwork { grid-row: span 2; }
+  .taste-track { align-self: end; padding-bottom: 3px; }
+  .taste-track strong { font-size: 18px; }
+  .taste-track small, .taste-menu small { font-size: 15px; }
+  .taste-buttons { gap: 8px; align-self: start; }
+  .taste-buttons button { font-size: 15px; }
+  .taste-buttons .taste-preview { width: 88px; }
+  .taste-buttons > :last-child { width: 126px; }
+  .taste-buttons .taste-rating { gap: 6px; }
+  .taste-buttons .taste-remove { justify-content: start; padding-left: 8px; }
+  .taste-actions { display: grid; gap: 0; padding: 0 0 4px; border: 0; }
+  .taste-actions .taste-refine { justify-content: start; margin-bottom: 9px; }
+  .taste-refine svg { margin-left: auto; }
+  .taste-refine:not(:has(.taste-covers)) { justify-content: center; margin: 0; min-height: 50px; border-top: 1px solid var(--mx-line); border-radius: 0; }
+  .taste-refine:not(:has(.taste-covers)) svg { display: none; }
+  .taste-confirm {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    padding-top: 16px;
+    border-top: 1px solid var(--mx-line);
+  }
+  .taste-refine:not(:has(.taste-covers)) + .taste-confirm { border: 0; padding-top: 4px; }
+  .taste-actions .taste-confirm .mx-button { flex: 1; min-width: 0; padding: 6px 2px; font-size: 15px; }
+  .taste-actions .taste-confirm .mx-button[data-variant="primary"] { flex: 1.2; font-size: 16px; }
+  .taste-moved { margin-bottom: 12px; font-size: 15px; }
+  .taste-menu {
+    margin: auto 0 0;
+    inset: auto 0 0;
+    border-radius: var(--mx-radius-panel) var(--mx-radius-panel) 0 0;
+    width: 100%;
+    border: 0;
+  }
+  .taste-menu::backdrop { background: color-mix(in srgb, #080512 66%, transparent); }
+  .taste-menu > div { padding: 10px 20px max(20px, env(safe-area-inset-bottom)); }
+  .taste-menu > div::before {
+    content: '';
+    display: block;
+    width: 48px;
+    height: 5px;
+    border-radius: 4px;
+    background: var(--mx-line);
+    margin: 0 auto 16px;
+  }
+  .taste-menu header {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    font-size: 18px;
+    border-bottom: 1px solid var(--mx-line);
+    padding-bottom: 16px;
+    margin-bottom: 6px;
+  }
+  .taste-menu header .mx-artwork { width: 52px; }
+  .taste-menu header .mx-icon-button { display: inline-flex; }
+  .taste-menu > div > button:first-of-type { border: none; }
+  .taste-menu > div > .mx-button { display: flex; width: 100%; margin-top: 6px; font-size: 16px; }
+  .taste-toolbar h1 { font-size: clamp(16px, 4.7vw, 19px); }
+  .taste-toolbar { gap: 6px; }
+  .taste-toolbar .taste-done { padding-inline: 12px; font-size: 15px; }
+  .taste-reactions button { font-size: 15px; }
 }
-@media (max-width: 359px) {
-  .taste-actions .mx-button { font-size: 14px; }
-  .taste-actions .mx-button span { display: none; }
+@media (max-width: 379px) {
+  .taste-row { gap: 6px 10px; }
+  .taste-buttons { gap: 5px; }
+  .taste-buttons button { font-size: 14px; gap: 3px; }
+  .taste-buttons .taste-preview { width: 78px; }
+  .taste-buttons > :last-child { width: 120px; }
+  .taste-actions .taste-confirm .mx-button { font-size: 14px; }
+  .taste-add button:first-child { padding-left: 4px; }
   .taste-profile dialog { padding-inline: 14px; }
   .taste-profile dialog .mx-button { padding-inline: 10px; }
 }
-@media (max-width: 700px) and (max-height: 700px) {
-  .app .taste-editor:has(.taste-card), .taste-card { gap: var(--mx-space-3); }
-  .taste-card .mx-artwork { width: min(34dvh, 77vw); }
-  .taste-card > div, .taste-card h2 { margin-top: var(--mx-space-1); }
+@media (max-height: 700px) {
+  .taste-heading { row-gap: 8px; }
+  .taste-lists { padding-top: 6px; }
+  .taste-tabs { margin: 0; }
+  .taste-card { gap: 8px; margin-top: 12px; }
+  .taste-card .mx-artwork { width: min(32dvh, 70vw); }
+  .taste-confirm { padding-top: 6px; }
+  .taste-actions .taste-refine { min-height: 48px; margin: 0; }
 }

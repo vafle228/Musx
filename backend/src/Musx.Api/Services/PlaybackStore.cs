@@ -88,10 +88,10 @@ public sealed class PlaybackStore
 
     public Track? GetActivatedTrack(Guid userId, string trackId) => cache.Get<Track>((userId, trackId));
 
-    internal void Save(Reservation item)
+    internal void Save(MediaTicket item)
     {
         // Ещё минуту отличаем истёкшую подготовку от неизвестной. Доступ к звуку проверяется отдельно.
-        cache.Set(item.Preparation.PreparationId, item, item.State.ExpiresAt.AddMinutes(1));
+        cache.Set(item.Id, item, item.State.ExpiresAt.AddMinutes(1));
     }
 
     public async Task CancelAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
@@ -185,22 +185,22 @@ public sealed class PlaybackStore
         return next with { Queue = next.Queue with { Current = entry }, Recent = recent };
     }
 
-    internal Reservation Open(string id, string? ticket)
+    internal MediaTicket Open(string id, string? ticket)
     {
-        var item = cache.Get<Reservation>(id);
+        var item = cache.Get<MediaTicket>(id);
         if (item is null || item.Ticket != ticket || !HasConnection(item) || !item.State.CanPlay(clock.GetUtcNow()))
             throw new ApiException(ApiErrors.InvalidTicket);
 
         return item;
     }
 
-    private bool HasConnection(Reservation item) =>
+    private bool HasConnection(MediaTicket item) =>
         item.ConnectionId is null || item.ConnectionId == connections.Find(item.Owner)?.Id;
 
     private Reservation GetReservation(PlaybackOwner owner, string id)
     {
-        var item = cache.Get<Reservation>(id);
-        if (item is null || item.Owner != owner || !HasConnection(item))
+        // Билет превью открывает звук, но не даёт подтвердить переход по очереди.
+        if (cache.Get(id) is not Reservation item || item.Owner != owner || !HasConnection(item))
             throw new PlaybackException(PlaybackErrorCode.PreparationNotFound);
 
         return item;

@@ -60,6 +60,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<CollectionService>()
             .AddScoped<TasteCatalog>()
             .AddScoped<TasteService>()
+            .AddScoped<TastePreviewService>()
             .AddSearch()
             .AddProviders(configuration);
     }
