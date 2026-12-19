@@ -12,4 +12,5 @@ public sealed record PlaySample(
     [property: JsonRequired] long PositionMs,
     [property: JsonRequired] long ListenedMs,
     [StringLength(32)] string? PreparationId = null,
-    bool Ended = false);
+    bool Ended = false,
+    [MaxLength(1000)] string[]? LikedTrackIds = null);

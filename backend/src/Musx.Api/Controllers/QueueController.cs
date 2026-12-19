@@ -37,6 +37,16 @@ public sealed class QueueController : ControllerBase
     public Task<PlaybackQueue> GetQueueAsync(CancellationToken cancellationToken) =>
         store.GetQueueAsync(session.Owner, cancellationToken);
 
+    [HttpPost("refresh", Name = "RefreshWave")]
+    [EndpointSummary("Обновить рекомендации после двух часов тишины")]
+    [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status409Conflict)]
+    public Task<PlaybackQueue> RefreshAsync(
+        [FromServices] WaveSettingsService settings, [FromQuery, BindRequired] long revision,
+        [FromBody] RefreshWave request, CancellationToken cancellationToken) =>
+        settings.RefreshAsync(session.Owner, revision, request, cancellationToken);
+
     [HttpPut("current", Name = "ActivatePreparation")]
     [Consumes(MediaTypeNames.Application.Json)]
     [EndpointSummary("Подтвердить переход после буферизации")]

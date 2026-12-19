@@ -37,6 +37,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('«Больше знакомого» снова предлагает настройку новому слушателю и оставляет запуск доступным', async () => {
+  api.mockResolvedValueOnce(Response.json({ ...empty, status: 'skipped' }))
+    .mockResolvedValueOnce(Response.json({
+      recommendations: { balance: 'familiar' }, queue: { ...emptyQueue, revision: 1, waveMode: 'familiar' },
+    }))
+  await act(async () => { render(<App />) })
+  expect(screen.queryByText('Настроить волну')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Больше знакомого' })) })
+  expect(api).toHaveBeenLastCalledWith('/api/settings?revision=0', expect.objectContaining({
+    method: 'PATCH', headers: expect.objectContaining({ Authorization: 'Bearer melody' }),
+    body: JSON.stringify({ recommendations: { balance: 'familiar' } }),
+  }))
+  expect(screen.getByText(/Пока нет лайков/)).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Своя волна' }).disabled).toBe(false)
+  await click('Настроить волну')
+  expect(screen.getByRole('searchbox')).toBeTruthy()
+})
+
 test('пропуск убирает приглашение, настройка остаётся в профиле', async () => {
   const skipped = { ...empty, status: 'skipped', revision: 1 }
   api.mockResolvedValueOnce(Response.json(empty)).mockImplementation(async () => Response.json(skipped))

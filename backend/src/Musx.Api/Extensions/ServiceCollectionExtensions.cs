@@ -52,11 +52,13 @@ public static class ServiceCollectionExtensions
             .AddSingleton<ExceptionMapper>()
             .AddDbContext<AppDbContext>(options => options.UseNpgsql(PostgresConnection.FromConfiguration(configuration)))
             .AddSingleton(TimeProvider.System)
+            .AddSingleton(Random.Shared)
             .AddDesktopCors()
             .AddAccounts()
             .AddPasswordReset(configuration)
             .AddPlayback(configuration)
             .AddScoped<HistoryService>()
+            .AddScoped<PlaySignals>()
             .AddScoped<CollectionService>()
             .AddScoped<TasteCatalog>()
             .AddScoped<TasteService>()
@@ -152,6 +154,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<PlayerSession>()
             .AddSingleton<WaveCatalog>()
             .AddScoped<WaveService>()
+            .AddScoped<WaveSettingsService>()
             .AddScoped<QueueService>()
             .AddScoped<PreparationService>();
 

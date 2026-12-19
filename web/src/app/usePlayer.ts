@@ -7,7 +7,10 @@ import { useMediaSession } from './useMediaSession'
 import { useTastePreview } from './useTastePreview'
 import { useCollection } from './useCollection'
 import { usePreload } from './usePreload'
-import { editQueue, readQueue, type Edit, type Feedback, type PlaybackQueue, type QueueEntry } from './queue'
+import {
+  editQueue, readQueue, refreshWave, saveWaveMode, type Edit, type Feedback, type PlaybackQueue,
+  type QueueEntry, type WaveMode,
+} from './queue'
 import { prepareAudio, release, trackUnavailable, type Target } from './playbackApi'
 
 type Selection = { song: Song; source: SourceName }
@@ -24,6 +27,9 @@ type Session = {
   audible?: boolean
   needsTap?: boolean
   waveActive?: boolean
+  waveMode: WaveMode
+  waveExhausted?: boolean
+  waveRefreshDue?: boolean
   version?: number
   position: number
   playing: boolean
@@ -44,7 +50,8 @@ type Transition = {
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
 type Request = { song?: Song; wave?: boolean; failure?: { message: string; retry: () => void } }
 
-const initial: Session = { queue: [], past: [], position: 0, playing: false }
+const initial: Session = { queue: [], past: [], position: 0, playing: false, waveMode: 'balanced' }
+const sessionBreakMs = 2 * 60 * 60 * 1000
 
 function pastWithCurrent(state: Session) {
   return state.current ? [...state.past, state.current] : state.past
@@ -55,8 +62,11 @@ function asEntry({ entryId, track, sourceId, origin }: QueueEntry): Entry {
   return { id: entryId, song, source: song.source.name, manual: origin === 'manual', fromList: origin === 'list' }
 }
 
-function order({ previous, upcoming, waveActive, revision }: PlaybackQueue) {
-  return { queue: upcoming.map(asEntry), past: previous ? [asEntry(previous)] : [], waveActive, version: revision }
+function order({ previous, upcoming, waveActive, revision, waveMode, waveExhausted, waveRefreshDue }: PlaybackQueue) {
+  return {
+    queue: upcoming.map(asEntry), past: previous ? [asEntry(previous)] : [], waveActive, version: revision,
+    waveMode: waveMode ?? 'balanced', waveExhausted, waveRefreshDue,
+  }
 }
 
 function resumePosition({ current, positionMs }: PlaybackQueue) {
@@ -103,7 +113,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   const lifetime = useRef(new AbortController())
   const operations = useRef(Promise.resolve())
   const revision = useRef<number | undefined>(undefined)
-  const likedTrackIds = token ? [] : likes.flatMap(item => item.trackId ?? []).slice(0, 100)
+  const pausedAt = useRef<number | undefined>(undefined)
+  const waveRequest = useRef<AbortController | null>(null)
+  const endedDuringUpdate = useRef<HTMLAudioElement | undefined>(undefined)
+  const [pendingMode, setPendingMode] = useState<WaveMode>()
+  const likedTrackIds = token ? [] : likes.flatMap(item => item.trackId ?? []).slice(0, 1000)
+  const guestLikes = useEffectEvent(() => token ? undefined : likedTrackIds)
   const duration = audio && Number.isFinite(audio.duration) ? audio.duration : current?.song.seconds
   const preload = usePreload(audio, playing, position, duration ?? 0, queue, likedTrackIds,
     !!pending.current, (session.earlySkips ?? 0) >= 2)
@@ -122,6 +137,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function cancel() {
+    endedDuringUpdate.current = undefined
     if (savingFeedback.current) savingFeedback.current = 'superseded'
     followUp.current = 0
     pending.current?.controller.abort()
@@ -140,12 +156,13 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function update(snapshot: PlaybackQueue, feedback?: Feedback | null, refreshPaused = false) {
+    if (revision.current !== undefined && snapshot.revision < revision.current) return
     revision.current = snapshot.revision
     const nextFeedback = feedback && current ? { ...feedback, entry: current, empty: !snapshot.upcoming.length } : undefined
     if (nextFeedback) setFeedbackHidden(false)
     setSession(s => {
       // За время запроса слушатель мог открыть демоальбом без звука.
-      if (s.current && !s.current.song.trackId) return s
+      if (s.current && !s.current.song.trackId) return { ...s, waveMode: snapshot.waveMode ?? 'balanced' }
       const active = snapshot.current?.entryId === s.current?.id
       const moved = !!token && changedPlayback(s, snapshot)
       const restore = !!token && (!s.audio || (refreshPaused && !s.playing && moved))
@@ -187,6 +204,74 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     return savingFeedback.current === 'advance' || savingFeedback.current === 'pause'
   }
 
+  function applyWave(snapshot: PlaybackQueue) {
+    if (snapshot.revision < (revision.current ?? -1)) return
+    update(snapshot)
+    // Только естественный конец во время запроса разрешает автопереход.
+    const next = snapshot.upcoming[0]
+    if (next && audio && endedDuringUpdate.current === audio && !changedPlayback(session, snapshot)
+      && !pending.current && !advancingAfterFeedback())
+      switchTo({ type: 'entry' }, asEntry(next).song, 'advance', 1)
+  }
+
+  // Подбор может ждать ответа площадок. Ни запуск, ни правки очереди его не ждут.
+  // Смена режима заодно обновляет волну после перерыва.
+  async function updateWave(mode?: WaveMode) {
+    const previous = waveRequest.current
+    if (!mode && previous) return
+    previous?.abort()
+    const controller = waveRequest.current = new AbortController()
+    const signal = AbortSignal.any([lifetime.current.signal, controller.signal])
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+    const sessionToken = token ?? getToken()
+    const likes = token ? undefined : likedTrackIds
+    if (mode) setPendingMode(mode)
+    try {
+      // Если пользователь сначала выбрал песню, обновляем уже её очередь.
+      if (mode) await operations.current
+      if (signal.aborted) return
+      let version = revision.current ?? (await readQueue(timeout, sessionToken)).revision
+      for (let attempt = 0; !signal.aborted; attempt++) {
+        try {
+          const snapshot = mode
+            ? await saveWaveMode(mode, likes, version, timeout, sessionToken)
+            : await refreshWave(likes, version, timeout, sessionToken)
+          // Подтверждение перехода с предыдущей версией ещё может быть в пути.
+          // Плеер не ждёт updateWave, поэтому ожидание здесь одностороннее.
+          await operations.current
+          if (!signal.aborted) applyWave(snapshot)
+          return
+        } catch (error) {
+          if (signal.aborted || !(error instanceof ApiError && error.status === 409)) throw error
+          // Правка или переход опередили подбор. Повторяем его на новой очереди,
+          // сохраняя осознанную смену режима с другого устройства.
+          let latest: PlaybackQueue
+          let commands: Promise<void>
+          do {
+            commands = operations.current
+            await commands
+            if (signal.aborted) return
+            latest = await readQueue(timeout, sessionToken)
+          } while (commands !== operations.current)
+          if (signal.aborted) return
+          const balance = latest.waveMode ?? 'balanced'
+          if (mode ? balance === mode : !latest.waveRefreshDue) return applyWave(latest)
+          update(latest)
+          if (attempt || (mode && !previous && balance !== session.waveMode)) throw error
+          version = latest.revision
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) notify?.(message(error))
+    } finally {
+      if (!signal.aborted) {
+        waveRequest.current = null
+        endedDuringUpdate.current = undefined
+        setPendingMode(undefined)
+      }
+    }
+  }
+
   function finishFeedback() {
     const action = savingFeedback.current
     savingFeedback.current = null
@@ -204,8 +289,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }
     run(async (token, signal) => {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
-      const version = revision.current ?? (await readQueue(timeout, token)).revision
-      const { queue, feedback } = await editQueue(edit, version, timeout, token)
+      // Сервер уже мог сохранить режим, пока ответ на фоновый запрос ещё идёт.
+      const updating = waveRequest.current
+      const version = revision.current === undefined || updating
+        ? (await readQueue(timeout, token)).revision : revision.current
+      const { queue, feedback } = await editQueue(edit, version, timeout, token).catch(async error => {
+        if (!updating || !(error instanceof ApiError && error.status === 409)) throw error
+        const latest = await readQueue(timeout, token)
+        if (latest.current?.entryId !== current?.id || latest.revision <= version) throw error
+        return editQueue(edit, latest.revision, timeout, token)
+      })
       if (signal.aborted) return
       update(queue, feedback)
       if (success) notify?.(success)
@@ -288,6 +381,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)])
       let result = await prepared?.(signal, { skippedEntryId, advanceCount: steps }, onCommit)
       let localResume: HTMLAudioElement | undefined
+      let refreshDue = false
       if (!result) {
         if (command.pause && pending.current === command) return cancel()
         // Отклонённый PUT не сдвинул очередь. Возвращаем накопленные нажатия
@@ -299,12 +393,14 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         command.committing = false
         signal.throwIfAborted()
         // Пока сохранялась оценка, следующая правка могла успеть изменить версию.
-        const snapshot = rated && !prepared && rated.queue.revision === revision.current
+        let updating = waveRequest.current
+        let snapshot = rated && !prepared && rated.queue.revision === revision.current
           ? rated.queue : await readQueue(signal, token)
         if (controller.signal.aborted) return
         // «Продолжить» не должно возвращать старую песню, а конец её звучания — пролистывать новую.
         const moved = changedPlayback(session, snapshot)
         const canResume = intent === 'resume' && snapshot.current?.entryId === current?.id
+        refreshDue = canResume && !!snapshot.waveRefreshDue
         if (moved && (autoAdvance || (resumeAccount && !canResume))) {
           finishTransition()
           update(snapshot, undefined, true)
@@ -316,7 +412,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
         if (localResume && !snapshot.currentMediaExpired) {
           finishTransition()
           update(snapshot)
-          resume(localResume)
+          resume(localResume, snapshot.waveRefreshDue)
           return
         }
         // После оценки нельзя сдвигать очередь второй раз вслед за другим устройством.
@@ -351,6 +447,18 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
               likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
             }, signal, token, snapshot, current, onCommit)
           } catch (error) {
+            // Подбор успел изменить очередь во время буферизации. После отклонённого
+            // PUT один раз готовим переход по свежей версии той же текущей песни.
+            if (updating && !command.pause && intent !== 'feedback' && error instanceof ApiError && error.status === 409) {
+              const latest = await readQueue(signal, token)
+              if (latest.revision <= snapshot.revision || latest.current?.entryId !== snapshot.current?.entryId
+                || latest.currentPreparationId !== snapshot.currentPreparationId) throw error
+              updating = null
+              command.committing = false
+              snapshot = latest
+              update(snapshot)
+              continue
+            }
             // При автопереходе пропускаем недоступную рекомендацию без отрицательной реакции.
             // Явный выбор и уже начатое подтверждение не подменяем.
             if (intent !== 'advance' || command.committing || signal.aborted || !trackUnavailable(error)
@@ -370,6 +478,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       const localPosition = localResume && (localResume.ended ? 0 : localResume.currentTime)
       setSession(s => ({
         ...order(queue), current: next, audio: nextAudio, preparationId, playing: false,
+        waveRefreshDue: refreshDue || queue.waveRefreshDue,
         startPaused: command.pause ?? rated?.paused,
         earlySkips: skippedEntryId || (command.continuation && s.earlySkips)
           ? (s.earlySkips ?? 0) + (command.steps ?? 1) : 0,
@@ -404,6 +513,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     if (pending.current || advancingAfterFeedback()) return
     // Другой телефон мог добавить первый трек, пока на этом устройстве играла последняя песня.
     if (queue.length) skip(undefined, true)
+    else if (element && session.waveActive && waveRequest.current) endedDuringUpdate.current = element
     else refreshQueue('advance')
   })
 
@@ -415,7 +525,10 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
       failure: { message: 'Воспроизведение прервалось', retry: () => switchTo({ type: 'current' }, current.song) } })
   })
 
-  function resume(element: HTMLAudioElement) {
+  function resume(element: HTMLAudioElement, refreshDue = session.waveRefreshDue) {
+    const longPause = pausedAt.current !== undefined && Date.now() - pausedAt.current >= sessionBreakMs
+    // Запускаем пересчёт до первого события playing. Звук не ждёт ответа от источников.
+    if (session.waveActive && (refreshDue || longPause)) void updateWave()
     element.play().catch(error => {
       if (error.name === 'NotAllowedError') setSession(s => s.audio === element ? { ...s, needsTap: true } : s)
       else if (error.name !== 'AbortError') failed(element)
@@ -451,10 +564,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     }
     audio.onplaying = () => {
       if (audio.paused || pending.current?.unlocking === audio) return
-      play.playing(audio)
+      pausedAt.current = undefined
+      play.playing(audio, guestLikes())
       setSession(s => s.audio === audio ? { ...s, playing: true, audible: true, needsTap: false } : s)
     }
     audio.onpause = () => {
+      pausedAt.current ??= Date.now()
       play.pause(audio)
       setPlaying(false)
     }
@@ -535,7 +650,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     history.demo(item)
     setSession(s => ({
       ...initial, ...arrange(s.current?.song.trackId ? initial : s),
-      current: item, playing: true,
+      current: item, playing: true, waveMode: s.waveMode,
     }))
   }
 
@@ -656,6 +771,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   }
 
   function toggle() {
+    endedDuringUpdate.current = undefined
     if (!audio && current?.song.trackId) {
       if (!pending.current) switchTo({ type: 'current' }, current.song, 'resume')
       return
@@ -676,6 +792,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   function seek(position: number) {
     if (!Number.isFinite(position) || !duration) return
+    endedDuringUpdate.current = undefined
     position = Math.max(0, Math.min(position, duration))
     if (audio) {
       history.beforeSeek(audio)
@@ -693,17 +810,26 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
 
   const preview = useTastePreview(audio, volume, resume)
   const clip = preview.fragment
-  const restore = useEffectEvent(() => {
-    if (playing || clip || pending.current || (current && !current.song.trackId)) return
-    refreshQueue('restore')
+  const restore = useEffectEvent(async (background = false) => {
+    if (!token || clip || pending.current || savingFeedback.current || waveRequest.current) return
+    if (!background && !playing) return refreshQueue('restore')
+    // Фоновое чтение не задерживает команды. Начавшаяся правка сама вернёт свежую очередь.
+    const before = operations.current
+    const { signal } = lifetime.current
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+    const latest = await readQueue(timeout, token).catch(() => undefined)
+    if (latest && !signal.aborted && operations.current === before && latest.revision > (revision.current ?? -1))
+      update(latest, undefined, true)
   })
   useEffect(() => {
     if (!token) return
-    restore()
-    const onReturn = () => { if (!document.hidden) restore() }
+    void restore()
+    const onReturn = () => { if (!document.hidden) void restore() }
+    const timer = window.setInterval(() => { if (!document.hidden) void restore(true) }, 30_000)
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
+      clearInterval(timer)
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }
@@ -714,6 +840,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     } : {
     play: () => { if (audio?.paused) toggle() },
     pause: () => {
+      endedDuringUpdate.current = undefined
       if (advancingAfterFeedback()) savingFeedback.current = 'pause'
       if (pending.current) dismiss()
       audio?.pause()
@@ -722,6 +849,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
   })
 
   return { ...session, preview, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
+    waveMode: pendingMode ?? session.waveMode, changeWaveMode: (mode: WaveMode) => { void updateWave(mode) },
     seek, shuffle, toggleMute: () => setVolume(volume ? 0 : lastVolume.current),
     repeat: !!session.repeat, toggleRepeat: () => setSession(s => ({ ...s, repeat: !s.repeat })),
     startWave, startDemo, enqueue, play, skip, move, remove, request, cancel: dismiss, needsTap,

@@ -653,6 +653,9 @@ public sealed class TasteControllerTests : AccountFixture
             liked.EnsureSuccessStatusCode();
         }
         Search.Results = [Song("exampleid02", "B", "TImeflies4850"), Song("exampleid03", "C", "Neri")];
+        using var mode = await Client.PatchAsJsonAsync("/settings?revision=0",
+            new { recommendations = new { balance = WaveModes.Familiar } });
+        mode.EnsureSuccessStatusCode();
 
         var wave = await PrepareWaveAsync();
         var mood = new PrepareRequest(new Target("wave", MoodId: "focus"));

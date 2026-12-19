@@ -90,6 +90,7 @@
 }
 .details .mx-controls .mx-icon { width: 24px; height: 24px; }
 .details .mx-controls [data-emphasized] .mx-icon { width: 32px; height: 32px; }
+.details .wave-modes { margin-top: clamp(12px, 2.5dvh, 24px); }
 .up-next {
   display: flex;
   align-items: center;
@@ -223,7 +224,7 @@
   .full .back { min-width: 44px; }
   .full .toolbar > div:last-child { margin-right: -8px; }
   .now { grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: clamp(20px, 3.7dvh, 38px); padding: 10px 4px 16px; }
-  .now .cover { width: min(96%, max(170px, 100dvh - 470px), 410px); }
+  .now .cover { width: min(96%, max(170px, 100dvh - 540px), 410px); }
   .details { width: 100%; }
   .app .details h1 { font-size: clamp(30px, 11vw, 52px); }
   .details p { margin: 5px 0 0; font-size: 22px; }

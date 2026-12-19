@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Musx.Core.Entities;
 using Musx.Core.Playback;
+using Musx.Core.Tests.Playback.Fakes;
 using NUnit.Framework;
 
 namespace Musx.Core.Tests.Playback;
@@ -15,7 +16,7 @@ public sealed class WaveProfileTests
     {
         var favorite = Song("yt", "Mira - Topic") with { Recording = new Recording("MIRA", "SUN", 180_000) };
         var other = Song("ym:1", "Mira") with { Recording = new Recording("MIRA", "SUN", 181_000) };
-        var profile = new WaveProfile([], [], ["yt", "b"], [], Now, [favorite]);
+        var profile = new WaveProfile([], [], ["yt", "b"], [], Now, [favorite], random: new FixedRandom());
         var radio = new WaveRanking(2, [other, favorite, Song("a"), Song("b"), Song("c"), Song("d")]);
 
         var tracks = profile.Pick([radio], [], [], 6);
@@ -44,7 +45,7 @@ public sealed class WaveProfileTests
     [Test]
     public void Pick_BlendsTwoFamiliarTracksWithThreeDiscoveries_WhenBothPoolsAreLarge()
     {
-        var profile = new WaveProfile([], [], ["a", "b", "c"], [], Now);
+        var profile = new WaveProfile([], [], ["a", "b", "c"], [], Now, random: new FixedRandom());
         var candidates = new[] { "a", "b", "c", "d", "e", "f" }.Select(id => Song(id));
 
         var tracks = profile.Pick([new WaveRanking(1, candidates)], [], [], 5);
@@ -92,7 +93,7 @@ public sealed class WaveProfileTests
     [Test]
     public void Pick_IgnoresUncertainAndRepeatedTracks_EvenWhenLiked()
     {
-        var profile = new WaveProfile([], [], ["talk", "b", "a"], [], Now);
+        var profile = new WaveProfile([], [], ["talk", "b", "a"], [], Now, random: new FixedRandom());
         WaveCandidate[] candidates =
         [
             new("talk", "Speaker", TrackKinds.Uncertain), Song("a"), Song("b"), Song("c"), Song("c"),
@@ -107,7 +108,7 @@ public sealed class WaveProfileTests
     [Test]
     public void Pick_SpacesArtistsApart_EvenIfTheirNamesDifferInCase()
     {
-        var profile = new WaveProfile([], [], [], [], Now);
+        var profile = new WaveProfile([], [], [], [], Now, random: new FixedRandom());
         WaveCandidate[] candidates = [Song("a", "Mira"), Song("b", "MIRA"), Song("c", "Zoë")];
 
         var tracks = profile.Pick([new WaveRanking(1, candidates)], [], [], 3);
@@ -119,7 +120,7 @@ public sealed class WaveProfileTests
     public void Pick_SuppressesArtistAndExcludesTrack_AfterEarlySkipOrFeedback()
     {
         var feedback = new WaveFeedback { TrackId = "b", Artist = "Bee" };
-        var profile = new WaveProfile([], [feedback], ["a", "b"], [Song("a", "Ash")], Now);
+        var profile = new WaveProfile([], [feedback], ["a", "b"], [Song("a", "Ash")], Now, random: new FixedRandom());
         WaveCandidate[] candidates =
         [
             Song("a", "Ash"), Song("b", "Bee"), Song("c", "Ash - Topic"), Song("d", "Bee - Topic"), Song("e")
@@ -133,7 +134,7 @@ public sealed class WaveProfileTests
     [Test]
     public void Pick_AddsIndependentRanksOncePerSource_WhenPlatformsAgreeOnOneTrack()
     {
-        var profile = new WaveProfile([], [], [], [], Now);
+        var profile = new WaveProfile([], [], [], [], Now, random: new FixedRandom());
         var first = new WaveRanking(1, [Song("a"), Song("a"), Song("shared")]);
         var second = new WaveRanking(1, [Song("b"), Song("shared")]);
 
@@ -148,7 +149,7 @@ public sealed class WaveProfileTests
         var example = RecordingCandidate("first");
         var similar = Song("similar", "first - Topic");
         var copy = example with { TrackId = "copy" };
-        var profile = new WaveProfile([], [], [], [], Now, taste: [new WaveTaste(example, false)]);
+        var profile = new WaveProfile([], [], [], [], Now, taste: [new WaveTaste(example, false)], random: new FixedRandom());
         var source = new WaveRanking(1, [copy, similar, Song("other")]);
 
         var tracks = profile.Pick([source], [], [], 3);

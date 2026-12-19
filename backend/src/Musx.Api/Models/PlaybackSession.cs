@@ -12,7 +12,11 @@ internal sealed record PlaybackSession
     public Guid? YandexConnectionId { get; init; }
     public Guid? YandexHostId { get; init; }
     public Track[] Recent { get; init; } = [];
-    public Track[] Skipped { get; init; } = [];
+    public RecentPlay[] Plays { get; init; } = [];
+    public string? SkippedEntryId { get; init; }
+    public DateTimeOffset? ModeSince { get; init; }
+    public DateTimeOffset? MoodSince { get; init; }
+    public DateTimeOffset? RefreshedAt { get; init; }
     public Track[] Scrolled { get; init; } = [];
     public Track[] Pool { get; init; } = [];
     public WaveRotation Rotation { get; init; } = new([]);
@@ -22,5 +26,5 @@ internal sealed record PlaybackSession
     public string? MoodId { get; init; }
 
     public PlaybackSession Omit(Track track) =>
-        this with { Omitted = Omitted.Append(track).TakeLast(RecentLimit).ToArray() };
+        Omitted.Any(item => item.TrackId == track.TrackId) ? this : this with { Omitted = [.. Omitted, track] };
 }

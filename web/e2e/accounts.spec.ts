@@ -31,6 +31,37 @@ async function logout(page: Page) {
 test.describe('Аккаунты в Compose', () => {
   test.skip(!process.env.MUSX_TEST_ACCOUNTS, 'Нужна тестовая БД с разрешением создавать аккаунты')
 
+  test('режим волны общий для двух устройств и сохраняется после повторного входа', async ({ page, browser }) => {
+    const email = randomUUID() + '@example.com'
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    const mode = (device: Page, name: string) => device.getByRole('radio', { name, exact: true })
+    async function choose(device: Page, name: string) {
+      const saved = device.waitForResponse(r => r.url().includes('/api/settings?') && r.request().method() === 'PATCH')
+      await mode(device, name).check()
+      expect((await saved).status()).toBe(200)
+      await expect(mode(device, name)).toBeChecked()
+    }
+
+    try {
+      await page.goto('/')
+      await choose(page, 'Больше знакомого')
+      await enter(page, email, 'Алиса')
+      await expect(mode(page, 'Баланс')).toBeChecked()
+      await choose(page, 'Больше нового')
+      await phone.goto('/')
+      await enter(phone, email)
+      await expect(mode(phone, 'Больше нового')).toBeChecked()
+      await choose(phone, 'Больше знакомого')
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(mode(page, 'Больше знакомого')).toBeChecked()
+      await logout(page)
+      await enter(page, email)
+      await expect(mode(page, 'Больше знакомого')).toBeChecked()
+    } finally {
+      await phone.close()
+    }
+  })
+
   test('черновик доступен на другом устройстве, сброс отклоняет устаревший выбор', async ({ page, browser }) => {
     const email = randomUUID() + '@example.com'
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })

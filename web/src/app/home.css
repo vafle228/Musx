@@ -12,6 +12,26 @@
 }
 .wave .mx-wave .mx-icon { width: 1.2em; height: 1.2em; }
 .wave .mx-wave[aria-busy="true"] { font-size: clamp(22px, 5vw, 44px); gap: 12px; }
+.wave-modes { width: min(100%, 480px); margin-inline: auto; }
+.home .wave-modes {
+  position: relative;
+  width: min(100% - 2 * var(--edge), 480px);
+  margin-top: min(0px, 124px - var(--wave-height) / 2);
+  margin-bottom: var(--mx-space-5);
+}
+.wave:not(:has(.choose)) + .wave-modes { margin-top: min(0px, 66px - var(--wave-height) / 2); }
+.wave-modes .mx-setting { padding: 0; }
+.wave-modes .mx-setting > span { display: none; }
+.wave-modes .mx-segments { width: 100%; grid-template-columns: 1fr .8fr 1fr; }
+.wave-modes .mx-segments label { padding-inline: clamp(4px, 50% - 48px, 12px); text-wrap: balance; }
+.wave-suggestion {
+  margin-top: var(--mx-space-3);
+  text-align: center;
+  text-wrap: balance;
+  color: var(--mx-muted);
+  font-size: var(--mx-type-label);
+}
+.wave-suggestion .mx-button { display: flex; margin-inline: auto; color: var(--mx-accent); }
 .wave .choose {
   position: absolute;
   top: calc(50% + clamp(42px, 4vw, 58px));
@@ -135,7 +155,8 @@
   .recent .mx-track { --mx-track-height: 78px; --mx-track-art: 54px; }
 }
 @media (max-width: 700px) {
-  .home { --columns: 2; --wave-height: clamp(225px, 34dvh, 300px); }
+  .home { --columns: 2; --wave-height: clamp(190px, 31dvh, 270px); }
+  .home .wave-modes { margin-block: min(0px, 88px - var(--wave-height) / 2) var(--mx-space-4); }
   .wave .mx-wave {
     font-size: clamp(28px, 8.72vw, var(--mx-type-wave-compact));
     padding-bottom: 16px;
@@ -172,6 +193,7 @@
   .restart .mx-button { padding-inline: 18px; min-height: 44px; font-size: 14px; }
 }
 @media (max-width: 359px) {
+  .home .moods .heading { margin-block: var(--mx-space-4); }
   .recent .heading h2, .populated h2 { font-size: 18px; }
   .recent .link { font-size: 12px; }
 }

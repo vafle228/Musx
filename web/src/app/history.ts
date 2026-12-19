@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
-import { request } from './api'
+import { getToken, request } from './api'
 import { trackSong, type Song, type TrackData } from './catalog'
 import type { Entry } from './usePlayer'
 
@@ -19,6 +19,7 @@ type Sample = {
   positionMs: number
   listenedMs: number
   ended?: boolean
+  likedTrackIds?: string[]
 }
 type Pending = { data: Sample; sending?: Promise<void> }
 
@@ -49,7 +50,7 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
     from = audio.currentTime
   }
 
-  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended') {
+  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended', likedTrackIds?: string[]) {
     if (!play) return
     count(audio)
     const positionMs = Math.round(audio.currentTime * 1000)
@@ -64,6 +65,7 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
       ...(event === 'ended' && { ended: true }),
+      ...(likedTrackIds && { likedTrackIds }),
     }
     save(play.playId, previous)
   }
@@ -81,10 +83,10 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
       return !!play && listened < 30
     },
     playedMinute: () => listened >= 60,
-    playing(audio: HTMLAudioElement) {
+    playing(audio: HTMLAudioElement, likedTrackIds?: string[]) {
       if (!play) {
         play = record(entry)
-        update(audio)
+        update(audio, undefined, likedTrackIds)
       }
       resume(audio)
     },
@@ -103,6 +105,8 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
 }
 
 export function useHistory(token?: string) {
+  // При смене слушателя последнее обновление всё ещё принадлежит прежней очереди.
+  const sessionToken = token ?? getToken()
   const [rows, setRows] = useState<Play[]>([])
   const [page, setPage] = useState<PageState>({ state: token ? 'loading' : 'ready' })
   const [saveError, setSaveError] = useState(false)
@@ -146,12 +150,15 @@ export function useHistory(token?: string) {
   }
 
   function save(id: string, data: Sample) {
-    if (!token) return
     const writes = pending.current
+    // Если первый отчёт потерялся, повторяем лайки на момент начала звука до подтверждения.
+    const likes = writes.get(id)?.data.likedTrackIds
+    if (likes) data = { ...data, likedTrackIds: likes }
     const item: Pending = { data }
     // В каждом обновлении уже учтено всё время запуска. Для повтора достаточно последнего.
     writes.set(id, item)
-    item.sending = request('/history/' + id, AbortSignal.timeout(10_000), 'PUT', data, token, true)
+    const path = token ? '/history/' : '/queue/plays/'
+    item.sending = request(path + id, AbortSignal.timeout(10_000), 'PUT', data, sessionToken, true)
       .then(() => {
         if (writes.get(id) === item) writes.delete(id)
       })

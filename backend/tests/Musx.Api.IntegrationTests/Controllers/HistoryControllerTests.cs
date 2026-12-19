@@ -2,10 +2,16 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AwesomeAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Core.Playback;
+using Musx.Infrastructure.Persistence;
 using NUnit.Framework;
+using CollectionTrack = Musx.Core.Entities.CollectionTrack;
+using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.IntegrationTests.Controllers;
 
@@ -142,6 +148,243 @@ public sealed class HistoryControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task RecordPlayback_MovesLastSoundOnlyOnProgress_AfterStartPauseSeekAndRetry()
+    {
+        var session = await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var id = Guid.NewGuid();
+        var start = FirstSample with { PreparationId = playing.PreparationId, StartedAt = Clock.Now.AddDays(-1) };
+        var firstSound = Clock.Now;
+        using var first = await RecordAsync(id, start);
+        first.EnsureSuccessStatusCode();
+        var initial = (await ReadSignalsAsync(session)).Single();
+
+        Clock.Now = Clock.Now.AddSeconds(10);
+        var lastSound = Clock.Now;
+        var progress = start with { Sample = 1, ListenedMs = 10000, PositionMs = 10000 };
+        using var played = await RecordAsync(id, progress);
+        played.EnsureSuccessStatusCode();
+        Clock.Now = Clock.Now.AddMinutes(20);
+        var seek = progress with { Sample = 2, PositionMs = playing.Track.Sources[0].DurationMs, Ended = true };
+        using var finished = await RecordAsync(id, seek);
+        using var retry = await RecordAsync(id, seek);
+        using var conflict = await RecordAsync(id, seek with { Ended = false });
+
+        finished.EnsureSuccessStatusCode();
+        retry.EnsureSuccessStatusCode();
+        await AssertProblemAsync(conflict, HttpStatusCode.Conflict, "sample_conflict");
+        initial.LastSoundAt.Should().BeCloseTo(firstSound, TimeSpan.FromMicroseconds(1));
+        var row = (await ReadSignalsAsync(session)).Should().ContainSingle().Which;
+        row.LastSoundAt.Should().BeCloseTo(lastSound, TimeSpan.FromMicroseconds(1));
+        row.SessionStartedAt.Should().BeNull();
+        row.Explicit.Should().BeTrue();
+        row.Category.Should().BeNull();
+        row.Ended.Should().BeTrue();
+        row.ListenedMs.Should().Be(10000);
+    }
+
+    [Test]
+    public async Task RecordPlayback_PreservesRefreshAfterTwoHours_WhenAnotherHostReportsProgressFirst()
+    {
+        var session = await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var id = Guid.NewGuid();
+        var sample = FirstSample with { PreparationId = playing.PreparationId };
+        using var first = await RecordAsync(id, sample);
+        first.EnsureSuccessStatusCode();
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        Clock.Now = Clock.Now.AddHours(2);
+
+        var progress = sample with { Sample = 1, ListenedMs = 1500, PositionMs = 1500 };
+        using var resumed = await phone.PutAsJsonAsync($"/history/{id}", progress);
+        resumed.EnsureSuccessStatusCode();
+        var pending = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        using var refresh = await Client.PostAsJsonAsync($"/queue/refresh?revision={pending.Revision}", new RefreshWave());
+        refresh.EnsureSuccessStatusCode();
+        var active = (await phone.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+
+        var row = (await ReadSignalsAsync(session)).Should().ContainSingle().Which;
+        row.SessionStartedAt.Should().BeCloseTo(Clock.Now, TimeSpan.FromMicroseconds(1));
+        pending.WaveRefreshDue.Should().BeTrue();
+        active.WaveRefreshDue.Should().BeFalse();
+        active.Revision.Should().Be(pending.Revision + 1);
+        active.PositionMs.Should().Be(progress.PositionMs);
+    }
+
+    [Test]
+    public async Task RecordPlayback_KeepsCurrentSession_WhenAnotherDevicePlayedDuringLongPause()
+    {
+        var session = await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var id = Guid.NewGuid();
+        var sample = FirstSample with { PreparationId = playing.PreparationId };
+        using var first = await RecordAsync(id, sample);
+        first.EnsureSuccessStatusCode();
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        Clock.Now = Clock.Now.AddMinutes(100);
+        using var onPhone = await phone.PutAsJsonAsync($"/history/{Guid.NewGuid()}", sample with { StartedAt = Clock.Now });
+        onPhone.EnsureSuccessStatusCode();
+
+        Clock.Now = Clock.Now.AddMinutes(80);
+        using var resumed = await RecordAsync(id, sample with { Sample = 1, ListenedMs = 15000 });
+        var queue = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+
+        resumed.EnsureSuccessStatusCode();
+        var rows = await ReadSignalsAsync(session);
+        rows.Should().HaveCount(2).And.OnlyContain(row => row.SessionStartedAt == null);
+        queue.WaveRefreshDue.Should().BeFalse();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task RecordPlayback_StoresSkipOnce_WhenFirstSampleRacesTransitionOnAnotherHost(bool reportFirst)
+    {
+        var session = await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var queue = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        var target = new Target("entry", EntryId: queue.Upcoming[0].EntryId);
+        var request = new PrepareRequest(target, SkippedEntryId: playing.PreparationId, AdvanceCount: 1);
+        using var prepared = await Client.PostAsJsonAsync("/preparations", request);
+        prepared.EnsureSuccessStatusCode();
+        var next = (await prepared.Content.ReadFromJsonAsync<Preparation>())!;
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        var id = Guid.NewGuid();
+        var first = FirstSample with { PreparationId = playing.PreparationId, ListenedMs = 5000 };
+        if (reportFirst)
+        {
+            using var saved = await phone.PutAsJsonAsync($"/history/{id}", first);
+            saved.EnsureSuccessStatusCode();
+        }
+
+        using var switched = await ActivateAsync(next, queue.Revision);
+        switched.EnsureSuccessStatusCode();
+        using var late = await phone.PutAsJsonAsync($"/history/{id}", first);
+
+        late.EnsureSuccessStatusCode();
+        var row = (await ReadSignalsAsync(session)).Should().ContainSingle().Which;
+        row.EntryId.Should().Be(playing.PreparationId);
+        row.Skipped.Should().BeTrue();
+        row.Explicit.Should().BeTrue();
+        row.ListenedMs.Should().Be(5000);
+    }
+
+    [Test]
+    public async Task RecordPlayback_CountsAutomaticCategoryOnce_AcrossResumeAndRepeat()
+    {
+        var session = await RegisterAsync();
+        using var prepared = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("wave")));
+        prepared.EnsureSuccessStatusCode();
+        var first = (await prepared.Content.ReadFromJsonAsync<Preparation>())!;
+        using var start = await ActivateAsync(first, 0);
+        start.EnsureSuccessStatusCode();
+        var sample = new PlaySample(0, first.Track.TrackId, first.SourceId, Clock.Now, 35000, 35000, first.PreparationId);
+        using var saved = await RecordAsync(Guid.NewGuid(), sample);
+        saved.EnsureSuccessStatusCode();
+
+        using var resume = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("current")));
+        resume.EnsureSuccessStatusCode();
+        var second = (await resume.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activated = await ActivateAsync(second, 1);
+        activated.EnsureSuccessStatusCode();
+        var continued = sample with { StartedAt = Clock.Now.AddMinutes(1), PreparationId = second.PreparationId };
+        using var more = await RecordAsync(Guid.NewGuid(), continued);
+        using var repeat = await RecordAsync(Guid.NewGuid(), continued with { StartedAt = Clock.Now.AddMinutes(2) });
+
+        more.EnsureSuccessStatusCode();
+        repeat.EnsureSuccessStatusCode();
+        var rows = await ReadSignalsAsync(session);
+        rows.Should().HaveCount(3).And.OnlyContain(row => row.EntryId == first.PreparationId && !row.Explicit);
+        rows.Should().ContainSingle(row => row.Category == WaveCategories.New);
+        rows.Count(row => row.Category is null).Should().Be(2);
+    }
+
+    [TestCase(true, WaveCategories.Favorite)]
+    [TestCase(false, WaveCategories.New)]
+    public async Task RecordPlayback_FreezesAccountLikesAtFirstSound_WhenLikeChangesBeforeAndAfterStart(
+        bool likedAtStart, string expected)
+    {
+        var session = await RegisterAsync();
+        var path = $"/collection/likes/{VideoId}";
+        if (!likedAtStart)
+        {
+            using var initial = await Client.PutAsync(path, null);
+            initial.EnsureSuccessStatusCode();
+        }
+        var queue = await StartAutomaticAsync();
+        queue.Current!.Category.Should().NotBe(expected);
+        using var before = likedAtStart ? await Client.PutAsync(path, null) : await Client.DeleteAsync(path);
+        before.EnsureSuccessStatusCode();
+        var id = Guid.NewGuid();
+        var sample = FirstSample with
+        {
+            PreparationId = queue.CurrentPreparationId,
+            LikedTrackIds = likedAtStart ? [] : [VideoId]
+        };
+
+        using var first = await RecordAsync(id, sample);
+        first.EnsureSuccessStatusCode();
+        using var after = likedAtStart ? await Client.DeleteAsync(path) : await Client.PutAsync(path, null);
+        after.EnsureSuccessStatusCode();
+        using var progress = await RecordAsync(id, sample with { Sample = 1, ListenedMs = 20000 });
+
+        progress.EnsureSuccessStatusCode();
+        (await ReadSignalsAsync(session)).Should().ContainSingle().Which.Category.Should().Be(expected);
+    }
+
+    [TestCase(true, WaveCategories.Favorite)]
+    [TestCase(false, WaveCategories.Familiar)]
+    public async Task RecordPlayback_ChecksOtherPublications_WhenAnotherDeviceReactsBeforeFirstSound(
+        bool liked, string expected)
+    {
+        var session = await RegisterAsync();
+        Resolver.Titles[VideoId] = "Название из аудиопотока";
+        var queue = await StartAutomaticAsync();
+        queue.Current!.Category.Should().Be(WaveCategories.New);
+        await using var host = CreateApplication();
+        using var phone = CreateClientWithSameSession(host);
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var copy = new CollectionTrack
+        {
+            UserId = session.Profile.UserId, TrackId = "ym:111", Kind = TrackKinds.Music,
+            Title = "Artist - Song (Official Audio)", Artist = "Artist", DurationMs = 182000
+        };
+        if (liked)
+            database.CollectionTracks.Add(copy);
+        var prior = new Listening
+        {
+            UserId = copy.UserId, PlayId = Guid.NewGuid(), TrackId = copy.TrackId, SourceId = "ym_111",
+            Title = copy.Title, Artist = copy.Artist, DurationMs = copy.DurationMs, Kind = copy.Kind,
+            StartedAt = Clock.Now.AddMinutes(-3)
+        };
+        prior.TryUpdate(0, 100000, 100000);
+        database.Listenings.Add(prior);
+        await database.SaveChangesAsync();
+
+        var id = Guid.NewGuid();
+        var sample = FirstSample with { PreparationId = queue.CurrentPreparationId };
+        using var first = await phone.PutAsJsonAsync($"/history/{id}", sample);
+
+        first.EnsureSuccessStatusCode();
+        (await ReadSignalsAsync(session)).Single(row => row.PlayId == id).Category.Should().Be(expected);
+    }
+
+    [Test]
+    public async Task RecordGuestPlayback_RejectsAccountCredentials_WithoutWritingHistory()
+    {
+        await RegisterAsync();
+        await PrepareAndActivateAsync();
+
+        using var response = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", FirstSample);
+
+        await AssertProblemAsync(response, HttpStatusCode.Unauthorized, "unauthorized");
+        (await GetHistoryAsync()).Items.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task GetHistory_PagesRepeatedTracks_WhenStartTimesMatchAndNewRowsArrive()
     {
         await RegisterAsync();
@@ -196,6 +439,28 @@ public sealed class HistoryControllerTests : AccountFixture
 
     private Task<HttpResponseMessage> RecordAsync(Guid id, PlaySample sample) =>
         Client.PutAsJsonAsync($"/history/{id}", sample);
+
+    private async Task<PlaybackQueue> StartAutomaticAsync()
+    {
+        Search.Results = [new(VideoId, "Song", "Artist", TimeSpan.FromMinutes(3), TrackKinds.Music)];
+        var request = new PrepareRequest(new Target("wave", MoodId: "focus"));
+        using var prepared = await Client.PostAsJsonAsync("/preparations", request);
+        prepared.EnsureSuccessStatusCode();
+        var ready = (await prepared.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activated = await ActivateAsync(ready, 0);
+        activated.EnsureSuccessStatusCode();
+
+        return (await activated.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+    }
+
+    private async Task<Listening[]> ReadSignalsAsync(Session session)
+    {
+        await using var host = CreateApplication();
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        return await database.Listenings.Where(row => row.UserId == session.Profile.UserId).ToArrayAsync();
+    }
 
     private async Task<HistoryPage> GetHistoryAsync(string query = "") =>
         (await Client.GetFromJsonAsync<HistoryPage>("/history" + query))!;
