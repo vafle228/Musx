@@ -43,7 +43,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
   const { player, openPlayer } = useMusic()
   const playing = player.current ?? player.queue[0]
   const { downloads } = player
-  const saved = downloads.tracks.find(item => item.song.trackId === song.trackId)
+  const saved = downloads.find(song)
 
   return <Actions label={song.title} close={close}>
     {!active &&
@@ -71,7 +71,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
       {!saved?.single && <Button variant="quiet" disabled={!!downloads.progress}
         onClick={() => downloads.saveSong(song)}>{saved ? 'Сохранить отдельно' : 'Сохранить на устройство'}</Button>}
       {saved && <Button variant="quiet" className="remove" disabled={!!downloads.progress}
-        onClick={() => downloads.remove(song.trackId!)}>Удалить с устройства</Button>}
+        onClick={() => downloads.removeTrack(song.trackId!)}>Удалить с устройства</Button>}
     </>}
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
       {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}

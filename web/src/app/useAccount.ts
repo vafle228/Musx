@@ -8,6 +8,12 @@ export type Session = Access & { profile: Profile }
 const sessionKey = 'musx.session'
 const downloadKey = 'musx.downloads.owner'
 
+export function forgetDeviceAccess() {
+  try {
+    localStorage.removeItem(downloadKey)
+  } catch { /* Хранилище отключено. */ }
+}
+
 // При холодном старте без сети нужны только загрузки. Токен и профиль здесь не сохраняем.
 function deviceAccess(access?: Access): { owner: string; expiresAt: string } | undefined {
   try {
@@ -27,9 +33,23 @@ function storedAccess(): Access | undefined {
   }
 }
 
+// Сеанс может быть длиннее предельной задержки setTimeout.
+function scheduleExpiry(expiresAt: string, expire: () => void) {
+  const end = Date.parse(expiresAt)
+  let timer: number
+  function check() {
+    const remaining = end - Date.now()
+    if (remaining <= 0) expire()
+    else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647))
+  }
+  check()
+  return () => clearTimeout(timer)
+}
+
 export function useAccount() {
   const [access, setAccess] = useState(storedAccess)
   const [local, setLocal] = useState(() => !navigator.onLine ? deviceAccess(access) : undefined)
+  const [probe, setProbe] = useState(() => !access && navigator.onLine ? deviceAccess() : undefined)
   const [profile, setProfile] = useState<Profile>()
   const [profileSave, setProfileSave] = useState<'ready' | 'saving' | 'failed'>('ready')
   const [failed, setFailed] = useState(false)
@@ -42,11 +62,12 @@ export function useAccount() {
       sessionStorage.removeItem(downloadKey)
       if (next) sessionStorage.setItem(sessionKey, JSON.stringify(next))
       else sessionStorage.removeItem(sessionKey)
-      if (next || deviceAccess()?.expiresAt === access?.expiresAt) localStorage.removeItem(downloadKey)
+      if (next || deviceAccess()?.expiresAt === access?.expiresAt) forgetDeviceAccess()
     } catch {
       // Данные для повторного входа в этой вкладке недоступны.
     }
     setAccess(next)
+    setProbe(undefined)
     setLocal(undefined)
     setProfile(session?.profile)
     setProfileSave('ready')
@@ -64,26 +85,39 @@ export function useAccount() {
     } catch { /* Без хранилища при следующем входе понадобится сеть. */ }
   }
 
+  // Подключение к Wi-Fi не гарантирует доступ к MusX. Без токена проверяем
+  // только доступность сервера, а после ответа сверяем допуск на случай выхода в другой вкладке.
+  useEffect(() => {
+    if (!probe) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)])
+    void request('/health', signal, 'GET', undefined, null).catch(() => {
+      const saved = deviceAccess()
+      if (!controller.signal.aborted && saved?.owner === probe.owner && saved.expiresAt === probe.expiresAt)
+        setLocal(saved)
+    })
+    return () => controller.abort()
+  }, [probe])
+
   // В новой вкладке без сети нет сеанса. Закрываем локальную библиотеку при
   // выходе в соседней вкладке и по исходному сроку доступа к загрузкам.
   useEffect(() => {
     if (access || !local) return
     const { owner, expiresAt } = local
-    let timer: number
-    function check() {
-      const remaining = Date.parse(expiresAt) - Date.now()
-      if (remaining <= 0 || deviceAccess()?.owner !== owner) setLocal(undefined)
-      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647))
+    const cancel = scheduleExpiry(expiresAt, () => setLocal(undefined))
+    function checkOwner() {
+      const saved = deviceAccess()
+      if (saved?.owner !== owner || saved.expiresAt !== expiresAt) setLocal(undefined)
     }
     function onStorage(event: StorageEvent) {
-      if (event.key !== downloadKey && event.key !== null) return
-      clearTimeout(timer)
-      check()
+      if (event.key === downloadKey || event.key === null) checkOwner()
     }
-    check()
+    checkOwner()
     window.addEventListener('storage', onStorage)
+    window.addEventListener('pageshow', checkOwner)
     return () => {
-      clearTimeout(timer)
+      cancel()
+      window.removeEventListener('pageshow', checkOwner)
       window.removeEventListener('storage', onStorage)
     }
   }, [access, local])
@@ -92,8 +126,6 @@ export function useAccount() {
     if (!access) return
     const expire = () => change(undefined, true)
     const disconnect = connectAccount(access.accessToken, expire)
-    const expiresAt = Date.parse(access.expiresAt)
-    let timer: number
 
     // Дубликат вкладки наследует токен. Передаём только сигнал, каждая вкладка проверяет свой сеанс.
     function revalidate() {
@@ -109,18 +141,12 @@ export function useAccount() {
     }
     window.addEventListener('pageshow', onShow)
 
-    // Сеанс может быть длиннее предельной задержки setTimeout.
-    function check() {
-      const remaining = expiresAt - Date.now()
-      if (remaining <= 0) expire()
-      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647))
-    }
-    check()
+    const cancel = scheduleExpiry(access.expiresAt, expire)
     return () => {
       window.removeEventListener('pageshow', onShow)
       channel.current?.close()
       channel.current = null
-      clearTimeout(timer)
+      cancel()
       disconnect()
     }
   }, [access])
@@ -143,9 +169,14 @@ export function useAccount() {
   useEffect(() => {
     if (!access || !failed) return
     const retry = () => setFailed(false)
+    // Событие online может прийти раньше, чем восстановится доступ к API.
+    const timer = local && navigator.onLine ? window.setTimeout(retry, 15_000) : undefined
     window.addEventListener('online', retry)
-    return () => window.removeEventListener('online', retry)
-  }, [access, failed])
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', retry)
+    }
+  }, [access, failed, local])
 
   async function logout() {
     if (!access) return
@@ -181,6 +212,10 @@ export function useAccount() {
 
   function passwordChanged() {
     // Вкладка со ссылкой может быть открыта без входа или под другим аккаунтом.
+    setProbe(undefined)
+    setLocal(undefined)
+    forgetDeviceAccess()
+    try { sessionStorage.removeItem(downloadKey) } catch { /* Хранилище отключено. */ }
     if (window.BroadcastChannel) {
       const reset = new BroadcastChannel(sessionKey)
       reset.postMessage('reset')

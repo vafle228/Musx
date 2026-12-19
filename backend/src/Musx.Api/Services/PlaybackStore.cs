@@ -128,14 +128,11 @@ public sealed class PlaybackStore
             ON CONFLICT ("UserId", "TrackId") DO UPDATE SET "Track" = EXCLUDED."Track"
             """, cancellationToken);
 
-    internal async Task<Track> LockDownloadAsync(Guid userId, string trackId, CancellationToken cancellationToken)
+    internal async Task<Track> GetDownloadAsync(Guid userId, string trackId, CancellationToken cancellationToken)
     {
-        // У слушателя может ещё не быть очереди. Повторные отчёты с двух хостов
-        // сериализуем по карточке, в том числе при первом запуске на устройстве.
-        var metadata = await database.DownloadMetadata.FromSql($"""
-            SELECT * FROM "DownloadMetadata"
-            WHERE "UserId" = {userId} AND "TrackId" = {trackId} FOR UPDATE
-            """).SingleOrDefaultAsync(cancellationToken) ?? throw new ApiException(ApiErrors.UnknownPlayback);
+        var metadata = await database.DownloadMetadata.AsNoTracking()
+            .SingleOrDefaultAsync(row => row.UserId == userId && row.TrackId == trackId, cancellationToken)
+            ?? throw new ApiException(ApiErrors.UnknownPlayback);
 
         return JsonSerializer.Deserialize<Track>(metadata.Track)!;
     }

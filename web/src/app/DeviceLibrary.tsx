@@ -40,7 +40,7 @@ function LocalTracks({ songs }: { songs: Song[] }) {
           <Icon name="next" />Поставить следующим
         </Button>}
         <Button variant="quiet" className="remove" disabled={!!player.downloads.progress}
-          onClick={() => player.downloads.remove(song.trackId!)}>Удалить с устройства</Button>
+          onClick={() => player.downloads.removeTrack(song.trackId!)}>Удалить с устройства</Button>
       </Actions>}
     </div>
   })
@@ -48,7 +48,7 @@ function LocalTracks({ songs }: { songs: Song[] }) {
 
 export function DeviceLibrary({ needsLogin }: { needsLogin: boolean }) {
   const { player, go } = useMusic()
-  const { tracks, albums, error, progress, remove } = player.downloads
+  const { tracks, albums, error, progress, removeAlbum } = player.downloads
   const [opened, setOpened] = useState<string>()
   const online = useSyncExternalStore(subscribe, () => navigator.onLine)
   const singles = tracks.filter(file => file.single).map(file => file.song)
@@ -67,10 +67,7 @@ export function DeviceLibrary({ needsLogin }: { needsLogin: boolean }) {
     {error ? <p role="alert">{error}</p> : !tracks.length ?
       <p>Здесь будут треки и альбомы для прослушивания без сети. В меню трека выбери «Сохранить на устройство».</p>
       : <p className="device-status">
-        <span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-          strokeLinecap="round" aria-hidden="true">
-          <path d="M2 8a13 13 0 0 1 17 0M5 12a8 8 0 0 1 11 0M8 16a4 4 0 0 1 5 0M10.5 19v.4M21 11v4m0 3v.4" />
-        </svg>{online ? 'Доступно без сети' : 'Без сети · Эту музыку можно слушать'}</span>
+        <span><Icon name="check" size={16} />{online ? 'Доступно без сети' : 'Без сети · Эту музыку можно слушать'}</span>
         <span>{trackCount(shown.length)} · {bytes}</span>
       </p>}
     {needsLogin && online && <Button variant="secondary" onClick={() => go('profile')}>Войти для синхронизации истории</Button>}
@@ -78,7 +75,7 @@ export function DeviceLibrary({ needsLogin }: { needsLogin: boolean }) {
       <div className="album-controls">
         <Button onClick={() => player.playLocal(selected.songs)}><Icon name="play" />Слушать</Button>
         <Button variant="quiet" className="danger" disabled={!!progress}
-          onClick={() => remove(selected.id, true)}>Удалить альбом с устройства</Button>
+          onClick={() => removeAlbum(selected.id)}>Удалить альбом с устройства</Button>
       </div>
       <LocalTracks songs={selected.songs} />
     </> : <div className="device-lists">

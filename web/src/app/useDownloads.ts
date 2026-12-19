@@ -4,6 +4,7 @@ import { ApiError, getToken } from './api'
 import { trackSong, type Song } from './catalog'
 import { listDownloads, removeAlbum, removeDownload, saveDownload, type Downloads, type OfflineAlbum } from './offlineStore'
 import { reserveAudio } from './playbackApi'
+import { forgetDeviceAccess } from './useAccount'
 import type { Playlist } from './useCollection'
 
 const empty: Downloads = { tracks: [], albums: [] }
@@ -39,7 +40,7 @@ async function download(owner: string, token: string, song: Song, signal: AbortS
     track.cover = await image
     delete track.largeCover
     signal.throwIfAborted()
-    await saveDownload(owner, track, file, album)
+    await saveDownload(owner, track, signal, file, album)
   } finally {
     ticket.cancel()
   }
@@ -104,8 +105,9 @@ export function useDownloads(owner: string, token?: string, notify?: (text: stri
         if (signal.aborted) return
         setProgress(list ? `Сохраняем альбом · ${index + 1} из ${tracks.length}` : 'Сохраняем трек…')
         try {
-          if (saved.has(song.trackId)) await saveDownload(owner, song, undefined, album)
+          if (saved.has(song.trackId)) await saveDownload(owner, song, signal, undefined, album)
           else await download(owner, sessionToken, song, signal, album)
+          if (owner === 'guest') forgetDeviceAccess()
           // Вкладку могут закрыть до конца альбома. Первый файл уже доступен при перезапуске.
           if (!signal.aborted && !saved.size && tracks.length > 1) await refresh()
           saved.add(song.trackId)
@@ -132,19 +134,21 @@ export function useDownloads(owner: string, token?: string, notify?: (text: stri
     }
   }
 
-  async function remove(id: string, album = false) {
+  async function remove(id: string, type: 'track' | 'album') {
     if (active.current) return
     try {
-      if (album) await removeAlbum(owner, id)
+      if (type === 'album') await removeAlbum(owner, id)
       else await removeDownload(owner, id)
       channel.current?.postMessage('changed')
       await refresh()
-      notify?.(album ? 'Альбом удалён с устройства' : 'Трек удалён с устройства')
+      notify?.(type === 'album' ? 'Альбом удалён с устройства' : 'Трек удалён с устройства')
     } catch {
       notify?.('Не удалось удалить загрузку')
     }
   }
 
-  return { ...data, error, progress, cancel: () => active.current?.abort(), remove,
+  return { ...data, error, progress, cancel: () => active.current?.abort(),
+    removeTrack: (id: string) => remove(id, 'track'), removeAlbum: (id: string) => remove(id, 'album'),
+    find: (song: Song) => data.tracks.find(item => item.song.trackId === song.trackId),
     saveSong: (song: Song) => save([song]), saveAlbum: (list: Playlist) => save(list.tracks, list) }
 }

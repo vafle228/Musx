@@ -50,7 +50,12 @@ public sealed class Listening
 
         // Первый отчёт приходит по событию playing. Пауза и перемотка тишину не прерывают.
         if (now.HasValue && (Sample < 0 || listenedMs > ListenedMs))
-            LastSoundAt = now;
+        {
+            // Поздняя синхронизация не прерывает тишину в день отправки отчёта.
+            LastSoundAt = Offline && listenedMs < (now.Value - StartedAt).TotalMilliseconds
+                ? StartedAt.AddMilliseconds(listenedMs)
+                : now;
+        }
 
         Sample = sample;
         Ended = ended;

@@ -131,12 +131,63 @@ public sealed class PlaySignals
     internal async Task DetectBreakAsync(
         PlaybackOwner owner, Listening row, DateTimeOffset? previous, CancellationToken cancellationToken)
     {
-        if (row.LastSoundAt is not { } now || now - previous < SessionBreak)
+        if (row.LastSoundAt is not { } now || now == previous)
+            return;
+
+        if (row.Offline)
+        {
+            await InsertOfflineSoundAsync(row, previous, now, cancellationToken);
+            return;
+        }
+
+        if (now - previous < SessionBreak)
             return;
 
         // До сохранения отчёта видим последнее звучание на всех устройствах, включая это.
         var last = await LastSoundAsync(owner, cancellationToken);
         if (now - last >= SessionBreak)
+            row.SessionStartedAt = last + SessionBreak;
+    }
+
+    private async Task InsertOfflineSoundAsync(
+        Listening row, DateTimeOffset? previous, DateTimeOffset end, CancellationToken cancellationToken)
+    {
+        // Восстанавливаем интервал звука, даже если первым пришёл итоговый отчёт о длинном миксе.
+        var start = previous ?? (row.StartedAt < end ? row.StartedAt : end);
+        var history = database.Listenings.Where(item => item.UserId == row.UserId && item.PlayId != row.PlayId);
+        var last = previous ?? await history.Where(item => item.LastSoundAt <= start)
+            .MaxAsync(item => item.LastSoundAt, cancellationToken);
+
+        // Внутри интервала достаточно границ сессий и одного запуска, пересекающего его начало.
+        // После конца измениться может только ближайший перерыв.
+        var within = history.Where(item => item.LastSoundAt > start && item.LastSoundAt <= end);
+        var overlap = within.Where(item => item.SessionStartedAt == null && item.StartedAt <= start)
+            .OrderByDescending(item => item.LastSoundAt).Take(1);
+        var later = await within.Where(item => item.SessionStartedAt != null).Concat(overlap)
+            .Concat(history.Where(item => item.LastSoundAt > end).OrderBy(item => item.LastSoundAt).Take(1))
+            .ToArrayAsync(cancellationToken);
+        foreach (var next in later)
+        {
+            // При возобновлении одного запуска его LastSoundAt уже перезаписан.
+            // Начало предшествующей паузы известно из сохранённой границы.
+            var pausedAt = next.SessionStartedAt - SessionBreak;
+            if (pausedAt >= end)
+                continue;
+            if (pausedAt < start && (last is null || pausedAt > last))
+                last = pausedAt;
+
+            var resumed = next.StartedAt < next.SessionStartedAt;
+            var first = resumed || next.StartedAt > next.LastSoundAt ? next.LastSoundAt : next.StartedAt;
+            if (first <= start)
+            {
+                last = start;
+                continue;
+            }
+
+            next.SessionStartedAt = first - end >= SessionBreak ? end + SessionBreak : null;
+        }
+
+        if (start - last >= SessionBreak)
             row.SessionStartedAt = last + SessionBreak;
     }
 

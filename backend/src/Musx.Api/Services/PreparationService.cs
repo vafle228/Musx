@@ -17,6 +17,8 @@ public sealed class PreparationService
 {
     public const string PreloadLimiterKey = "preload";
 
+    private const string DownloadTarget = "download";
+    private const string ManualOrigin = "manual";
     private static readonly TimeSpan PreparationTimeout = TimeSpan.FromSeconds(45);
 
     private readonly ConcurrencyLimiter limiter;
@@ -57,7 +59,7 @@ public sealed class PreparationService
         PrepareRequest request,
         CancellationToken cancellationToken)
     {
-        var download = request.Target?.Type == "download";
+        var download = request.Target?.Type == DownloadTarget;
         var item = await RunAsync(token => download
             ? PrepareDownloadAsync(owner, baseUrl, request, token)
             : PreparePlaybackAsync(owner, baseUrl, request, token), cancellationToken, request.Preload || download);
@@ -75,11 +77,13 @@ public sealed class PreparationService
             throw new ApiException(ApiErrors.InvalidRequest);
 
         EntryFactory.ValidateTrack(id, request.SourceId);
+
         var connection = TrackFactory.IsYandex(id) ? connections.Require(owner) : null;
         var track = await wave.TrackForPreparationAsync(owner, id, cancellationToken);
         var prepared = await PrepareTrackAsync(id, connection, cancellationToken);
         var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
-        var item = PreparationFactory.Create(ticket, EntryFactory.Create(track, "manual", request.SourceId), download: true);
+        var item = PreparationFactory.Create(ticket, EntryFactory.Create(track, ManualOrigin, request.SourceId), download: true);
+
         if (!owner.Guest)
             await store.RememberDownloadAsync(owner.Id, item.Preparation.Track, cancellationToken);
 

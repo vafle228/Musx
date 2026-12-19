@@ -7,7 +7,6 @@ using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
-using Musx.Infrastructure.Persistence.Configurations;
 using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.Services;
@@ -66,6 +65,7 @@ public sealed class HistoryService
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
             || sample.Offline && (owner.Guest || sample.PreparationId is not null || sample.LikedTrackIds is not null)
+            || sample.OfflineEntry is { } entry && (!sample.Offline || entry.Id == Guid.Empty)
             || !PlayedRanges.IsValid(sample.PlayedRangesMs, sample.ListenedMs)
             || sample.MediaDurationMs is <= 0 || sample.MediaDurationMs.HasValue && !sample.Ended
             || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId)
@@ -88,10 +88,13 @@ public sealed class HistoryService
     private async Task RecordAccountAsync(
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
-        // Такой же порядок блокировок, как при переходе. Если переход первым записал пропуск,
-        // запоздалый первый отчёт подхватит его из снимка той же очереди.
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        var download = sample.Offline ? await playback.LockDownloadAsync(owner.Id, sample.TrackId, cancellationToken) : null;
+        // Поздний отчёт может изменить границу сессии в другой строке. До чтения запуска
+        // согласуем записи всех устройств, даже если у слушателя ещё нет общей очереди.
+        await database.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({owner.Id}::text, 0))", cancellationToken);
+
+        // Если переход первым записал пропуск, запоздалый первый отчёт подхватит его из снимка очереди.
         var saved = sample.Offline ? null : await playback.LockPlaybackAsync(owner.Id, cancellationToken)
             ?? throw new ApiException(ApiErrors.UnknownPlayback);
         var row = await database.Listenings.FindAsync([owner.Id, playId], cancellationToken);
@@ -103,7 +106,7 @@ public sealed class HistoryService
                 item => item.UserId == owner.Id && item.EntryId == play.EntryId, cancellationToken))
                 play = play with { Category = null };
 
-            row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, download, cancellationToken);
+            row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
             database.Listenings.Add(row);
         }
 
@@ -119,16 +122,7 @@ public sealed class HistoryService
             saved.StartedAt = row.StartedAt;
         }
 
-        try
-        {
-            await database.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException exception) when (PostgresErrors.IsUniqueViolation(exception, ListeningConfiguration.PrimaryKey))
-        {
-            // Один playId одновременно пришёл для разных загрузок или для очереди и загрузки.
-            throw new ApiException(ApiErrors.SampleConflict, exception);
-        }
-
+        await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -150,7 +144,7 @@ public sealed class HistoryService
                 if (play?.Category is not null && rows.Any(item => item.EntryId == play.EntryId))
                     play = play with { Category = null };
 
-                row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, null, cancellationToken);
+                row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
             }
             else
                 row = rows[index].Snapshot();
@@ -175,20 +169,33 @@ public sealed class HistoryService
     {
         var newer = sample.Sample > row.Sample;
         var previous = row.LastSoundAt;
-        var soundAt = clock.GetUtcNow();
-        // Догрузка истории не должна обнулять перерыв в прослушивании в день синхронизации.
-        if (sample.Offline && sample.ListenedMs < (soundAt - startedAt).TotalMilliseconds)
-            soundAt = startedAt.AddMilliseconds(sample.ListenedMs);
 
         if (row.Offline != sample.Offline || row.TrackId != sample.TrackId || row.StartedAt != startedAt
-            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, soundAt,
+            || sample.Offline && !MatchesLocalEntry(row, sample)
+            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow(),
                 sample.PlayedRangesMs, sample.MediaDurationMs))
             throw new ApiException(ApiErrors.SampleConflict);
 
         if (newer)
+        {
+            row.Skipped |= sample.OfflineEntry?.Skipped ?? false;
             await signals.DetectBreakAsync(owner, row, previous, cancellationToken);
+        }
 
         return newer;
+    }
+
+    // Даже с тем же UUID локальный автоповтор не объединяется с позицией общей очереди.
+    private static string? LocalEntryId(PlaySample sample) =>
+        sample.OfflineEntry is { } entry ? $"offline-{entry.Id:N}" : null;
+
+    private static bool MatchesLocalEntry(Listening row, PlaySample sample)
+    {
+        if (row.EntryId != LocalEntryId(sample) || row.Explicit != (sample.OfflineEntry?.Explicit ?? false))
+            return false;
+
+        var skipped = sample.OfflineEntry?.Skipped ?? false;
+        return sample.Sample < row.Sample || row.Skipped == skipped || sample.Sample > row.Sample && skipped;
     }
 
     private static RecentPlay? ResolvePlay(PlaybackSession session, string? currentPreparationId, PlaySample sample)
@@ -209,11 +216,13 @@ public sealed class HistoryService
 
     private async Task<Listening> CreateListeningAsync(
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, PlaybackSession session,
-        RecentPlay? play, Track? download, CancellationToken cancellationToken)
+        RecentPlay? play, CancellationToken cancellationToken)
     {
-        var track = download ?? play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
-            ? session.Queue.Current.Track
-            : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
+        var track = sample.Offline
+            ? await playback.GetDownloadAsync(owner.Id, sample.TrackId, cancellationToken)
+            : play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
+                ? session.Queue.Current.Track
+                : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
         if (track is null && !owner.Guest)
             track = playback.GetActivatedTrack(owner.Id, sample.TrackId);
         if (track is null)
@@ -224,10 +233,10 @@ public sealed class HistoryService
             UserId = owner.Id,
             PlayId = playId,
             Offline = sample.Offline,
-            EntryId = play?.EntryId,
+            EntryId = play?.EntryId ?? LocalEntryId(sample),
             ActivatedAt = sample.Offline ? null : play?.ActivatedAt ?? clock.GetUtcNow(),
             CatalogRecording = play?.CatalogRecording,
-            Explicit = play?.Explicit ?? false,
+            Explicit = play?.Explicit ?? sample.OfflineEntry?.Explicit ?? false,
             Category = play?.Category is null ? null
                 : await signals.CategoryAsync(owner, session, track, play, sample.LikedTrackIds, cancellationToken),
             Skipped = play?.Skipped ?? false,

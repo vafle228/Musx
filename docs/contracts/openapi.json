@@ -3954,6 +3954,27 @@
           }
         }
       },
+      "OfflineEntry": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "explicit": {
+            "type": "boolean",
+            "default": false
+          },
+          "skipped": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
+      },
       "PlaybackQueue": {
         "required": [
           "revision",
@@ -4159,6 +4180,16 @@
           "offline": {
             "type": "boolean",
             "default": false
+          },
+          "offlineEntry": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OfflineEntry"
+              }
+            ]
           }
         },
         "additionalProperties": false

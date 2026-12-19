@@ -28,10 +28,12 @@ function audio() {
 const button = (page: Page, name: string | RegExp) =>
   page.getByRole('button', { name, exact: typeof name === 'string' })
 
-async function source(page: Page, account = false, open = true) {
+async function source(page: Page, { account = false, open = true } = {}) {
   const file = audio()
   const prepared: string[] = []
-  const reports: { path: string; data: { sample: number; listenedMs: number } }[] = []
+  const reports: { path: string; data: {
+    sample: number; listenedMs: number; offlineEntry: { id: string; explicit: boolean; skipped: boolean }
+  } }[] = []
   const mutations: string[] = []
   if (account) await page.addInitScript(() => sessionStorage.setItem('musx.session', JSON.stringify({
     accessToken: 'listener', expiresAt: new Date(Date.now() + 120_000).toISOString(),
@@ -102,8 +104,28 @@ test('повреждённый ответ не оставляет загрузк
   await expect(page.locator('.downloads')).toContainText('129 КБ')
 })
 
+test('отмена во время чтения файла не записывает трек на устройство', async ({ page }) => {
+  await source(page)
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      if (this.type === 'audio/wav') {
+        document.body.dataset.reading = 'yes'
+        await new Promise(resolve => window.addEventListener('finish-read', resolve, { once: true }))
+      }
+      return read.call(this)
+    }
+  })
+  await saveSingle(page)
+  await expect(page.locator('body')).toHaveAttribute('data-reading', 'yes')
+  await button(page, 'Остановить').click()
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-read')))
+  await expect(page.getByText('Загрузка остановлена')).toBeVisible()
+  expect(await files(page)).toBe(0)
+})
+
 test('остановка альбома сохраняет готовые треки, повтор загружает только недостающие', async ({ page }) => {
-  const { prepared } = await source(page, true)
+  const { prepared } = await source(page, { account: true })
   await button(page, 'Коллекция').click()
   await button(page, /В дорогу.*2 трека/).click()
   const second = '**/api/media/' + tracks[1].trackId
@@ -121,7 +143,7 @@ test('остановка альбома сохраняет готовые тре
 })
 
 test('после выхода загрузки аккаунта не попадают в гостевую библиотеку', async ({ page }) => {
-  await source(page, true)
+  await source(page, { account: true })
   await saveSingle(page)
   await expect(page.getByText('Трек на устройстве')).toBeVisible()
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))
@@ -135,7 +157,7 @@ test('после выхода загрузки аккаунта не попад�
 })
 
 async function saveAlbum(page: Page) {
-  const api = await source(page, true)
+  const api = await source(page, { account: true })
   await saveSingle(page)
   await expect(page.getByText('Трек на устройстве')).toBeVisible()
   await button(page, 'Коллекция').click()
@@ -176,7 +198,8 @@ test('после возврата сети каждый локальный за�
   expect(reports).toHaveLength(0)
   await context.setOffline(false)
   await expect.poll(() => reports.at(-1)?.data.listenedMs).toBeGreaterThan(0)
-  expect(reports[0].data).toMatchObject({ offline: true, trackId: tracks[0].trackId })
+  expect(reports[0].data).toMatchObject({ offline: true, trackId: tracks[0].trackId,
+    offlineEntry: { explicit: false, skipped: false } })
   expect(reports[0].data).not.toHaveProperty('preparationId')
   await button(page, 'Воспроизвести').click()
   await expect(button(page, 'Пауза')).toBeVisible()
@@ -187,11 +210,39 @@ test('после возврата сети каждый локальный за�
   expect(mutations).toEqual([])
 })
 
+test('автоповтор выбранной песни сохраняет один выбор для волны и два запуска', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'WebKit на Windows не воспроизводит blob: в Audio')
+  const { reports } = await saveAlbum(page)
+  await button(page, /Включить На рассвете/).click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await button(page, 'Повторить трек').click()
+  await page.getByRole('slider', { name: 'Позиция воспроизведения' }).fill('7')
+  await expect.poll(() => new Set(reports.map(report => report.path)).size).toBe(2)
+  await button(page, 'Пауза').click()
+  const entry = reports[0].data.offlineEntry
+  expect(entry).toEqual({ id: reports[0].path.split('/').at(-1), explicit: true, skipped: false })
+  expect(reports.at(-1)?.data.offlineEntry).toEqual(entry)
+})
+
+test('после удаления текущей песни и раннего пропуска «Назад» не ведёт к удалённому файлу', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'WebKit на Windows не воспроизводит blob: в Audio')
+  const { reports } = await saveAlbum(page)
+  await button(page, /Слушать альбом В дорогу/).click()
+  await expect(button(page, 'Пауза')).toBeVisible()
+  await button(page, /Ещё о треке На рассвете/).click()
+  await button(page, 'Удалить с устройства').click()
+  await expect.poll(() => files(page)).toBe(1)
+  await button(page, 'Следующий трек').click()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Звёзды')
+  await expect(button(page, 'Предыдущий трек')).toBeDisabled()
+  await expect.poll(() => reports.some(report => report.data.offlineEntry.skipped)).toBe(true)
+})
+
 test.describe('собранный клиент', () => {
   test.use({ serviceWorkers: 'allow' })
   test('после закрытия вкладки загрузки доступны без сети и без токена', async ({ page, context, browserName }) => {
     test.skip(!process.env.PLAYWRIGHT_BASE_URL, 'Нужна сборка Vite')
-    await source(page, true)
+    await source(page, { account: true })
     await page.evaluate(async () => { await navigator.serviceWorker.ready })
     await saveSingle(page)
     await expect(page.getByText('Трек на устройстве')).toBeVisible()
@@ -213,7 +264,7 @@ test.describe('собранный клиент', () => {
     await context.setOffline(false)
     await button(next, 'Войти для синхронизации истории').click()
     await button(next, 'Войти').click()
-    await source(next, false, false)
+    await source(next, { open: false })
     await next.route('**/api/session', route => route.fulfill({ json: {
       accessToken: 'new-session', expiresAt: new Date(Date.now() + 120_000).toISOString(),
       profile: { userId: 'first', name: 'Мира', email: 'mira@example.test' },

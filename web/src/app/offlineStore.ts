@@ -5,6 +5,7 @@ export type Download = { song: Song; bytes: number; single: boolean; savedAt: nu
 export type Downloads = { tracks: Download[]; albums: OfflineAlbum[] }
 export type OfflineReport = {
   playId: string
+  offlineEntry?: { id: string; explicit: boolean; skipped: boolean }
   sample: number
   trackId: string
   sourceId: string
@@ -36,16 +37,24 @@ function openDatabase() {
 }
 
 // Успешный put ещё не гарантирует запись на диск, например при нехватке места.
-async function transaction<T>(stores: string[], mode: IDBTransactionMode, start: (tx: IDBTransaction) => T) {
+async function transaction<T>(stores: string[], mode: IDBTransactionMode, start: (tx: IDBTransaction) => T,
+  signal?: AbortSignal) {
   const db = await openDatabase()
+  let tx: IDBTransaction
+  function abort() {
+    try { tx.abort() } catch { /* Транзакция уже завершена. */ }
+  }
   try {
+    signal?.throwIfAborted()
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(stores, mode)
+      tx = db.transaction(stores, mode)
+      signal?.addEventListener('abort', abort)
       tx.onabort = () => reject(tx.error ?? new Error('Этого трека уже нет на устройстве'))
       const result = start(tx)
       tx.oncomplete = () => resolve(result)
     })
   } finally {
+    signal?.removeEventListener('abort', abort)
     db.close()
   }
 }
@@ -65,7 +74,7 @@ export async function readAudio(owner: string, trackId: string) {
   if (file) return new Blob([file.data], { type: file.type })
 }
 
-export async function saveDownload(owner: string, song: Song, audio?: Blob, album?: OfflineAlbum) {
+export async function saveDownload(owner: string, song: Song, signal: AbortSignal, audio?: Blob, album?: OfflineAlbum) {
   const id = song.trackId
   if (!id || audio?.size === 0) throw new Error('Не удалось прочитать трек')
   // В тестах WebKit возвращает UnknownError при записи Blob в IndexedDB.
@@ -97,7 +106,7 @@ export async function saveDownload(owner: string, song: Song, audio?: Blob, albu
       const trackIds = [...order].filter(key => saved.has(key))
       albums.put({ ...album, trackIds }, albumKey)
     }
-  })
+  }, signal)
 }
 
 function deleteTrack(tx: IDBTransaction, owner: string, trackId: string) {
@@ -143,7 +152,7 @@ export function removeAlbum(owner: string, albumId: string) {
 
 export async function pendingReports(owner: string): Promise<OfflineReport[]> {
   const request = await transaction(['reports'], 'readonly', tx => tx.objectStore('reports').getAll(ownedBy(owner)))
-  return request.result
+  return request.result.sort((a: OfflineReport, b: OfflineReport) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
 }
 
 export function saveReport(owner: string, report: OfflineReport) {

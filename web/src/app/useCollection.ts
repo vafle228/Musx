@@ -105,6 +105,8 @@ export function useCollection(token?: string, notify?: (text: string) => void) {
 
   useEffect(() => {
     if (!token) return
+    // Вход из локальной библиотеки того же слушателя сохраняет экземпляр плеера.
+    setLocalLikes([])
     void sync()
     const visible = () => { if (!document.hidden) void sync() }
     document.addEventListener('visibilitychange', visible)
