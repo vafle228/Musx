@@ -382,12 +382,13 @@ public sealed class YandexConnectionTests : AccountFixture
         Search.RequestCount.Should().Be(0);
     }
 
-    [Test]
-    public async Task Prepare_DeniesOtherAccountAndGuest_WhenIdIsKnown()
+    [TestCase("track")]
+    [TestCase("download")]
+    public async Task Prepare_DeniesOtherAccountAndGuest_WhenIdIsKnown(string target)
     {
         var first = await ConnectAsync();
         using var found = await Client.PostAsJsonAsync("/search", new { query = "mix", provider = "yandex" });
-        var request = new PrepareRequest(new Target("track", TrackId), SourceId);
+        var request = new PrepareRequest(new Target(target, TrackId), SourceId);
 
         await RegisterAsync();
         using var other = await Client.PostAsJsonAsync("/preparations", request);
@@ -399,14 +400,15 @@ public sealed class YandexConnectionTests : AccountFixture
         Resolver.RequestCount.Should().Be(0);
     }
 
-    [Test]
-    public async Task Prepare_KeepsYouTubePlaying_WhenOnlyPreviewIsAvailable()
+    [TestCase("track")]
+    [TestCase("download")]
+    public async Task Prepare_KeepsYouTubePlaying_WhenOnlyPreviewIsAvailable(string target)
     {
         await ConnectAsync();
         var playing = await PrepareAndActivateAsync();
         login.Music.Preview = true;
 
-        using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("track", TrackId), SourceId));
+        using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target(target, TrackId), SourceId));
 
         await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "track_unavailable");
         (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.Current!.EntryId.Should().Be(playing.PreparationId);
@@ -493,11 +495,12 @@ public sealed class YandexConnectionTests : AccountFixture
         (await previous.Content.ReadFromJsonAsync<PlaybackQueue>())!.Current!.SourceId.Should().Be("yt_" + VideoId);
     }
 
-    [Test]
-    public async Task Media_UsesMp3RangeWithoutMp4Index_AndRevokesTicketOnDisconnect()
+    [TestCase("track")]
+    [TestCase("download")]
+    public async Task Media_UsesMp3RangeWithoutMp4Index_AndRevokesTicketOnDisconnect(string target)
     {
         await ConnectAsync();
-        var track = await PrepareAsync(new PrepareRequest(new Target("track", TrackId), SourceId));
+        var track = await PrepareAsync(new PrepareRequest(new Target(target, TrackId), SourceId));
         using var get = new HttpRequestMessage(HttpMethod.Get, track.Media.Url);
         get.Headers.Range = new RangeHeaderValue(10, 19);
 
@@ -516,6 +519,27 @@ public sealed class YandexConnectionTests : AccountFixture
         Cdn.ReceivedAuthorization.Should().BeFalse();
         Cdn.RequestCount.Should().Be(1);
         await AssertProblemAsync(denied, HttpStatusCode.Unauthorized, "invalid_ticket");
+    }
+
+    [Test]
+    public async Task Download_RecordsLocalPlaybackAfterDisconnect_WithoutRequestingAnotherTicket()
+    {
+        await ConnectAsync();
+        var prepared = await PrepareAsync(new PrepareRequest(new Target("download", TrackId), SourceId));
+        var audio = await Client.GetByteArrayAsync(prepared.Media.Url);
+        using var disconnected = await Client.DeleteAsync(Path);
+        disconnected.EnsureSuccessStatusCode();
+        var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        var sample = new PlaySample(0, TrackId, SourceId, Clock.Now, 1000, 1000, Offline: true);
+
+        using var recorded = await Client.PutAsJsonAsync($"/history/{Guid.NewGuid()}", sample);
+
+        audio.LongLength.Should().Be(prepared.Media.SizeBytes);
+        recorded.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var history = await Client.GetFromJsonAsync<HistoryPage>("/history");
+        history!.Items.Single().Track.Should().BeEquivalentTo(prepared.Track);
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(queue);
+        Resolver.RequestCount.Should().Be(0);
     }
 
     [Test]

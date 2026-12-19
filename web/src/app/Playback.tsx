@@ -18,7 +18,7 @@ function playbackProps(player: Player) {
     liked: player.liked(song),
     onLike: () => player.like(song),
     less: player.feedbackForCurrent,
-    onLess: player.sendingFeedback || !song.trackId ? null : player.lessLikeThis,
+    onLess: player.local || player.sendingFeedback || !song.trackId ? null : player.lessLikeThis,
     modes: {
       repeat: player.repeat,
       onRepeat: player.toggleRepeat,
@@ -118,7 +118,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
         </div>
         <SeekBar value={player.position} duration={song.seconds} onSeek={player.seek} />
         <PlaybackControls {...controls} modes={compact ? undefined : modes} />
-        <WaveModes />
+        {player.local ? <small>На устройстве</small> : <WaveModes />}
       </section>
       <WaveFeedback />
     </div>
@@ -134,7 +134,7 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
 
 function QueueRow({ entry, index }: { entry: Entry; index: number }) {
   const { player } = useMusic()
-  const listLabel = player.waveActive ? 'Из подборки' : 'Из коллекции'
+  const listLabel = player.local ? 'На устройстве' : player.waveActive ? 'Из подборки' : 'Из коллекции'
   const [open, setOpen] = useState(false)
   return <div className="queue-row" onDragOver={e => e.preventDefault()} onDrop={e => {
     e.preventDefault()

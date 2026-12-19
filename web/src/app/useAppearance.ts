@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AppearanceValue } from '@musx/design'
 import { getToken, request } from './api'
 
@@ -22,6 +22,14 @@ export function useAppearance(token?: string, initial?: AppearanceValue) {
   const [status, setStatus] = useState<'ready' | 'saving' | 'saved' | 'failed'>('ready')
   const writes = useRef(Promise.resolve())
   const latest = useRef(value)
+
+  useEffect(() => {
+    if (token && initial) {
+      latest.current = initial
+      setValue(initial)
+      setStatus('ready')
+    }
+  }, [token])
 
   function change(next: AppearanceValue) {
     setValue(next)

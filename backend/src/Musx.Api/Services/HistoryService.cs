@@ -7,6 +7,7 @@ using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
+using Musx.Infrastructure.Persistence.Configurations;
 using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.Services;
@@ -64,6 +65,7 @@ public sealed class HistoryService
         PlaybackOwner owner, Guid playId, PlaySample sample, CancellationToken cancellationToken)
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
+            || sample.Offline && (owner.Guest || sample.PreparationId is not null || sample.LikedTrackIds is not null)
             || !PlayedRanges.IsValid(sample.PlayedRangesMs, sample.ListenedMs)
             || sample.MediaDurationMs is <= 0 || sample.MediaDurationMs.HasValue && !sample.Ended
             || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId)
@@ -89,18 +91,19 @@ public sealed class HistoryService
         // Такой же порядок блокировок, как при переходе. Если переход первым записал пропуск,
         // запоздалый первый отчёт подхватит его из снимка той же очереди.
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        var saved = await playback.LockPlaybackAsync(owner.Id, cancellationToken)
+        var download = sample.Offline ? await playback.LockDownloadAsync(owner.Id, sample.TrackId, cancellationToken) : null;
+        var saved = sample.Offline ? null : await playback.LockPlaybackAsync(owner.Id, cancellationToken)
             ?? throw new ApiException(ApiErrors.UnknownPlayback);
         var row = await database.Listenings.FindAsync([owner.Id, playId], cancellationToken);
         if (row is null)
         {
-            var session = JsonSerializer.Deserialize<PlaybackSession>(saved.Snapshot)!;
-            var play = ResolvePlay(session, saved.PreparationId, sample);
+            var session = saved is null ? PlaybackSession.Empty : JsonSerializer.Deserialize<PlaybackSession>(saved.Snapshot)!;
+            var play = saved is null ? null : ResolvePlay(session, saved.PreparationId, sample);
             if (play?.Category is not null && await database.Listenings.AnyAsync(
                 item => item.UserId == owner.Id && item.EntryId == play.EntryId, cancellationToken))
                 play = play with { Category = null };
 
-            row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
+            row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, download, cancellationToken);
             database.Listenings.Add(row);
         }
 
@@ -109,14 +112,23 @@ public sealed class HistoryService
 
         // Только активная подготовка может менять позицию. Для повторов на одном билете
         // сравниваем время старта, а не часы разных устройств.
-        if (sample.PreparationId is not null && saved.PreparationId == sample.PreparationId
+        if (sample.PreparationId is not null && saved?.PreparationId == sample.PreparationId
             && saved.TrackId == row.TrackId && (saved.StartedAt is null || saved.StartedAt <= row.StartedAt))
         {
             saved.PositionMs = row.ResumePositionMs();
             saved.StartedAt = row.StartedAt;
         }
 
-        await database.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await database.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (PostgresErrors.IsUniqueViolation(exception, ListeningConfiguration.PrimaryKey))
+        {
+            // Один playId одновременно пришёл для разных загрузок или для очереди и загрузки.
+            throw new ApiException(ApiErrors.SampleConflict, exception);
+        }
+
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -138,7 +150,7 @@ public sealed class HistoryService
                 if (play?.Category is not null && rows.Any(item => item.EntryId == play.EntryId))
                     play = play with { Category = null };
 
-                row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
+                row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, null, cancellationToken);
             }
             else
                 row = rows[index].Snapshot();
@@ -163,8 +175,13 @@ public sealed class HistoryService
     {
         var newer = sample.Sample > row.Sample;
         var previous = row.LastSoundAt;
-        if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
-            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow(),
+        var soundAt = clock.GetUtcNow();
+        // Догрузка истории не должна обнулять перерыв в прослушивании в день синхронизации.
+        if (sample.Offline && sample.ListenedMs < (soundAt - startedAt).TotalMilliseconds)
+            soundAt = startedAt.AddMilliseconds(sample.ListenedMs);
+
+        if (row.Offline != sample.Offline || row.TrackId != sample.TrackId || row.StartedAt != startedAt
+            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, soundAt,
                 sample.PlayedRangesMs, sample.MediaDurationMs))
             throw new ApiException(ApiErrors.SampleConflict);
 
@@ -192,9 +209,9 @@ public sealed class HistoryService
 
     private async Task<Listening> CreateListeningAsync(
         PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, PlaybackSession session,
-        RecentPlay? play, CancellationToken cancellationToken)
+        RecentPlay? play, Track? download, CancellationToken cancellationToken)
     {
-        var track = play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
+        var track = download ?? play?.PendingTrack ?? (session.Queue.Current?.Track.TrackId == sample.TrackId
             ? session.Queue.Current.Track
             : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId));
         if (track is null && !owner.Guest)
@@ -206,8 +223,9 @@ public sealed class HistoryService
         {
             UserId = owner.Id,
             PlayId = playId,
+            Offline = sample.Offline,
             EntryId = play?.EntryId,
-            ActivatedAt = play?.ActivatedAt ?? clock.GetUtcNow(),
+            ActivatedAt = sample.Offline ? null : play?.ActivatedAt ?? clock.GetUtcNow(),
             CatalogRecording = play?.CatalogRecording,
             Explicit = play?.Explicit ?? false,
             Category = play?.Category is null ? null

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { Artwork, Button, Icon, IconButton, formatMediaTime } from '@musx/design'
 import { albumKey, albums, catalog, songKey, trackCount, type Song } from './catalog'
 import { useMusic } from './music'
+import { DownloadAlbum } from './DeviceLibrary'
 import { PlayerCover } from './Playback'
 import { Track } from './Track'
 import { AddTracks, SaveAlbum } from './TrackSearch'
@@ -186,6 +187,7 @@ function Album({ list, album, editable, back }: { list?: Playlist; album?: Song;
             ? player.playCollection(list.id, tracks[0]) : player.startDemo(tracks[0], tracks.slice(1))}>
             <Icon name="play" />Слушать
           </Button>}
+          {list && !!tracks.length && <DownloadAlbum list={list} />}
           {editable && list ? <>
             <Button variant="secondary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
               {adding ? 'Готово' : '＋ Добавить треки'}

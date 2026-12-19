@@ -38,7 +38,8 @@ public sealed class PreparationsController : ControllerBase
 
     [HttpPost(Name = "PrepareAudio")]
     [Consumes(MediaTypeNames.Application.Json)]
-    [EndpointSummary("Подготовить звук для трека, волны, подборки или перехода по очереди")]
+    [EndpointSummary("Подготовить звук для воспроизведения или загрузки на устройство")]
+    [EndpointDescription("Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.")]
     [ProducesResponseType<Preparation>(Status201Created, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesProblem(Status404NotFound)]

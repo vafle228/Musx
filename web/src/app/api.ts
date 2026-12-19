@@ -1,4 +1,4 @@
-const desktop = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost'
+export const desktop = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost'
 const api = import.meta.env.VITE_MUSX_API_URL || (desktop ? 'http://127.0.0.1:8081' : '/api')
 
 function guestToken() {

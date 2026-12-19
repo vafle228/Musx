@@ -55,7 +55,10 @@ export function Collection() {
     <div className="collection-main">
     <div className="heading">
       <h1>Коллекция</h1>
-      <Button variant="quiet" onClick={() => go('history')}>История</Button>
+      <div className="collection-links">
+        <Button variant="quiet" onClick={() => go('history')}>История</Button>
+        <Button variant="quiet" onClick={() => go('downloads')}>На устройстве</Button>
+      </div>
     </div>
     <div className="favorites">
       <Icon name="heart" size={26} />

@@ -42,6 +42,8 @@ type SearchProps = {
 export function SongActions({ song, source, active = true, playlistId, close }: TrackProps & { close: () => void }) {
   const { player, openPlayer } = useMusic()
   const playing = player.current ?? player.queue[0]
+  const { downloads } = player
+  const saved = downloads.tracks.find(item => item.song.trackId === song.trackId)
 
   return <Actions label={song.title} close={close}>
     {!active &&
@@ -50,7 +52,7 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
       <Button variant="quiet" onClick={() => player.enqueue(song, true, source)}><Icon name="next" />Поставить следующим</Button>
       <Button variant="quiet" onClick={() => player.enqueue(song, false, source)}><Icon name="queue" />В конец очереди</Button>
     </>}
-    {active && song.trackId && <Button variant="quiet" disabled={player.sendingFeedback}
+    {active && song.trackId && !player.local && <Button variant="quiet" disabled={player.sendingFeedback}
       onClick={() => { openPlayer(); player.lessLikeThis() }}>
       {player.feedbackForCurrent ? 'Отменить «Меньше такого»' : 'Меньше такого'}
     </Button>}
@@ -64,6 +66,12 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
         onClick={() => player.library.setMembership(song, new Map([[playlistId, false]]))}>
         Убрать из альбома
       </Button>}
+    </>}
+    {song.trackId && <>
+      {!saved?.single && <Button variant="quiet" disabled={!!downloads.progress}
+        onClick={() => downloads.saveSong(song)}>{saved ? 'Сохранить отдельно' : 'Сохранить на устройство'}</Button>}
+      {saved && <Button variant="quiet" className="remove" disabled={!!downloads.progress}
+        onClick={() => downloads.remove(song.trackId!)}>Удалить с устройства</Button>}
     </>}
     <Button variant="quiet" onClick={() => player.like(song)}><Icon name="heart" />
       {player.liked(song) ? 'Убрать из «Мне нравится»' : 'Мне нравится'}

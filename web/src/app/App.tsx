@@ -4,6 +4,7 @@ import waveCover from '@musx/design/assets/wave-sleeve.webp'
 import { AccountForm, AccountPanel, RestoreAccount, type AccessMode } from './Account'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
+import { DeviceLibrary } from './DeviceLibrary'
 import { MusicContext, type Page } from './music'
 import { FullPlayer, Mini, Queue } from './Playback'
 import { PlaylistPicker } from './Playlists'
@@ -15,7 +16,8 @@ import { usePlayer } from './usePlayer'
 import { useTaste } from './useTaste'
 
 const sections = { home: 'Моя волна', search: 'Поиск', collection: 'Коллекция' }
-const names = { ...sections, history: 'История', seed: 'Моя волна', profile: 'Профиль', taste: 'Настроить волну' }
+const names = { ...sections, history: 'История', seed: 'Моя волна', profile: 'Профиль', taste: 'Настроить волну',
+  downloads: 'На устройстве' }
 const tabs = Object.keys(sections) as (keyof typeof sections)[]
 const platform = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'ios'
   : /Macintosh/.test(navigator.userAgent) ? 'macos' : 'desktop'
@@ -43,19 +45,24 @@ export function App() {
       setReset(undefined)
     }} />
 
-  if (account.token && !account.profile) return <RestoreAccount account={account} />
+  if (account.token && !account.owner) return <RestoreAccount account={account} />
   // При смене слушателя сбрасываем и очередь, и открытые результаты поиска, и сам аудиопоток.
-  return <PlayerApp key={account.profile?.userId} account={account} />
+  return <PlayerApp key={account.owner} account={account} />
 }
 
 function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const [notice, setNotice] = useState(account.expired ? 'Сеанс завершён. Войди снова через профиль.' : '')
-  const player = usePlayer(account.token, setNotice)
+  const token = account.profile && account.token
+  const player = usePlayer(token, setNotice, account.owner)
+  const { downloads } = player
+  useLayoutEffect(() => {
+    if (downloads.tracks.length) account.rememberDownloads()
+  }, [downloads.tracks, token])
   const [access, setAccess] = useState<AccessMode>()
-  const [page, setPage] = useState<Page>('home')
-  const taste = useTaste(account.token, page)
+  const [page, setPage] = useState<Page>(() => !navigator.onLine || (account.owner && !token) ? 'downloads' : 'home')
+  const taste = useTaste(token, page)
   const [view, setView] = useState<View>('catalog')
-  const preferences = useAppearance(account.token, account.profile?.appearance)
+  const preferences = useAppearance(token, account.profile?.appearance)
   const appearance = preferences.value
   const historyParent = useRef<Page>('home')
   const profileParent = useRef<Page>('home')
@@ -67,7 +74,8 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const lastFocus = useRef<HTMLElement | null>(null)
   const lastScroll = useRef(0)
   const inCatalog = view === 'catalog' || !player.current
-  const tab = page === 'seed' || page === 'taste' ? 'home' : page === 'history' ? 'collection' : page
+  const tab = page === 'seed' || page === 'taste' ? 'home'
+    : page === 'history' || page === 'downloads' ? 'collection' : page
 
   function go(next: Page) {
     if (next !== 'home' && player.restart) player.dismissRestart()
@@ -129,8 +137,11 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const { request } = player
   const requested = request?.song ?? { title: 'Своя волна', artist: 'MusX', cover: waveCover, duration: '—' }
 
-  if (access) return <AccountForm mode={access} appearance={appearance}
-    onClose={() => setAccess(undefined)} onSession={account.change} />
+  if (access && !token) return <AccountForm mode={access} appearance={appearance}
+    onClose={() => setAccess(undefined)} onSession={session => {
+      setAccess(undefined)
+      account.change(session)
+    }} />
 
   return <MusicContext.Provider value={{ player, go, openPlayer }}>
     <div className="mx-theme app" data-musx-theme={inCatalog ? appearance.theme : 'dark'}
@@ -147,6 +158,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
         else if (page === 'seed') go('home')
         else if (page === 'taste') go(tasteParent.current)
         else if (page === 'history') go(historyParent.current)
+        else if (page === 'downloads') go('collection')
         else if (page === 'profile') go(profileParent.current)
       }}>
       <div hidden={!inCatalog}>
@@ -179,6 +191,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
           {page === 'search' && <Search />}
           {page === 'history' && <History back={() => go(historyParent.current)} />}
           {page === 'collection' && <Collection />}
+          {page === 'downloads' && <DeviceLibrary needsLogin={!!account.owner && !token} />}
           {page === 'profile' && <section className="content profile">
             <AccountPanel account={account} open={setAccess} preferences={preferences} taste={taste} />
           </section>}
@@ -195,6 +208,9 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
         {request.failure ? <PlaybackNotice state="error" track={{ ...requested, kind: request.failure.message }}
           onRetry={request.failure.retry} onDismiss={player.cancel} /> :
           <PlaybackNotice state="loading" track={requested} onDismiss={player.cancel} />}
+      </div> : downloads.progress && !player.needsTap ? <div className="notice download-progress">
+        <span role="status">{downloads.progress}</span>
+        <Button variant="quiet" onClick={downloads.cancel}>Остановить</Button>
       </div> : <div role="status" className="notice">
         {notice || (player.needsTap && 'Чтобы включить звук, нажми «Воспроизвести» в плеере')}
       </div>}

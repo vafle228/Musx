@@ -6,6 +6,7 @@ public sealed class Listening
 {
     public Guid UserId { get; init; }
     public Guid PlayId { get; init; }
+    public bool Offline { get; init; }
     public string? EntryId { get; init; }
     public bool Explicit { get; init; }
     public string? Category { get; init; }

@@ -6,6 +6,17 @@ type Access = { accessToken: string; expiresAt: string }
 export type Profile = { userId: string; name: string; email: string; avatar?: string | null; appearance: AppearanceValue }
 export type Session = Access & { profile: Profile }
 const sessionKey = 'musx.session'
+const downloadKey = 'musx.downloads.owner'
+
+// При холодном старте без сети нужны только загрузки. Токен и профиль здесь не сохраняем.
+function deviceAccess(access?: Access): { owner: string; expiresAt: string } | undefined {
+  try {
+    const storage = access ? sessionStorage : localStorage
+    const value = JSON.parse(storage.getItem(downloadKey) ?? 'null')
+    if (typeof value?.owner === 'string' && Date.parse(value.expiresAt) > Date.now()
+      && (!access || value.expiresAt === access.expiresAt)) return value
+  } catch { /* Хранилище отключено. */ }
+}
 
 function storedAccess(): Access | undefined {
   try {
@@ -18,6 +29,7 @@ function storedAccess(): Access | undefined {
 
 export function useAccount() {
   const [access, setAccess] = useState(storedAccess)
+  const [local, setLocal] = useState(() => !navigator.onLine ? deviceAccess(access) : undefined)
   const [profile, setProfile] = useState<Profile>()
   const [profileSave, setProfileSave] = useState<'ready' | 'saving' | 'failed'>('ready')
   const [failed, setFailed] = useState(false)
@@ -27,18 +39,54 @@ export function useAccount() {
   function change(session?: Session, expired = false) {
     const next = session && { accessToken: session.accessToken, expiresAt: session.expiresAt }
     try {
+      sessionStorage.removeItem(downloadKey)
       if (next) sessionStorage.setItem(sessionKey, JSON.stringify(next))
       else sessionStorage.removeItem(sessionKey)
+      if (next || deviceAccess()?.expiresAt === access?.expiresAt) localStorage.removeItem(downloadKey)
     } catch {
       // Данные для повторного входа в этой вкладке недоступны.
     }
     setAccess(next)
+    setLocal(undefined)
     setProfile(session?.profile)
     setProfileSave('ready')
     setFailed(false)
     setExpired(expired)
     window.scrollTo(0, 0)
   }
+
+  function rememberDownloads() {
+    if (!profile || !access) return
+    try {
+      const data = JSON.stringify({ owner: profile.userId, expiresAt: access.expiresAt })
+      sessionStorage.setItem(downloadKey, data)
+      localStorage.setItem(downloadKey, data)
+    } catch { /* Без хранилища при следующем входе понадобится сеть. */ }
+  }
+
+  // В новой вкладке без сети нет сеанса. Закрываем локальную библиотеку при
+  // выходе в соседней вкладке и по исходному сроку доступа к загрузкам.
+  useEffect(() => {
+    if (access || !local) return
+    const { owner, expiresAt } = local
+    let timer: number
+    function check() {
+      const remaining = Date.parse(expiresAt) - Date.now()
+      if (remaining <= 0 || deviceAccess()?.owner !== owner) setLocal(undefined)
+      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647))
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== downloadKey && event.key !== null) return
+      clearTimeout(timer)
+      check()
+    }
+    check()
+    window.addEventListener('storage', onStorage)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [access, local])
 
   useLayoutEffect(() => {
     if (!access) return
@@ -84,9 +132,20 @@ export function useAccount() {
     request('/me', AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
       .then(response => response.json())
       .then(profile => { if (!signal.aborted) setProfile(profile) })
-      .catch(() => { if (!signal.aborted) setFailed(true) })
+      .catch(() => {
+        if (signal.aborted) return
+        setLocal(deviceAccess(access))
+        setFailed(true)
+      })
     return () => controller.abort()
   }, [access, profile, failed])
+
+  useEffect(() => {
+    if (!access || !failed) return
+    const retry = () => setFailed(false)
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [access, failed])
 
   async function logout() {
     if (!access) return
@@ -132,5 +191,6 @@ export function useAccount() {
   }
 
   return { token: access?.accessToken, profile, profileSave, failed, expired, change, logout, edit, passwordChanged,
+    owner: profile?.userId ?? local?.owner, rememberDownloads,
     retry: () => setFailed(false) }
 }

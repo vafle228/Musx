@@ -27,14 +27,15 @@ internal static class PreparationFactory
         return new MediaTicket(owner, id, ticket, url, state, prepared, connection?.Id, connection?.Disconnected ?? default);
     }
 
-    public static Reservation Create(MediaTicket ticket, Entry selected)
+    public static Reservation Create(MediaTicket ticket, Entry selected, bool download = false)
     {
         var audio = ticket.Prepared.Audio;
         var track = TrackFactory.Create(selected.Track.TrackId, audio);
         if (selected.Track.Kind != TrackKinds.Uncertain)
             track = track with { Kind = selected.Track.Kind };
 
-        var media = new Media(ticket.Url, ticket.State.MediaExpiresAt, ticket.Prepared.SizeBytes, audio.ContentType);
+        var expiresAt = download ? ticket.State.ExpiresAt : ticket.State.MediaExpiresAt;
+        var media = new Media(ticket.Url, expiresAt, ticket.Prepared.SizeBytes, audio.ContentType);
         var preparation = new Preparation(ticket.Id, track, selected.SourceId, selected.SelectionMode,
             ticket.State.ExpiresAt, media);
 

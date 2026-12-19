@@ -1,0 +1,38 @@
+.collection-links { display: flex; flex-wrap: wrap; gap: var(--mx-space-2); }
+.app .download-progress.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 2px;
+  pointer-events: auto;
+}
+.download-progress .mx-button { color: inherit; padding-inline: 8px; }
+.downloads .back { margin-block: 8px 20px; }
+.downloads h1 { overflow-wrap: anywhere; }
+.downloads p { margin-block: 28px 48px; max-width: 56ch; }
+.device-status { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.device-status span { display: flex; align-items: center; gap: 8px; }
+.device-status svg { color: var(--mx-accent); flex-shrink: 0; }
+.downloads h2 { margin-bottom: var(--mx-space-6); }
+.device-lists { display: grid; grid-template-columns: 32% minmax(0, 1fr); gap: 7%; }
+.device-lists > section:only-child { grid-column: 1 / -1; }
+.device-album { display: inline-flex; position: relative; width: min(248px, 100%); margin: 0 var(--mx-space-4) var(--mx-space-6) 0; }
+.device-album > button:first-child { width: 100%; text-align: start; }
+.device-album .mx-artwork { width: 100%; margin-bottom: var(--mx-space-4); }
+.device-album strong { display: block; margin-bottom: 6px; font-size: var(--mx-type-heading); overflow-wrap: anywhere; }
+.device-album .mx-button { position: absolute; top: 0; right: 12px; margin-top: calc(100% - 58px); }
+@media (max-width: 700px) {
+  .device-status { flex-direction: column; font-size: var(--mx-type-label); }
+  .device-status span + span { padding-left: 25px; }
+  .downloads .back { margin-block: 20px 14px; }
+  .app[data-page="downloads"][data-view="catalog"] h1 { padding-right: 0; }
+  .downloads h2 { margin-bottom: var(--mx-space-4); }
+  .device-lists { display: block; }
+  .device-lists section + section { margin-top: 32px; }
+  .device-album, .device-album > button:first-child { display: flex; align-items: center; gap: var(--mx-space-3); min-width: 0; }
+  .device-album { width: 100%; background: var(--mx-raised); border-radius: var(--mx-radius-field); padding: 12px; margin: 0 0 12px; }
+  .device-album .mx-artwork { width: clamp(44px, 16vw, 68px); flex-shrink: 0; margin: 0; }
+  .device-album strong { font-size: var(--mx-type-body); }
+  .device-album .mx-button { position: static; margin: 0; flex-shrink: 0; }
+  .device-album small { font-size: var(--mx-type-label); }
+}

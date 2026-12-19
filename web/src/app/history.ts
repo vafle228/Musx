@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { SourceName } from '@musx/design'
 import { getToken, request } from './api'
 import { trackSong, type Song, type TrackData } from './catalog'
 import type { Entry } from './usePlayer'
+import { useOfflineHistory } from './useOfflineHistory'
 
 type Play = { playId: string; time: number; song: Song; source: SourceName }
 type HistoryPage = {
@@ -11,7 +12,7 @@ type HistoryPage = {
 }
 type PageState = { state: 'loading' | 'ready' | 'error'; cursor?: string }
 type Sample = {
-  preparationId: string
+  preparationId?: string
   trackId: string
   sourceId: string
   startedAt: string
@@ -55,7 +56,7 @@ function addSegment(segments: Segment[], start: number, end: number) {
 }
 
 // У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
-function playback(entry: Entry, preparationId: string, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
+function playback(entry: Entry, preparationId: string | undefined, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
   let play: Play | undefined
   let previous: Sample | undefined
   let listenedMs = 0
@@ -133,7 +134,7 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
   return tracker
 }
 
-export function useHistory(token?: string) {
+export function useHistory(token?: string, owner = 'guest', notify?: (text: string) => void) {
   // При смене слушателя последнее обновление всё ещё принадлежит прежней очереди.
   const sessionToken = token ?? getToken()
   const [rows, setRows] = useState<Play[]>([])
@@ -141,6 +142,17 @@ export function useHistory(token?: string) {
   const [saveError, setSaveError] = useState(false)
   const pending = useRef(new Map<string, Pending>())
   const active = useRef<ReturnType<typeof playback> | undefined>(undefined)
+  const refreshHistory = useEffectEvent((ids: string[]) => {
+    const known = new Set(rows.map(row => row.playId))
+    if (ids.some(id => !known.has(id))) setPage({ state: 'loading' })
+  })
+  const saveOffline = useOfflineHistory(owner, token, refreshHistory, notify)
+  const previousToken = useRef(token)
+
+  useEffect(() => {
+    if (token && !previousToken.current) setPage({ state: 'loading' })
+    previousToken.current = token
+  }, [token])
 
   useEffect(() => {
     if (!token || page.state !== 'loading') return
@@ -161,7 +173,7 @@ export function useHistory(token?: string) {
         // Пока история загружалась, слушатель мог уже включить трек.
         setRows(current => {
           const known = new Set(current.map(row => row.playId))
-          return [...current, ...loaded.filter(row => !known.has(row.playId))]
+          return [...current, ...loaded.filter(row => !known.has(row.playId))].sort((a, b) => b.time - a.time)
         })
         setPage({ state: 'ready', cursor: nextCursor })
       } catch {
@@ -179,6 +191,10 @@ export function useHistory(token?: string) {
   }
 
   function save(id: string, data: Sample) {
+    if (!data.preparationId) {
+      const { preparationId, likedTrackIds, ...sample } = data
+      return saveOffline({ playId: id, ...sample })
+    }
     const writes = pending.current
     // Если первый отчёт потерялся, повторяем лайки на момент начала звука до подтверждения.
     const likes = writes.get(id)?.data.likedTrackIds
@@ -204,7 +220,7 @@ export function useHistory(token?: string) {
     return pending.current.size === 0
   }
 
-  function forAudio(entry: Entry, preparationId: string) {
+  function forAudio(entry: Entry, preparationId?: string) {
     if (active.current?.id !== entry.id) active.current = playback(entry, preparationId, record, save)
     else active.current.preparationId = preparationId
     return active.current

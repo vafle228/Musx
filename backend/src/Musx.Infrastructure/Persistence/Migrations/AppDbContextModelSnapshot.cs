@@ -166,6 +166,23 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.ToTable("DeviceSessions");
                 });
 
+            modelBuilder.Entity("Musx.Core.Entities.DownloadMetadata", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TrackId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Track")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("UserId", "TrackId");
+
+                    b.ToTable("DownloadMetadata");
+                });
+
             modelBuilder.Entity("Musx.Core.Entities.Listening", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -216,6 +233,9 @@ namespace Musx.Infrastructure.Persistence.Migrations
 
                     b.Property<long?>("MediaDurationMs")
                         .HasColumnType("bigint");
+
+                    b.Property<bool>("Offline")
+                        .HasColumnType("boolean");
 
                     b.PrimitiveCollection<long[]>("PlayedRangesMs")
                         .HasColumnType("bigint[]");
@@ -513,6 +533,15 @@ namespace Musx.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("Musx.Core.Entities.DownloadMetadata", b =>
+                {
+                    b.HasOne("Musx.Core.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Musx.Core.Entities.Listening", b =>

@@ -85,6 +85,15 @@ public abstract class PlaybackFixture
         return (await response.Content.ReadFromJsonAsync<Preparation>())!;
     }
 
+    protected async Task<Preparation> PrepareDownloadAsync()
+    {
+        var request = new PrepareRequest(new Target("download", VideoId), "yt_" + VideoId);
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        return (await response.Content.ReadFromJsonAsync<Preparation>())!;
+    }
+
     protected Task<HttpResponseMessage> ActivateAsync(Preparation preparation, long revision) =>
         Client.PutAsJsonAsync($"/queue/current?revision={revision}", new Activation(preparation.PreparationId));
 
