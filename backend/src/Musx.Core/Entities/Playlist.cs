@@ -4,6 +4,7 @@ public sealed class Playlist
 {
     public Guid UserId { get; init; }
     public Guid Id { get; init; }
+    public string? ImportedFrom { get; set; }
     public long Sequence { get; private set; }
     public required string Name { get; set; }
 }

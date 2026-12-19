@@ -3039,6 +3039,166 @@
         ]
       }
     },
+    "/imports/yandex": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Проверить наличие данных, перенесённых из Яндекс Музыки",
+        "operationId": "GetYandexImport",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasteImportStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Однократно перенести выбранные данные из Яндекс Музыки",
+        "description": "Выберите хотя бы одну категорию. Результаты содержат только выбранные категории. Повторный импорт сохраняет ручные изменения.",
+        "operationId": "ImportYandexTaste",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteImportRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TasteImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasteImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Удалить импорт из Яндекс Музыки, сохранив собственные действия слушателя",
+        "operationId": "DeleteYandexImport",
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasteImportStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accountSession": [ ]
+          }
+        ]
+      }
+    },
     "/taste/preview": {
       "post": {
         "tags": [
@@ -3430,7 +3590,8 @@
           "likes",
           "playlists",
           "albums",
-          "youtubeAlbums"
+          "youtubeAlbums",
+          "yandexAlbums"
         ],
         "type": "object",
         "properties": {
@@ -3453,6 +3614,12 @@
             }
           },
           "youtubeAlbums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlbumDetails"
+            }
+          },
+          "yandexAlbums": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AlbumDetails"
@@ -3693,6 +3860,48 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ImportCategoryResult": {
+        "required": [
+          "category",
+          "added",
+          "existing",
+          "unavailable",
+          "failed"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "added": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "existing": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "unavailable": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "failed": {
+            "type": "boolean"
           }
         }
       },
@@ -4456,6 +4665,59 @@
           },
           "track": {
             "$ref": "#/components/schemas/Track"
+          }
+        }
+      },
+      "TasteImportRequest": {
+        "required": [
+          "likes",
+          "playlists",
+          "albums",
+          "history"
+        ],
+        "type": "object",
+        "properties": {
+          "likes": {
+            "type": "boolean"
+          },
+          "playlists": {
+            "type": "boolean"
+          },
+          "albums": {
+            "type": "boolean"
+          },
+          "history": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TasteImportResult": {
+        "required": [
+          "hasData",
+          "results"
+        ],
+        "type": "object",
+        "properties": {
+          "hasData": {
+            "type": "boolean"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportCategoryResult"
+            }
+          }
+        }
+      },
+      "TasteImportStatus": {
+        "required": [
+          "hasData"
+        ],
+        "type": "object",
+        "properties": {
+          "hasData": {
+            "type": "boolean"
           }
         }
       },

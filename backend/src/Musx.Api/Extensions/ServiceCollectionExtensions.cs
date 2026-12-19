@@ -60,6 +60,14 @@ public static class ServiceCollectionExtensions
             .AddScoped<HistoryService>()
             .AddScoped<PlaySignals>()
             .AddScoped<CollectionService>()
+            .AddSingleton(_ => PartitionedRateLimiter.Create<Guid, Guid>(userId =>
+                RateLimitPartition.GetConcurrencyLimiter(userId, _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 1,
+                    QueueLimit = 0
+                })))
+            .AddScoped<TasteImportService>()
+            .AddScoped<ImportWriter>()
             .AddScoped<TasteCatalog>()
             .AddScoped<TasteService>()
             .AddScoped<TastePreviewService>()

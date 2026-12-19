@@ -48,7 +48,7 @@
 .taste-profile > div .mx-button { font-size: var(--mx-type-body); min-height: 52px; }
 .taste-profile > div .mx-button:not(.taste-reset) { color: var(--mx-accent); background: var(--mx-selected); padding-inline: 24px; }
 .taste-profile .taste-reset { color: var(--mx-danger); }
-.taste-profile dialog {
+:is(.taste-profile, .taste-import) dialog {
   padding: var(--mx-space-5);
   width: min(512px, 100% - 32px);
   border: 1px solid var(--mx-line);
@@ -56,12 +56,31 @@
   color: var(--mx-text);
   background: var(--mx-surface);
 }
-.taste-profile dialog::backdrop { background: color-mix(in srgb, var(--mx-wave-label) 65%, transparent); }
-.taste-profile dialog h2 { margin: var(--mx-space-2) 0 0; }
+:is(.taste-profile, .taste-import) dialog::backdrop { background: color-mix(in srgb, var(--mx-wave-label) 65%, transparent); }
+:is(.taste-profile, .taste-import) dialog h2 { margin: var(--mx-space-2) 0 0; }
 .taste-profile dialog p:last-child { color: var(--mx-text); }
-.taste-profile dialog form { display: flex; gap: var(--mx-space-3); margin-top: var(--mx-space-8); }
-.taste-profile dialog .mx-button { flex: 1; min-height: 50px; font-size: var(--mx-type-body); background: var(--mx-raised); }
-.taste-profile dialog .mx-button[data-variant="primary"] { background: var(--mx-danger); color: var(--mx-danger-surface); }
+:is(.taste-profile, .taste-import) dialog form { display: flex; gap: var(--mx-space-3); margin-top: var(--mx-space-8); }
+:is(.taste-profile, .taste-import) dialog .mx-button { flex: 1; min-height: 50px; font-size: var(--mx-type-body); background: var(--mx-raised); }
+:is(.taste-profile, .taste-import) dialog .mx-button[data-variant="primary"] { background: var(--mx-danger); color: var(--mx-danger-surface); }
+
+.taste-import {
+  display: grid;
+  gap: var(--mx-space-4);
+  margin-top: var(--mx-space-5);
+  padding: var(--mx-space-4);
+  border-radius: var(--mx-radius-card);
+  background: light-dark(var(--mx-surface), var(--mx-raised));
+}
+.taste-import h3 { margin: 0; font-size: var(--mx-type-heading); letter-spacing: -.035em; outline: none; }
+.taste-import :is(fieldset, dl, dd, p) { margin: 0; }
+.taste-import fieldset { border: 0; padding: 0; min-width: 0; margin-block: var(--mx-space-4); }
+.taste-import label { display: flex; align-items: center; justify-content: space-between; min-height: var(--mx-target); cursor: pointer; }
+.taste-import input { flex: none; width: 20px; height: 20px; accent-color: var(--mx-accent); }
+.taste-import dl > div { padding-block: var(--mx-space-2); }
+.taste-import dd, .taste-import p { color: var(--mx-muted); font-size: var(--mx-type-label); }
+.taste-import dialog p { margin-top: var(--mx-space-4); font-size: var(--mx-type-body); }
+.taste-import label + label, .taste-import dl > div + div { border-top: 1px solid var(--mx-line); }
+.taste-import .danger { color: var(--mx-danger); }
 
 
 .app[data-page="taste"][data-view="catalog"] {
@@ -384,8 +403,9 @@
   .taste-buttons > :last-child { width: 120px; }
   .taste-actions .taste-confirm .mx-button { font-size: 14px; }
   .taste-add button:first-child { padding-left: 4px; }
-  .taste-profile dialog { padding-inline: 14px; }
-  .taste-profile dialog .mx-button { padding-inline: 10px; }
+  :is(.taste-profile, .taste-import) dialog { padding-inline: 14px; }
+  :is(.taste-profile, .taste-import) dialog .mx-button { padding-inline: 10px; }
+  .taste-import .mx-button { width: 100%; }
 }
 @media (max-height: 700px) {
   .taste-heading { row-gap: 8px; }

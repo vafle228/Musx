@@ -22,17 +22,19 @@ public sealed class WaveService
     private readonly WaveCatalog catalog;
     private readonly YandexConnections connections;
     private readonly CollectionService collection;
+    private readonly TasteImportService imports;
     private readonly AppDbContext database;
     private readonly TimeProvider clock;
     private readonly PlaySignals plays;
     private readonly Random random;
 
     public WaveService(WaveCatalog catalog, YandexConnections connections, CollectionService collection,
-        AppDbContext database, TimeProvider clock, PlaySignals plays, Random random)
+        TasteImportService imports, AppDbContext database, TimeProvider clock, PlaySignals plays, Random random)
     {
         this.catalog = catalog;
         this.connections = connections;
         this.collection = collection;
+        this.imports = imports;
         this.database = database;
         this.clock = clock;
         this.plays = plays;
@@ -192,6 +194,11 @@ public sealed class WaveService
             ? (likedIds ?? []).Select(id => catalog.Find(owner, id)).OfType<Track>().ToArray()
             : await collection.GetAllLikesAsync(owner.Id, cancellationToken);
         var likes = owner.Guest ? likedIds ?? [] : liked.Select(track => track.TrackId).ToArray();
+        var imported = owner.Guest
+            ? ImportedPreferences.Empty
+            : await imports.GetPreferencesAsync(owner.Id, cancellationToken);
+        var hints = imported.Hints.Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix)
+            .Select(Candidate).ToArray();
         var taste = owner.Guest ? null : await LoadTasteAsync(owner, cancellationToken);
         var examples = taste?.Examples ?? [];
         var answers = taste?.Answers ?? [];
@@ -199,7 +206,7 @@ public sealed class WaveService
             .Concat(answers.Where(item => item.Answer is "like" or "less_similar")
                 .Select(item => new WaveTaste(Candidate(item.Track), item.Answer == "like"))).ToArray();
         var library = liked.Concat(session.Recent.Reverse()).Concat(history.DistinctBy(row => row.TrackId)
-            .Select(FromHistory)).DistinctBy(track => track.TrackId).ToArray();
+            .Select(FromHistory)).Concat(imported.HistoryTracks).DistinctBy(track => track.TrackId).ToArray();
 
         // После разрешения аудио YouTube может вернуть другие название и канал для того же ID.
         var original = session.Plays.Where(play => play.CatalogRecording is not null)
@@ -207,7 +214,8 @@ public sealed class WaveService
                 Recording: play.CatalogRecording));
         var profile = new WaveProfile(history, feedback, likes, skipped is null ? [] : [Candidate(skipped)], clock.GetUtcNow(),
             library.Concat(session.Pool).Select(Candidate).Concat(original).Concat(signals.Select(item => item.Track)), signals,
-            session.Queue.WaveMode, session.ModeSince, PlaySignals.MoodSince(history, session.MoodSince), random);
+            session.Queue.WaveMode, session.ModeSince, PlaySignals.MoodSince(history, session.MoodSince), random,
+            imports: imported.History.Length > 0 ? imported.History : null, hints: hints);
         var connected = connections.Find(owner) is not null;
         var favorites = library
             .Where(track => profile.Preference(track.TrackId) > 0 || profile.Category(Candidate(track)) != WaveCategories.New)
@@ -224,8 +232,26 @@ public sealed class WaveService
             .GroupBy(track => WaveCandidate.NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase)
             .SelectMany(group => group.Index()).OrderBy(item => item.Index)
             .Select(item => Direction(item.Item, profile)).ToArray();
+        if (directions.Length == 0 && favorites.Length == 0)
+            directions = ImportDirections(imported, liked, profile, connected);
 
         return new WavePreferences(profile, favorites, directions, Unreported(session, history, profile));
+    }
+
+    private static WaveSeed[] ImportDirections(
+        ImportedPreferences imported, Track[] liked, WaveProfile profile, bool connected)
+    {
+        // Без примеров и доступных любимых песен ищем похожую музыку. Если площадка
+        // отключена, по имени исполнителя можно найти публикации на другой площадке.
+        return liked.Where(track => imported.LikeIds?.Contains(track.TrackId) == true)
+            .Concat(imported.HistoryTracks.Where(track => profile.Preference(track.TrackId) > 0))
+            .Concat(imported.Hints.Where(track => profile.TasteScore(Candidate(track)) > 0))
+            .Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix)
+            .Where(track => profile.Allows(Candidate(track)) && profile.TrackTaste(Candidate(track)) != false)
+            .Where(track => !string.IsNullOrWhiteSpace(track.Artist))
+            .DistinctBy(track => WaveCandidate.NormalizeArtist(track.Artist), StringComparer.OrdinalIgnoreCase)
+            .Take(InitialDirections)
+            .Select(track => new WaveSeed(track, ArtistOnly: !connected && IsYandex(track.TrackId))).ToArray();
     }
 
     private async Task<TasteSelection?> LoadTasteAsync(PlaybackOwner owner, CancellationToken cancellationToken)
@@ -267,8 +293,13 @@ public sealed class WaveService
             : [];
         Track? first = null;
         if (target.TrackId is { } chosen)
+        {
+            if (IsYandex(chosen))
+                connections.Require(owner);
+
             first = favorites.Concat(directions.Select(seed => seed.Track)).FirstOrDefault(track => track.TrackId == chosen)
                 ?? await TrackForPreparationAsync(owner, chosen, cancellationToken);
+        }
         else if (automatic)
             first = AutomaticStarter(favorites, seeds.Where(seed => !seed.ArtistOnly).Select(seed => seed.Track),
                 profile, reserved, recent, queue.Current?.Track.TrackId);
@@ -605,8 +636,8 @@ public sealed class WaveService
             { Type: "wave", EntryId: null, ListId: null } => target.TrackId is null || target.MoodId is null,
             { Type: "list", TrackId: null, MoodId: null, EntryId: null } =>
                 target.ListId is "youtube" or "likes" || Guid.TryParse(target.ListId, out _)
-                    || target.ListId is { } key && key.StartsWith("yt_", StringComparison.Ordinal)
-                        && YouTubeSearch.IsAlbumId(key[3..]),
+                    || target.ListId is { } key && (CollectionFactory.IsYandexAlbum(key)
+                        || key.StartsWith("yt_", StringComparison.Ordinal) && YouTubeSearch.IsAlbumId(key[3..])),
             { Type: "entry", EntryId: { Length: > 0 }, TrackId: null, MoodId: null, ListId: null } => true,
             { Type: "current" or "previous", TrackId: null, MoodId: null, EntryId: null, ListId: null } => true,
             _ => false

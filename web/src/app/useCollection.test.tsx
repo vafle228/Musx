@@ -91,3 +91,44 @@ test('лайк и альбом различают одноимённые тре�
     'GET /api/collection', 'PUT /api/collection/playlists/a/tracks/ym:123', 'DELETE /api/collection/likes/ym:123',
   ])
 })
+
+const onlyLikes = { likes: true, playlists: false, albums: false, history: false }
+const imported = { hasData: true, results: [{ category: 'likes', added: 1, existing: 0, unavailable: 0, failed: false }] }
+
+test('завершение импорта во время чтения коллекции обновляет её ещё раз', async () => {
+  let answer!: (response: Response) => void
+  api.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    .mockResolvedValueOnce(Response.json(imported))
+    .mockResolvedValueOnce(Response.json({ likes: [track], playlists: [], albums: [] }))
+  const { result } = renderHook(() => useCollection('account'))
+  await act(async () => {
+    await Promise.all([result.current.importer.transfer(onlyLikes), result.current.importer.transfer(onlyLikes)])
+  })
+  expect(result.current.importer.report).toEqual(imported.results)
+  await act(async () => answer(snapshot({})))
+  expect(calls()).toEqual(['GET /api/collection', 'POST /api/imports/yandex', 'GET /api/collection'])
+  expect(result.current.likes[0].trackId).toBe(track.trackId)
+})
+
+test('при выходе прерываем импорт и не запрашиваем коллекцию для старого слушателя', async () => {
+  let answer!: (response: Response) => void
+  api.mockResolvedValueOnce(snapshot({})).mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+  const { result, unmount } = renderHook(() => useCollection('account'))
+  await act(async () => { void result.current.importer.transfer(onlyLikes) })
+  expect(result.current.importer.pending).toBe('import')
+  unmount()
+  expect(api.mock.calls[1][1]?.signal?.aborted).toBe(true)
+  await act(async () => answer(Response.json(imported)))
+  expect(calls()).toEqual(['GET /api/collection', 'POST /api/imports/yandex'])
+})
+
+test('потеря ответа удаления перечитывает статус и коллекцию без повторного удаления', async () => {
+  api.mockResolvedValueOnce(snapshot({})).mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(Response.json({ hasData: false })).mockResolvedValueOnce(snapshot({}))
+  const { result } = renderHook(() => useCollection('account'))
+  await waitFor(() => expect(result.current.busy).toBe(false))
+  await act(async () => { await result.current.importer.remove() })
+  expect(result.current.importer.hasData).toBe(false)
+  expect(result.current.importer.error).toContain('Проверь коллекцию')
+  expect(calls()).toEqual(['GET /api/collection', 'DELETE /api/imports/yandex', 'GET /api/imports/yandex', 'GET /api/collection'])
+})

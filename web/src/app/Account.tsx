@@ -77,7 +77,7 @@ export function AccountPanel({ account, open, preferences, taste }: {
     {profileSave === 'failed' && <p role="alert">Не удалось сохранить профиль. Повтори попытку в настройках.</p>}
     {preferences.status === 'failed' && <p role="alert">Оформление не сохранено. Повтори попытку в настройках.</p>}
     <TasteProfile taste={taste} />
-    <YandexConnection onChange={player.connectionChanged} />
+    <YandexConnection onChange={player.connectionChanged} importer={player.library.importer} />
   </>
 }
 

@@ -43,6 +43,21 @@ internal static class YandexFixture
         return response;
     }
 
-    private static HttpResponseMessage Result(object result) =>
+    public static HttpResponseMessage Account() => Result(new { account = new { uid = 42 } });
+
+    public static HttpResponseMessage Likes(params string[] ids) =>
+        Result(new { library = new { uid = 42, tracks = ids.Select(id => new { id }) } });
+
+    public static object HistoryDay(string date, params string[] ids) =>
+        new
+        {
+            date,
+            items = new[]
+            {
+                new { tracks = ids.Select(id => new { type = "track", data = new { item_id = new { track_id = id } } }) }
+            }
+        };
+
+    public static HttpResponseMessage Result(object result) =>
         new(HttpStatusCode.OK) { Content = JsonContent.Create(new { result }) };
 }

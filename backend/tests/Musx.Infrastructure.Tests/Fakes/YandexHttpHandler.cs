@@ -11,10 +11,13 @@ internal sealed class YandexHttpHandler : HttpMessageHandler
 
     public List<HttpRequestMessage> Requests { get; } = [];
 
+    public Action<HttpRequestMessage>? OnRequest { get; init; }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         Requests.Add(request);
+        OnRequest?.Invoke(request);
+        cancellationToken.ThrowIfCancellationRequested();
 
         return Task.FromResult(responses.Dequeue());
     }

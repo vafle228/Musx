@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Musx.Core.Playback;
+using Musx.Core.Tests.Playback.Fakes;
 using NUnit.Framework;
 using static Musx.Core.Tests.Playback.Fixtures.WaveData;
 
@@ -8,6 +9,82 @@ namespace Musx.Core.Tests.Playback;
 [TestFixture]
 public sealed class WaveImportTests
 {
+    [Test]
+    public void Pick_PrefersAnotherSongByTheHintedArtist_WhenTheSourcesHaveEqualWeight()
+    {
+        var profile = new WaveProfile([], [], [], [], Now, random: new FixedRandom(), hints: [Song("album", "Mira")]);
+        WaveRanking[] sources = [new(1, [Song("other")]), new(1, [Song("related", "Mira - Topic")])];
+
+        var selected = profile.Pick(sources, [], [], 1);
+
+        selected.Should().Equal("related");
+    }
+
+    [Test]
+    public void TasteScore_UsesOneWeakArtistHint_WhenAnAlbumAndPlaylistsOverlap()
+    {
+        var song = Song("album", "Mira");
+        var other = Song("other", "Mira - Topic");
+        var explicitTaste = new WaveProfile([], [], [], [], Now, taste: [new(song, true)]);
+        var single = new WaveProfile([], [], [], [], Now, hints: [song]);
+
+        var profile = new WaveProfile([], [], [], [], Now, hints: [song, song, Song("copy", "mira"), other]);
+
+        profile.TasteScore(other).Should().Be(single.TasteScore(other)).And.BePositive()
+            .And.BeLessThan(explicitTaste.TasteScore(other));
+        profile.TrackTaste(song).Should().BeNull();
+        profile.Category(song).Should().Be(WaveCategories.New);
+        profile.Preference(song.TrackId).Should().Be(0);
+        profile.Protected(song).Should().BeFalse();
+        profile.LastSoundAt.Should().BeNull();
+        profile.CurrentWeight.Should().Be(0);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void TasteScore_KeepsTheListenersRating_WhenTheSongIsAlsoInAnImportedPlaylist(bool positive)
+    {
+        var song = Song("rated", "Mira");
+        var other = Song("other", "Mira");
+        WaveTaste[] taste = [new(song, positive)];
+        var original = new WaveProfile([], [], [], [], Now, taste: taste);
+
+        var profile = new WaveProfile([], [], [], [], Now, taste: taste, hints: [song, other]);
+
+        profile.TasteScore(other).Should().Be(original.TasteScore(other));
+        profile.TrackTaste(song).Should().Be(positive);
+    }
+
+    [Test]
+    public void Pick_RejectsCopiesOfExcludedHints_WhenAnotherPlatformOffersThem()
+    {
+        var song = Song("original") with { Recording = new Recording("ЛУНА", "СВЕТ", 180_000) };
+        var copy = song with { TrackId = "copy" };
+        var profile = new WaveProfile([], [new() { TrackId = song.TrackId, Artist = song.Artist }], [], [], Now,
+            hints: [song]);
+
+        var selected = profile.Pick([new(1, [copy, Song("other")])], [], [], 2);
+
+        selected.Should().Equal("other");
+    }
+
+    [Test]
+    public void Preference_UsesEachExternalPlayOnce_WithoutChangingTheActiveSession()
+    {
+        var first = Play("local", start: Now.AddMinutes(-5), category: WaveCategories.New);
+        var external = new WaveImport("event", Song("imported"), 180_000, Now.AddMinutes(-1), 180_000);
+        var before = new WaveProfile([first], [], ["favorite"], [], Now);
+        var once = new WaveProfile([first], [], ["favorite"], [], Now, imports: [external]);
+
+        var profile = new WaveProfile([first], [], ["favorite"], [], Now,
+            imports: [external, external], hints: [external.Track]);
+
+        profile.Preference("imported").Should().Be(once.Preference("imported")).And.BePositive();
+        profile.CurrentWeight.Should().Be(before.CurrentWeight).And.BePositive();
+        profile.LastSoundAt.Should().Be(before.LastSoundAt);
+        profile.Pick([new(1, [Song("favorite"), Song("new")])], [], [], 1).Should().Equal("favorite");
+    }
+
     [TestCase(1, WaveCategories.New)]
     [TestCase(2, WaveCategories.New)]
     [TestCase(3, WaveCategories.Familiar)]

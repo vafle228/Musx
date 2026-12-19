@@ -24,6 +24,7 @@ beforeEach(() => {
     if (url === '/api/queue') return Response.json(emptyQueue)
     if (url === '/api/me') return Response.json({ userId: 'one', name: 'Алиса', email: 'alice@example.test' })
     if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
+    if (url === '/api/imports/yandex') return Response.json({ hasData: false })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url === '/api/connections/yandex') return Response.json({ enabled: false, connected: false })
     if (url === '/api/taste/search') return Response.json({ items: [track] })

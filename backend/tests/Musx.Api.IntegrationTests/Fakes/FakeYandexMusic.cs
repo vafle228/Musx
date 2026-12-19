@@ -13,6 +13,24 @@ public sealed class FakeYandexMusic : IYandexMusic
     public string? Query { get; private set; }
     public YandexTrack[] SearchResults { get; set; } = [Track("42"), Track("57")];
     public int SearchCount { get; private set; }
+    public Dictionary<string, YandexImportPage> ImportPages { get; } = [];
+    public List<string> ImportRequests { get; } = [];
+    public TaskCompletionSource? ImportStarted { get; set; }
+    public TaskCompletionSource? ResumeImport { get; set; }
+
+    public async Task<YandexImportPage> ImportAsync(string category, CancellationToken cancellationToken)
+    {
+        ImportRequests.Add(category);
+        ImportStarted?.TrySetResult();
+        if (ResumeImport is not null)
+            await ResumeImport.Task.WaitAsync(cancellationToken);
+
+        if (Unauthorized)
+            throw new YandexMusicException(unauthorized: true);
+
+        return ImportPages.GetValueOrDefault(category)
+            ?? throw new YandexMusicException(innerException: new IOException("secret"));
+    }
 
     public void UseFocusPlaylist()
     {

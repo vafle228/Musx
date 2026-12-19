@@ -13,6 +13,10 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/history?*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))
+  await page.route('**/api/imports/yandex', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { hasData: false } })
+  })
 })
 
 test('выбранная публикация попадает в очередь, лайки и альбом без смены текущего звука', async ({ page }) => {
@@ -105,6 +109,9 @@ test('код устройства, выбор площадки и переход
   await expect(page.getByText('ABCDE123')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await expect(page.getByText(/Подключена до перезапуска/)).toBeVisible()
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(4)
+  await click('Пропустить')
+  await expect(page.getByRole('button', { name: 'Выбрать данные' })).toBeVisible()
   await click('Поиск')
   await page.getByRole('searchbox').fill('Мира')
   await expect(page.locator('.search .mx-track')).toHaveCount(2)
@@ -145,4 +152,104 @@ test('код устройства, выбор площадки и переход
   await page.getByRole('searchbox').fill('Мира')
   await expect(page.locator('.search .mx-track')).toHaveCount(1)
   await expect(page.getByRole('group', { name: 'Площадка' })).toHaveCount(0)
+})
+
+test('перенос из «Больше знакомого», альбом Яндекса и удаление после отключения', async ({ page }) => {
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  const track = { trackId: 'ym:123', title: 'Тихое море', artist: 'Мира', defaultSourceId: 'ym_123',
+    kind: 'music', coverUrl: null, sources: [{ provider: 'yandex', durationMs: 180000 }] }
+  const album = { id: 'ya_95', name: 'Вверх по течению', tracks: [track] }
+  const writes: string[] = []
+  let connected = true
+  let hasData = false
+  await page.route('**/api/connections/yandex', route => {
+    if (route.request().method() === 'DELETE') connected = false
+    return route.fulfill({ json: { enabled: true, connected } })
+  })
+  await page.route('**/api/collection', route => route.fulfill({ json: {
+    likes: [], playlists: [], albums: hasData ? [album.id] : [], yandexAlbums: hasData ? [album] : [],
+  } }))
+  await page.route('**/api/imports/yandex', route => {
+    const request = route.request()
+    expect(request.headers().authorization).toBe('Bearer musx-test')
+    if (request.method() === 'GET') return route.fulfill({ json: { hasData } })
+    writes.push(request.method())
+    if (request.method() === 'DELETE') {
+      hasData = false
+      return route.fulfill({ json: { hasData } })
+    }
+    expect(request.postDataJSON()).toEqual({ likes: false, playlists: true, albums: true, history: true })
+    hasData = true
+    return route.fulfill({ json: { hasData, results: [
+      { category: 'albums', added: 1, existing: 0, unavailable: 2, failed: false },
+      { category: 'playlists', added: 0, existing: 0, unavailable: 0, failed: false },
+      { category: 'history', added: 0, existing: 0, unavailable: 0, failed: true },
+    ] } })
+  })
+  const entries = await mockYouTube(page)
+  entries[0] = { ...entries[0], sourceId: track.defaultSourceId, track }
+  await button('Моя волна').click()
+  await page.getByRole('radio', { name: 'Больше знакомого' }).check()
+  await button('Перенести из Яндекс Музыки').click()
+  const panel = page.getByRole('region', { name: 'Импорт музыкального вкуса' })
+  await expect(panel.getByRole('checkbox', { checked: true })).toHaveCount(4)
+  expect(writes).toEqual([])
+  await panel.getByRole('checkbox', { name: 'Лайки' }).uncheck()
+  await button('Перенести в MusX').click()
+  await expect(panel).toContainText('Перенесено 1 · Уже было 0 · Недоступно 2')
+  await expect(panel).toContainText('Категория недоступна')
+  await expect(panel).toContainText('Список пуст')
+  await expect(panel).not.toContainText('Лайки')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await button('Коллекция').click()
+  await button(/Вверх по течению/).click()
+  await expect(button(/Включить Тихое море.*Яндекс Музыка/)).toBeVisible()
+  const preparation = page.waitForRequest('**/api/preparations')
+  await button('Слушать').click()
+  expect((await preparation).postDataJSON()).toMatchObject({ target: { type: 'list', listId: album.id } })
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Яндекс Музыка')
+  await button('Профиль').click()
+  await button('Отключить Яндекс Музыку').click()
+  await expect(button('Подключить Яндекс Музыку')).toBeVisible()
+  await expect(button('Повторить импорт')).toHaveCount(0)
+  await button('Удалить импортированные данные').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('прослушивания в MusX сохранятся')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual(['POST'])
+  await button('Удалить импортированные данные').click()
+  await button('Удалить').click()
+  await expect(panel).toContainText('Импортированные данные удалены.')
+  await button('Коллекция').click()
+  await expect(button(/Вверх по течению/)).toHaveCount(0)
+  expect(writes).toEqual(['POST', 'DELETE'])
+})
+
+test('пустой выбор блокирует перенос, отзыв доступа возвращает подключение без повтора', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let connected = true
+  const writes: string[] = []
+  await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
+  await page.route('**/api/connections/yandex', route => route.fulfill({ json: { enabled: true, connected } }))
+  await page.route('**/api/imports/yandex', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { hasData: true } })
+    writes.push(route.request().method())
+    connected = false
+    return route.fulfill({ status: 422, json: { code: 'invalid_source', title: 'Подключите Яндекс Музыку в профиле.' } })
+  })
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Профиль').click()
+  await button('Повторить импорт').click()
+  const boxes = page.getByRole('checkbox')
+  await expect(boxes).toHaveCount(4)
+  for (const box of await boxes.all()) await box.uncheck()
+  await expect(button('Перенести в MusX')).toBeDisabled()
+  await boxes.first().check()
+  await button('Перенести в MusX').click()
+  await expect(button('Подключить Яндекс Музыку')).toBeVisible()
+  await expect(button('Удалить импортированные данные')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Подключите Яндекс Музыку')
+  expect(writes).toEqual(['POST'])
 })
