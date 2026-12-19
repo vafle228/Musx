@@ -18,6 +18,7 @@ public sealed class PasswordResetService
 
     private readonly AppDbContext database;
     private readonly PlaybackStore playback;
+    private readonly YandexConnections connections;
     private readonly IPasswordHasher<Account> hasher;
     private readonly PartitionedRateLimiter<string> limiter;
     private readonly TimeProvider clock;
@@ -27,6 +28,7 @@ public sealed class PasswordResetService
     public PasswordResetService(
         AppDbContext database,
         PlaybackStore playback,
+        YandexConnections connections,
         IPasswordHasher<Account> hasher,
         [FromKeyedServices(ConfirmationLimiterKey)] PartitionedRateLimiter<string> limiter,
         TimeProvider clock,
@@ -35,6 +37,7 @@ public sealed class PasswordResetService
     {
         this.database = database;
         this.playback = playback;
+        this.connections = connections;
         this.hasher = hasher;
         this.limiter = limiter;
         this.clock = clock;
@@ -104,8 +107,10 @@ public sealed class PasswordResetService
         account.ResetExpiresAt = null;
         await database.DeviceSessions.Where(session => session.UserId == account.UserId)
             .ExecuteDeleteAsync(cancellationToken);
+        await playback.ClearYandexForResetAsync(account.UserId, cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await playback.DisconnectYandexAsync(account.UserId);
+        // После смены пароля отзыв аудиобилетов уже не должен зависеть от PostgreSQL или HTTP-запроса.
+        connections.Disconnect(account.UserId, null);
     }
 }

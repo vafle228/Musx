@@ -30,7 +30,7 @@ beforeEach(() => {
   clockSkew = 0
   ticketLifetime = 300_000
   players.length = calls.length = 0
-  server = { revision: 7, upcoming: [], waveActive: false }
+  server = { revision: 7, positionMs: 0, upcoming: [], waveActive: false }
   const tickets = new Map<string, { ready: QueueEntry; target: { type: string; entryId?: string }; steps?: number }>()
   let serial = 0
   vi.stubGlobal('Audio', function () {
@@ -85,7 +85,8 @@ beforeEach(() => {
       else if (target.type === 'previous') ready = server.previous!
       else ready = entry(target.trackId ? youtube.findIndex(s => s.trackId === target.trackId) : 0,
         target.type === 'wave' ? 'wave' : 'manual')
-      const preparationId = preload ? 'buffer-' + ++serial : ready.track.trackId
+      const preparationId = preload ? 'buffer-' + ++serial
+        : target.type === 'current' ? 'resume-' + ++serial : ready.track.trackId
       tickets.set(preparationId, { ready, target, steps: advanceCount })
       const now = Date.now() - clockSkew
       return Response.json({
@@ -106,8 +107,13 @@ beforeEach(() => {
     if (target.type === 'entry') server.upcoming = count
       ? server.upcoming.slice(count) : server.upcoming.filter(e => e.entryId !== target.entryId)
     if (target.type === 'previous') server.upcoming.unshift(server.current!)
-    if (target.type !== 'current') server.previous = server.current
+    if (target.type !== 'current') {
+      server.previous = server.current
+      server.positionMs = 0
+    }
     server.current = { ...ready, track: { ...ready.track, title: `Видео ${ready.track.trackId}` } }
+    server.currentPreparationId = preparationId
+    server.currentMediaExpired = false
     server.revision++
     return Response.json(server)
   }))
@@ -1063,6 +1069,59 @@ test('если браузер требует касание, история на
   expect(result.current.current?.song.trackId).toBe(youtube[1].trackId)
 })
 
+test.each([true, false])('после запрета автозапуска касание перепроверяет очередь, смена трека на телефоне — %s', async moved => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  const audio = players[0]
+  vi.mocked(audio.play).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  await act(async () => { fireEvent.canPlay(audio) })
+  expect(result.current.needsTap).toBe(true)
+  if (moved) {
+    server.current = entry(1)
+    server.currentPreparationId = 'phone'
+    server.revision++
+  }
+  calls.length = 0
+
+  await act(async () => {
+    result.current.controls.onToggle()
+    expect(audio.play).toHaveBeenCalledTimes(2)
+    expect(audio.paused).toBe(true)
+    expect(writes()).toHaveLength(0)
+  })
+
+  expect(calls[0]).toBe('GET /api/queue')
+  expect(result.current.needsTap).toBe(false)
+  expect(result.current.current?.id).toBe(server.current?.entryId)
+  expect(result.current.playing).toBe(!moved)
+  expect(writes()).toHaveLength(moved ? 0 : 1)
+})
+
+test('возврат во вкладку после запрета автозапуска снимает подсказку, если на телефоне сменили песню', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  vi.mocked(players[0].play).mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(result.current.needsTap).toBe(true)
+
+  server.current = entry(1)
+  server.currentPreparationId = 'phone'
+  server.revision++
+  server.positionMs = 15_000
+  await act(async () => { fireEvent.focus(window) })
+
+  expect(result.current.needsTap).toBe(false)
+  expect(result.current.playing).toBe(false)
+  expect(result.current.current?.id).toBe('wave-1')
+  expect(result.current.audio).toBeUndefined()
+  expect(writes()).toHaveLength(0)
+  await act(async () => result.current.controls.onToggle())
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(players[0].play).toHaveBeenCalledTimes(1)
+  expect(players[1].currentTime).toBe(15)
+  expect(writes()[0].trackId).toBe(youtube[1].trackId)
+})
+
 test('повтор после обрыва восстанавливает позицию без лишней записи в истории', async () => {
   const { result } = renderHook(usePlayer)
   await act(async () => result.current.play(youtube[5]))
@@ -1080,6 +1139,228 @@ function writes() {
     String(url).startsWith('/api/history/') && options?.method === 'PUT'
       ? [{ url, headers: options.headers, ...JSON.parse(String(options.body)) }] : [])
 }
+
+test('при входе видна общая очередь без звука, продолжение берёт позицию на момент подтверждения', async () => {
+  server = { ...server, current: entry(5), previous: entry(2), upcoming: [entry(3, 'manual'), entry(1)],
+    waveActive: true, positionMs: 3_972_123 }
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  expect(result.current.current?.id).toBe('wave-5')
+  expect(result.current.past[0].id).toBe('wave-2')
+  expect(result.current.queue.map(item => item.id)).toEqual(['manual-3', 'wave-1'])
+  expect(result.current.waveActive).toBe(true)
+  expect(result.current.position).toBe(3972.123)
+  expect(result.current.playing).toBe(false)
+  expect(players).toHaveLength(0)
+  expect(writes()).toHaveLength(0)
+  expect(fetch).toHaveBeenCalledWith('/api/queue', expect.objectContaining({
+    method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer account' }),
+  }))
+
+  server.positionMs = 3_975_000
+  await act(async () => { fireEvent.focus(window) })
+  expect(result.current.position).toBe(3975)
+  await act(async () => result.current.controls.onToggle())
+  expect(lastPreparation()).toEqual({ target: { type: 'current' } })
+  expect(writes()).toHaveLength(0)
+  server.positionMs = 3_980_250
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(players[0].currentTime).toBe(3980.25)
+  expect(writes()).toHaveLength(1)
+  expect(writes()[0]).toMatchObject({ preparationId: 'resume-1', positionMs: 3_980_250, listenedMs: 0 })
+  players[0].currentTime = 3984
+  await act(async () => result.current.controls.onToggle())
+  expect(writes().at(-1)).toMatchObject({ sample: 1, positionMs: 3_984_000, listenedMs: 3750 })
+  await act(async () => {
+    result.current.seek(30)
+    fireEvent.seeked(players[0])
+  })
+  expect(writes().at(-1)).toMatchObject({ sample: 2, positionMs: 30_000, listenedMs: 3750 })
+  expect(result.current.playing).toBe(false)
+})
+
+test('локальная перемотка до первого звука важнее позиции с другого устройства', async () => {
+  server.current = entry(1)
+  server.positionMs = 20_000
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  act(() => result.current.seek(8))
+  server.positionMs = 30_000
+  await act(async () => result.current.refreshQueue())
+  expect(result.current.position).toBe(8)
+  expect(writes()).toHaveLength(0)
+  await act(async () => result.current.controls.onToggle())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(players[0].currentTime).toBe(8)
+  expect(writes()[0]).toMatchObject({ positionMs: 8000, listenedMs: 0 })
+})
+
+test.each(['до запуска', 'во время подготовки'])(
+  'смена трека на другом устройстве %s не откатывается кнопкой продолжения', async moment => {
+    server.current = entry(1)
+    const { result } = renderHook(() => usePlayer('account'))
+    await act(async () => {})
+    if (moment === 'во время подготовки') await act(async () => result.current.controls.onToggle())
+    server.current = entry(2)
+    server.positionMs = 23_000
+    server.revision++
+    if (moment === 'до запуска') await act(async () => result.current.controls.onToggle())
+    else await act(async () => { fireEvent.canPlay(players[0]) })
+    expect(server.revision).toBe(8)
+    expect(result.current.current?.id).toBe('wave-2')
+    expect(result.current.position).toBe(23)
+    expect(result.current.playing).toBe(false)
+    expect(result.current.request).toBeUndefined()
+    expect(writes()).toHaveLength(0)
+    expect(calls.filter(call => call === 'POST /api/preparations')).toHaveLength(moment === 'до запуска' ? 0 : 1)
+    expect(players.every(player => !player.hasAttribute('src'))).toBe(true)
+  })
+
+test('возврат на вкладку обновляет остановленный плеер и не прерывает звучащую песню', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  act(() => result.current.setVolume(32))
+  server.current = entry(3)
+  server.revision++
+  server.positionMs = 44_000
+  await act(async () => { fireEvent.focus(window) })
+  expect(result.current.playing).toBe(true)
+  expect(result.current.audio).toBe(players[0])
+  await act(async () => result.current.controls.onToggle())
+  await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+  expect(result.current.current?.id).toBe('wave-3')
+  expect(result.current.playing).toBe(false)
+  expect(result.current.position).toBe(44)
+  expect(result.current.volume).toBe(32)
+  expect(result.current.audio).toBeUndefined()
+  expect(writes()).toHaveLength(1)
+})
+
+test.each([true, false])('после продолжения той же песни с телефона старый билет уступает место новому (фокус — %s)', async focus => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 15
+  await act(async () => { fireEvent.timeUpdate(players[0]) })
+  server.positionMs = 15_000
+  server.currentPreparationId = 'phone'
+  server.revision++
+  await act(async () => result.current.refreshQueue())
+  expect(result.current.playing).toBe(true)
+  await act(async () => result.current.controls.onToggle())
+  if (focus) {
+    await act(async () => { fireEvent.focus(window) })
+    expect(result.current.audio).toBeUndefined()
+  }
+  server.positionMs = 47_000
+  if (focus) {
+    await act(async () => { fireEvent.focus(window) })
+    expect(result.current.position).toBe(47)
+  }
+  await act(async () => result.current.controls.onToggle())
+  expect(lastPreparation().target).toEqual({ type: 'current' })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(players[1].currentTime).toBe(47)
+  expect(players[0].play).toHaveBeenCalledTimes(1)
+  expect(writes().at(-1)).toMatchObject({ positionMs: 47_000, listenedMs: 0, preparationId: 'resume-1' })
+})
+
+test('после перезапуска API обновляет билет на паузе и продолжает тот же запуск с локальной позиции', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 37.25
+  await act(async () => result.current.controls.onToggle())
+  const [start] = writes()
+  server.currentMediaExpired = true
+  server.positionMs = 30_000
+
+  await act(async () => result.current.controls.onToggle())
+  expect(lastPreparation()).toEqual({ target: { type: 'current' } })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(players[0].play).toHaveBeenCalledTimes(1)
+  expect(players[1].currentTime).toBe(37.25)
+  expect(result.current.history).toHaveLength(1)
+  players[1].currentTime = 42
+  await act(async () => result.current.controls.onToggle())
+  expect(writes().at(-1)).toMatchObject({
+    url: start.url, preparationId: 'resume-1', sample: 2, positionMs: 42_000, listenedMs: 42_000,
+  })
+})
+
+test('конец песни на старом устройстве не пролистывает очередь после продолжения на другом', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.startWave(youtube[0]))
+  available(players[0])
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  server.currentPreparationId = 'phone'
+  server.positionMs = 20_000
+  server.revision++
+  await act(async () => result.current.refreshQueue())
+  const revision = server.revision
+  await act(async () => { fireEvent.ended(players[0]) })
+  expect(server.revision).toBe(revision)
+  expect(result.current.current?.id).toBe('wave-0')
+  expect(result.current.queue[0].id).toBe('wave-1')
+  expect(result.current.position).toBe(20)
+  expect(result.current.playing).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+})
+
+test('повтор после обрыва не возвращает старую позицию, если песню уже продолжили с другого устройства', async () => {
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => result.current.play(youtube[0]))
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  players[0].currentTime = 8
+  await act(async () => { fireEvent.error(players[0]) })
+  server.currentPreparationId = 'phone'
+  server.positionMs = 63_000
+  server.revision++
+  await act(async () => result.current.request!.failure!.retry())
+  expect(players).toHaveLength(1)
+  expect(result.current.request).toBeUndefined()
+  expect(result.current.position).toBe(63)
+  expect(result.current.playing).toBe(false)
+  expect(result.current.audio).toBeUndefined()
+})
+
+test('отмечает конец после паузы на той же секунде, даже если звук короче записи в каталоге', async () => {
+  server.current = entry(3)
+  server.positionMs = 145_000
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  await act(async () => result.current.controls.onToggle())
+  const audio = players[0]
+  await act(async () => { fireEvent.canPlay(audio) })
+
+  audio.currentTime = 175
+  await act(async () => {
+    fireEvent.timeUpdate(audio)
+    audio.pause()
+    fireEvent.ended(audio)
+  })
+
+  const [start, progress, end] = writes()
+  expect(progress).not.toHaveProperty('ended')
+  expect(end).toMatchObject({
+    url: start.url, preparationId: 'resume-1', sample: 2, positionMs: 175_000, listenedMs: 30_000, ended: true,
+  })
+})
+
+test('прослушанная до конца запись после входа готова к повтору с начала', async () => {
+  server.current = entry(1)
+  server.positionMs = youtube[1].seconds * 1000
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  expect(result.current.position).toBe(0)
+  expect(writes()).toHaveLength(0)
+  await act(async () => result.current.controls.onToggle())
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(players[0].currentTime).toBe(0)
+  expect(writes()[0]).toMatchObject({ positionMs: 0, listenedMs: 0 })
+})
 
 test('история аккаунта считает звучание, исключая перемотку и паузу', async () => {
   vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
@@ -1109,7 +1390,7 @@ test('история аккаунта считает звучание, искл�
   })
   expect(writes().at(-1)).toMatchObject({ sample: 2, positionMs: 3_972_000, listenedMs: 30_000 })
   act(() => result.current.seek(10))
-  act(() => result.current.controls.onToggle())
+  await act(async () => result.current.controls.onToggle())
   audio.currentTime = 12.5
   await act(async () => result.current.flushHistory())
   expect(writes().at(-1)).toMatchObject({
@@ -1132,7 +1413,7 @@ test('восстановление звука продолжает запуск,
   players[1].currentTime = 9
   await act(async () => result.current.play(youtube[1]))
   await act(async () => { fireEvent.canPlay(players[2]) })
-  expect(writes()[2]).toMatchObject({ url: writes()[0].url, sample: 2, listenedMs: 9000 })
+  expect(writes()[2]).toMatchObject({ url: writes()[0].url, sample: 2, listenedMs: 9000, preparationId: 'resume-1' })
 
   await act(async () => result.current.controls.onPrevious!())
   await act(async () => { fireEvent.canPlay(players[3]) })

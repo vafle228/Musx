@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { emptyQueue } from '../test/queue'
 import { App } from './App'
 
 const token = 'melody'
@@ -20,6 +21,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   api.mockReset()
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/queue') return Response.json(emptyQueue)
     if (url === '/api/me') return Response.json({ userId: 'one', name: 'Алиса', email: 'alice@example.test' })
     if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })

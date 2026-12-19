@@ -21,18 +21,18 @@ public sealed class PreparationsController : ControllerBase
 {
     private readonly PlayerSession session;
     private readonly PreparationService preparations;
-    private readonly PlaybackStore store;
+    private readonly PlaybackTickets tickets;
     private readonly PlaybackSettings settings;
 
     public PreparationsController(
         PlayerSession session,
         PreparationService preparations,
-        PlaybackStore store,
+        PlaybackTickets tickets,
         IOptions<PlaybackSettings> settings)
     {
         this.session = session;
         this.preparations = preparations;
-        this.store = store;
+        this.tickets = tickets;
         this.settings = settings.Value;
     }
 
@@ -63,7 +63,7 @@ public sealed class PreparationsController : ControllerBase
     [ProducesProblem(Status410Gone)]
     public async Task<IActionResult> CancelPreparationAsync([FromRoute] string preparationId, CancellationToken cancellationToken)
     {
-        await store.CancelAsync(session.Owner, preparationId, cancellationToken);
+        await tickets.CancelAsync(session.Owner, preparationId, cancellationToken);
 
         return NoContent();
     }

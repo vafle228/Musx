@@ -205,7 +205,12 @@ public sealed class CollectionService
         // Каталог Яндекса требует подключения. Сохранённые треки доступны в своей коллекции и без него.
         var owner = new PlaybackOwner(userId);
         var track = TrackFactory.IsYandex(trackId) ? null : catalog.Find(owner, trackId);
-        track ??= playback.GetQueue(owner).Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
+        if (track is null)
+        {
+            var queue = await playback.GetQueueAsync(owner, cancellationToken);
+            track = queue.Current?.Track.TrackId == trackId ? queue.Current.Track
+                : queue.Upcoming.FirstOrDefault(item => item.Track.TrackId == trackId)?.Track;
+        }
         if (track is { Kind: not TrackKinds.Uncertain })
             return track;
 

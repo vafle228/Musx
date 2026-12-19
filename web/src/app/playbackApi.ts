@@ -134,7 +134,7 @@ export async function activate({ audio, token, preparationId, discard }: Prepare
     const activation = await request(`/queue/current?revision=${revision}`, signal, 'PUT', { preparationId, ...step }, token)
     const queue: PlaybackQueue & { current: QueueEntry } = await activation.json()
     if (signal.aborted) throw signal.reason
-    return { audio, queue }
+    return { audio, queue, preparationId }
   } catch (error) {
     discard()
     throw error

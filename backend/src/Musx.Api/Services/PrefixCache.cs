@@ -11,21 +11,21 @@ public sealed class PrefixCache
     private const int ConcurrentReads = 2;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly PlaybackStore store;
+    private readonly PlaybackTickets tickets;
     private readonly TimeProvider clock;
     private readonly CancellationToken stopping;
     private readonly Lock gate = new();
     private readonly Dictionary<string, AudioPrefix> entries = [];
     private int loading;
 
-    public PrefixCache(PlaybackStore store, TimeProvider clock, IHostApplicationLifetime lifetime)
+    public PrefixCache(PlaybackTickets tickets, TimeProvider clock, IHostApplicationLifetime lifetime)
     {
-        this.store = store;
+        this.tickets = tickets;
         this.clock = clock;
         stopping = lifetime.ApplicationStopping;
     }
 
-    // Основной поток уже проверил билет в PlaybackStore.Open и не ждёт фонового чтения.
+    // Основной поток уже проверил билет в PlaybackTickets.Open и не ждёт фонового чтения.
     public ReadOnlyMemory<byte> Get(string preparationId, long start, long end)
     {
         if (start < 0 || start >= PrefixBytes || end < start)
@@ -49,14 +49,14 @@ public sealed class PrefixCache
     public async Task WarmAsync(
         PlaybackOwner owner, string id, AudioStreamClient client, CancellationToken cancellationToken)
     {
-        var reservation = store.GetPendingPreload(owner, id);
+        var reservation = tickets.GetPendingPreload(owner, id);
         cancellationToken.ThrowIfCancellationRequested();
 
         var (prefix, existing) = Reserve(id, reservation);
         if (existing)
         {
             var bytes = await prefix.Ready.Task.WaitAsync(cancellationToken);
-            store.GetPendingPreload(owner, id);
+            tickets.GetPendingPreload(owner, id);
             if (bytes is null)
                 throw new ApiException(ApiErrors.Busy);
 
@@ -66,13 +66,13 @@ public sealed class PrefixCache
         try
         {
             var bytes = await ReadAsync(client, reservation, cancellationToken);
-            store.GetPendingPreload(owner, id);
+            tickets.GetPendingPreload(owner, id);
             prefix.Ready.SetResult(bytes);
             _ = EvictAsync(id, prefix);
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            store.GetPendingPreload(owner, id);
+            tickets.GetPendingPreload(owner, id);
             throw new ApiException(ApiErrors.Timeout, exception);
         }
         finally

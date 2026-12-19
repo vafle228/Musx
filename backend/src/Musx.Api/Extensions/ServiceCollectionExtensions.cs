@@ -136,7 +136,8 @@ public static class ServiceCollectionExtensions
         services
             .Configure<PlaybackSettings>(configuration.GetSection(PlaybackSettings.SectionName))
             .AddMemoryCache()
-            .AddSingleton<PlaybackStore>()
+            .AddSingleton<PlaybackTickets>()
+            .AddScoped<PlaybackStore>()
             .AddSingleton<PrefixCache>()
             .AddSingleton(_ => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
             {

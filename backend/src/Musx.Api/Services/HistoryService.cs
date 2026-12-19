@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Musx.Api.Exceptions;
 using Musx.Api.Factories;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Persistence;
@@ -67,15 +68,19 @@ public sealed class HistoryService
         while (true)
         {
             var row = await database.Listenings.FindAsync([userId, playId], cancellationToken)
-                ?? CreateListening(userId, playId, sample, startedAt);
+                ?? await CreateListeningAsync(userId, playId, sample, startedAt, cancellationToken);
 
+            var newer = sample.Sample > row.Sample;
             if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
                 || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs))
                 throw new ApiException(ApiErrors.SampleConflict);
 
+            if (!newer)
+                return;
+
             try
             {
-                await database.SaveChangesAsync(cancellationToken);
+                await SaveAsync(row, sample, cancellationToken);
                 return;
             }
             catch (DbUpdateConcurrencyException)
@@ -92,10 +97,41 @@ public sealed class HistoryService
         }
     }
 
-    private Listening CreateListening(Guid userId, Guid playId, PlaySample sample, DateTimeOffset startedAt)
+    private async Task SaveAsync(Listening row, PlaySample sample, CancellationToken cancellationToken)
     {
-        var track = playback.GetActivatedTrack(userId, sample.TrackId)
-            ?? throw new ApiException(ApiErrors.UnknownPlayback);
+        if (sample.PreparationId is null)
+        {
+            await database.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        await database.SaveChangesAsync(cancellationToken);
+
+        // На втором устройстве даже у той же позиции очереди будет другая подготовка.
+        // Время сравниваем лишь для повторов на одном билете, без сравнения часов устройств.
+        var position = row.ResumePositionMs(sample.Ended);
+        await database.SavedPlaybacks
+            .Where(item => item.UserId == row.UserId && item.PreparationId == sample.PreparationId && item.TrackId == row.TrackId
+                && (item.StartedAt == null || item.StartedAt <= row.StartedAt))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.PositionMs, position)
+                .SetProperty(item => item.StartedAt, row.StartedAt), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task<Listening> CreateListeningAsync(
+        Guid userId, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        var track = playback.GetActivatedTrack(userId, sample.TrackId);
+        if (track is null)
+        {
+            var queue = await playback.GetQueueAsync(new PlaybackOwner(userId), cancellationToken);
+            if (queue.Current?.Track.TrackId != sample.TrackId)
+                throw new ApiException(ApiErrors.UnknownPlayback);
+
+            track = queue.Current.Track;
+        }
 
         var row = new Listening
         {

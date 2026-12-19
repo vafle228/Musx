@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { emptyQueue } from '../test/queue'
 import { App } from './App'
 import { getToken, request } from './api'
 
@@ -15,6 +16,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   api.mockReset()
   vi.stubGlobal('fetch', (path: string, init: RequestInit) => {
+    if (path === '/api/queue') return Promise.resolve(Response.json(emptyQueue))
     if (path === '/api/taste') return Promise.resolve(Response.json({ status: 'new', revision: 0 }))
     if (path === '/api/collection') return Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
     if (path === '/api/connections/yandex') return Promise.resolve(Response.json({ enabled: false, connected: false }))

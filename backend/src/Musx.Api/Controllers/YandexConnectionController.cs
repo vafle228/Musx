@@ -49,18 +49,18 @@ public sealed class YandexConnectionController : ControllerBase
     [ProducesProblem(Status400BadRequest)]
     [ProducesResponseType<YandexConnection>(Status200OK, MediaTypeNames.Application.Json)]
     public Task<YandexConnection> ConfirmAsync([FromBody] ConfirmConnection request, CancellationToken cancellationToken) =>
-        connections.ConfirmAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
+        playback.ConfirmYandexAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
 
     [HttpDelete(Name = "DisconnectYandex")]
     [EndpointSummary("Отменить указанный вход или отключить Яндекс Музыку для аккаунта MusX")]
     [ProducesProblem(Status400BadRequest)]
     [ProducesResponseType(Status204NoContent)]
-    public async Task<IActionResult> DisconnectAsync([FromQuery] Guid? connectionId)
+    public async Task<IActionResult> DisconnectAsync([FromQuery] Guid? connectionId, CancellationToken cancellationToken)
     {
         if (connectionId == Guid.Empty || connectionId is null && Request.Query.ContainsKey(nameof(connectionId)))
             throw new ApiException(ApiErrors.InvalidRequest);
 
-        await playback.DisconnectYandexAsync(account.Id, connectionId);
+        await playback.DisconnectYandexAsync(account.Id, connectionId, cancellationToken);
 
         return NoContent();
     }
