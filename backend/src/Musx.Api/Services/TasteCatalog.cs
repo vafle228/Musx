@@ -11,6 +11,7 @@ public sealed class TasteCatalog
 {
     private const int SearchLimit = 20;
     private const int DiscoveryInterval = 3;
+    private const int PoolLimit = 3;
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
@@ -85,15 +86,15 @@ public sealed class TasteCatalog
         var discover = !unknown && (count + 1) % DiscoveryInterval == 0;
         var seeds = Seeds(draft, discover).Where(item => sessionId.HasValue || !IsYandex(item.Seed.TrackId));
 
-        foreach (var (slot, seed) in seeds.DistinctBy(item => item.Seed.TrackId))
+        foreach (var (slot, seed) in seeds.DistinctBy(item => item.Seed.TrackId).Take(PoolLimit))
         {
             var pool = await LoadAsync(owner, sessionId, slot, seed, cancellationToken);
             var card = Pick(pool, shown, declined, seed, discover);
             if (card is not null)
-                return card;
+                return cache.Set(ExampleKey(userId, sessionId, card.TrackId), card, CacheLifetime);
         }
 
-        return Pick(WaveCatalog.Reserve, shown, declined, draft.Examples[0].Track, discover);
+        return Pick(WaveCatalog.Reserve, shown, declined, draft.Examples.FirstOrDefault()?.Track, discover);
     }
 
     private static IEnumerable<(int Slot, Track Seed)> Seeds(TasteSelection draft, bool discover)
@@ -117,7 +118,7 @@ public sealed class TasteCatalog
         PlaybackOwner owner, Guid? sessionId, int slot, Track seed, CancellationToken cancellationToken)
     {
         // До трёх выдач на аккаунт. При смене примера или подключения Яндекса устаревшую выдачу не используем.
-        var key = (typeof(TasteCatalog), owner, slot);
+        var key = (typeof(TasteCatalog), owner, slot % PoolLimit);
         var cached = cache.Get<(Guid? SessionId, string SeedId, Track[] Pool)>(key);
         if (cached.SessionId == sessionId && cached.SeedId == seed.TrackId)
             return cached.Pool;
@@ -129,9 +130,9 @@ public sealed class TasteCatalog
     }
 
     private static Track? Pick(
-        Track[] pool, WaveCandidate[] shown, HashSet<string> declined, Track seed, bool discover)
+        Track[] pool, WaveCandidate[] shown, HashSet<string> declined, Track? seed, bool discover)
     {
-        var artist = WaveCandidate.NormalizeArtist(seed.Artist);
+        var artist = seed is null ? null : WaveCandidate.NormalizeArtist(seed.Artist);
         return pool.Where(track => track.Kind == TrackKinds.Music && HasCover(track))
             .Where(track => !shown.Any(Candidate(track).SameRecording))
             .OrderBy(track => declined.Contains(WaveCandidate.NormalizeArtist(track.Artist)))

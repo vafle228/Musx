@@ -47,8 +47,11 @@ public sealed class TasteController : ControllerBase
     [HttpPut(Name = "ChangeTaste")]
     [Consumes(MediaTypeNames.Application.Json)]
     [EndpointSummary("Изменить настройку вкуса с проверкой версии")]
-    [EndpointDescription("toggle принимает kind и trackId примера, answer принимает ответ на текущую карточку. " +
-        "examples и cards меняют шаг, undo отменяет последний ответ. finish подтверждает выбор, " +
+    [EndpointDescription("rate принимает kind, trackId и answer. like добавляет пример, less_similar доступно " +
+        "только для трека, unknown снимает оценку. toggle переключает пример по kind и trackId. " +
+        "examples и cards меняют шаг, answer оценивает или пропускает текущую карточку. " +
+        "undo отменяет ответ в текущей серии карточек, пока undoCount больше нуля. " +
+        "finish подтверждает выбор, в том числе пустой, " +
         "skip убирает приглашение или отменяет редактирование, reset удаляет выбор и черновик.")]
     [ProducesResponseType<TasteState>(Status200OK, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status409Conflict)]

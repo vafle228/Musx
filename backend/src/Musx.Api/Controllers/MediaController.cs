@@ -48,16 +48,17 @@ public sealed class MediaController : ControllerBase
         [FromHeader(Name = "Range")] string? range,
         CancellationToken cancellationToken)
     {
-        var reservation = store.Open(mediaId, ticket);
-        using var registration = reservation.Disconnected.Register(HttpContext.Abort);
-        var media = reservation.Audio;
+        var access = store.Open(mediaId, ticket);
+        using var registration = access.Disconnected.Register(HttpContext.Abort);
+        var media = access.Prepared;
         var bytes = SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
         var start = bytes.Start;
         var limit = (prefixKiB is EconomyPrefixKiB or SecondaryPrefixKiB ? prefixKiB.Value : DefaultPrefixKiB) * 1024;
 
         // Для длинного MP4 браузер может отдельно запросить индекс в конце файла.
         // При открытом Range после префикса не держим соединение с CDN в ожидании перехода.
-        if (preload && !reservation.State.Active && bytes.End >= limit && start < media.SizeBytes - MetadataBytes)
+        if (preload && access is Reservation { State.Active: false } reservation
+            && bytes.End >= limit && start < media.SizeBytes - MetadataBytes)
         {
             if (start < limit)
             {
@@ -69,12 +70,12 @@ public sealed class MediaController : ControllerBase
             await WaitForActivationAsync(reservation, cancellationToken);
         }
 
-        await CopyRangeAsync(reservation, start, bytes.End, cancellationToken);
+        await CopyRangeAsync(access, start, bytes.End, cancellationToken);
     }
 
-    private async Task CopyRangeAsync(Reservation reservation, long start, long end, CancellationToken cancellationToken)
+    private async Task CopyRangeAsync(MediaTicket access, long start, long end, CancellationToken cancellationToken)
     {
-        var prefix = prefixes.Get(reservation.Preparation.PreparationId, start, end);
+        var prefix = prefixes.Get(access.Id, start, end);
         if (!prefix.IsEmpty)
         {
             await Response.Body.WriteAsync(prefix, cancellationToken);
@@ -82,7 +83,7 @@ public sealed class MediaController : ControllerBase
         }
 
         if (start <= end)
-            await audioClient.CopyToAsync(reservation.Audio, start, end, Response.Body, cancellationToken);
+            await audioClient.CopyToAsync(access.Prepared, start, end, Response.Body, cancellationToken);
     }
 
     private async Task WaitForActivationAsync(Reservation reservation, CancellationToken cancellationToken)
@@ -110,7 +111,7 @@ public sealed class MediaController : ControllerBase
         [FromQuery] string? ticket,
         [FromHeader(Name = "Range")] string? range)
     {
-        var media = store.Open(mediaId, ticket).Audio;
+        var media = store.Open(mediaId, ticket).Prepared;
         SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
     }
 

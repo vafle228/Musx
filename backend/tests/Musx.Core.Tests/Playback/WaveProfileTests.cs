@@ -143,7 +143,7 @@ public sealed class WaveProfileTests
     }
 
     [Test]
-    public void Pick_DemotesSimilarSongsWithoutExcludingThem_WhenTasteIsNegative()
+    public void Pick_DemotesOnlySimilarSongs_WhenTasteIsNegative()
     {
         var example = RecordingCandidate("first");
         var similar = Song("similar", "first - Topic");
@@ -151,26 +151,45 @@ public sealed class WaveProfileTests
         var profile = new WaveProfile([], [], [], [], Now, taste: [new WaveTaste(example, false)]);
         var source = new WaveRanking(1, [copy, similar, Song("other")]);
 
-        var tracks = profile.Pick([source], [], [], 2);
+        var tracks = profile.Pick([source], [], [], 3);
 
-        tracks.Should().Equal("other", "similar");
-        profile.TasteScore(copy).Should().BeLessThan(profile.TasteScore(similar));
-        profile.Allows(copy).Should().BeTrue();
+        tracks.Should().Equal("copy", "other", "similar");
+        profile.TasteScore(copy).Should().Be(0);
+        profile.TasteScore(similar).Should().BeNegative();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void TasteScore_AffectsOtherSongsIndependentlyOfLikes_WhenRatingTheSameRecording(bool positive)
+    {
+        var liked = RecordingCandidate("liked");
+        var copy = liked with { TrackId = "copy" };
+        var similar = Song("similar", "liked - Topic");
+        WaveTaste[] taste = [new(copy, positive)];
+
+        var both = new WaveProfile([], [], [liked.TrackId], [], Now, [liked], taste);
+        var tasteOnly = new WaveProfile([], [], [], [], Now, [liked], taste);
+        var likeOnly = new WaveProfile([], [], [liked.TrackId], [], Now, [liked]);
+
+        both.TasteScore(liked).Should().Be(0);
+        both.Preference(liked.TrackId).Should().Be(likeOnly.Preference(liked.TrackId)).And.Be(3);
+        both.TasteScore(similar).Should().Be(tasteOnly.TasteScore(similar));
+        Math.Sign(both.TasteScore(similar)).Should().Be(positive ? 1 : -1);
+        tasteOnly.Preference(liked.TrackId).Should().Be(0);
+        likeOnly.TasteScore(similar).Should().Be(0);
     }
 
     [Test]
-    public void Pick_PrioritizesExplicitReactions_WhenTheyContradictTaste()
+    public void Pick_ExcludesTheRecordingDespiteLikesAndTaste_AfterExplicitFeedback()
     {
-        var liked = RecordingCandidate("liked");
-        var refused = Song("refused");
+        var refused = RecordingCandidate("refused");
         var feedback = new WaveFeedback { TrackId = refused.TrackId, Artist = refused.Artist };
-        WaveTaste[] taste = [new(liked, false), new(refused, true)];
-        var profile = new WaveProfile([], [feedback], [liked.TrackId], [], Now, [liked], taste);
-        var copy = liked with { TrackId = "copy" };
+        var profile = new WaveProfile([], [feedback], [refused.TrackId], [], Now, [refused], [new(refused, true)]);
+        var copy = refused with { TrackId = "copy" };
 
-        profile.Allows(refused).Should().BeFalse();
-        profile.TasteScore(copy).Should().Be(0);
-        profile.SeedPreference(liked).Should().Be(3);
+        var selected = profile.Pick([new WaveRanking(1, [refused, copy, Song("other")])], [], [], 2);
+
+        selected.Should().Equal("other");
     }
 
     [Test]
@@ -182,7 +201,7 @@ public sealed class WaveProfileTests
         var profile = new WaveProfile([], [], [liked.TrackId], [], Now, [liked], taste);
 
         profile.TasteScore(Song("other", "Mira - Topic")).Should().BePositive();
-        profile.SeedPreference(liked).Should().Be(3);
+        profile.Preference(liked.TrackId).Should().Be(3);
     }
 
     [Test]

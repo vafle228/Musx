@@ -4,6 +4,7 @@ import { ApiError, getToken } from './api'
 import { catalog, songKey, trackSong, youtube, type Song } from './catalog'
 import { useHistory } from './history'
 import { useMediaSession } from './useMediaSession'
+import { useTastePreview } from './useTastePreview'
 import { useCollection } from './useCollection'
 import { usePreload } from './usePreload'
 import { editQueue, readQueue, type Edit, type Feedback, type PlaybackQueue, type QueueEntry } from './queue'
@@ -617,7 +618,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     onNext: queue.length ? () => skip() : null,
   }
 
-  useMediaSession(session.audible ? current?.song : undefined, audio, playing, position, duration ?? 0, {
+  const preview = useTastePreview(audio, volume, resume)
+  const clip = preview.fragment
+  useMediaSession(clip?.song ?? (session.audible ? current?.song : undefined), clip?.audio ?? audio,
+    clip ? clip.status === 'playing' : playing, clip?.elapsed ?? position, clip?.duration ?? duration ?? 0, clip ? {
+      play: preview.play, pause: preview.pause, next: null, previous: null, seek: () => {},
+    } : {
     play: () => { if (audio?.paused) toggle() },
     pause: () => {
       if (advancingAfterFeedback()) savingFeedback.current = 'pause'
@@ -627,7 +633,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void) {
     next: controls.onNext, previous: controls.onPrevious, seek,
   })
 
-  return { ...session, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
+  return { ...session, preview, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
     seek, shuffle, toggleMute: () => setVolume(volume ? 0 : lastVolume.current),
     repeat: !!session.repeat, toggleRepeat: () => setSession(s => ({ ...s, repeat: !s.repeat })),
     startWave, startDemo, enqueue, play, skip, move, remove, request, cancel: dismiss, needsTap,

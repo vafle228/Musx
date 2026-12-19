@@ -14,6 +14,7 @@ namespace Musx.Api.Services;
 public sealed class WaveCatalog
 {
     private const int RadioLimit = 30;
+    private const int ParallelRadios = 2;
     private static readonly TimeSpan DiscoveryTimeout = TimeSpan.FromSeconds(10);
 
     // Проверенные записи из «Слушать на YouTube» в порядке подборки и запас на случай сбоя радио.
@@ -178,6 +179,29 @@ public sealed class WaveCatalog
         Remember(owner, tracks);
 
         return tracks;
+    }
+
+    internal async Task<Track[][]> DiscoverDirectionsAsync(
+        PlaybackOwner owner, Track[] seeds, CancellationToken cancellationToken)
+    {
+        // Все направления делят таймаут одного радио. При опоздании оставляем готовые выдачи.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(DiscoveryTimeout);
+        var pools = seeds.Select(_ => Array.Empty<Track>()).ToArray();
+        var options = new ParallelOptions { MaxDegreeOfParallelism = ParallelRadios, CancellationToken = timeout.Token };
+        try
+        {
+            await Parallel.ForEachAsync(seeds.Index(), options, async (item, token) =>
+            {
+                pools[item.Index] = await DiscoverAsync(owner, null, item.Item, token);
+            });
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return pools;
+        }
+
+        return pools;
     }
 
     internal async Task<Track[]> DiscoverMetadataAsync(

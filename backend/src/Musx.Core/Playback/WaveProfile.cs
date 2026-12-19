@@ -19,7 +19,6 @@ public sealed class WaveProfile
     private readonly Dictionary<string, WaveTaste> tasteTracks = [];
     private readonly ILookup<(string Artist, string Title), WaveTaste> tasteRecordings;
     private readonly Dictionary<string, double> tasteArtists = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> explicitLikes;
     private readonly double tasteWeight;
 
     public WaveProfile(
@@ -44,8 +43,7 @@ public sealed class WaveProfile
             artists[artist] = artists.GetValueOrDefault(artist) + weight;
         }
 
-        explicitLikes = likes.ToHashSet();
-        foreach (var id in explicitLikes)
+        foreach (var id in likes.Distinct())
             tracks[id] = tracks.GetValueOrDefault(id) + 3;
 
         foreach (var skip in skips)
@@ -75,12 +73,12 @@ public sealed class WaveProfile
                 favorites.Add((track.Recording, score));
         }
 
-        // Знакомство влияет на старт и порядок, но не увеличивает долю знакомых песен.
+        // Вкус меняет подбор похожих песен. Только лайки и история делают саму запись знакомой.
         tasteWeight = 1 / (1 + listens / TasteHalfWeightAfter);
         foreach (var signal in taste ?? [])
         {
             var track = signal.Track;
-            if (!Allows(track) || artists.GetValueOrDefault(track.ArtistKey) < 0 || !signal.ArtistOnly && IsLiked(track))
+            if (signal.Positive && (!Allows(track) || artists.GetValueOrDefault(track.ArtistKey) < 0))
                 continue;
 
             tasteArtists[track.ArtistKey] = tasteArtists.GetValueOrDefault(track.ArtistKey)
@@ -99,24 +97,25 @@ public sealed class WaveProfile
 
     public double Preference(string trackId) => tracks.GetValueOrDefault(trackId);
 
-    public double SeedPreference(WaveCandidate track) => Preference(track.TrackId) + TasteScore(track);
+    public double DirectionWeight(WaveCandidate seed) =>
+        1 + Math.Clamp(artists.GetValueOrDefault(seed.ArtistKey) / TasteHalfWeightAfter, 0, 1);
 
-    public double TasteScore(WaveCandidate track)
+    public bool? TrackTaste(WaveCandidate track)
     {
-        if (tasteArtists.Count == 0 || IsLiked(track))
-            return 0;
-
         if (!tasteTracks.TryGetValue(track.TrackId, out var song) && track.Recording is { } recording)
             song = tasteRecordings[(recording.Artist, recording.Title)]
                 .FirstOrDefault(signal => recording.Matches(signal.Track.Recording));
-        if (song is not null)
-            return tasteWeight * (song.Positive ? 1.25 : -2);
+
+        return song?.Positive;
+    }
+
+    public double TasteScore(WaveCandidate track)
+    {
+        if (tasteArtists.Count == 0 || TrackTaste(track).HasValue)
+            return 0;
 
         return tasteWeight * Math.Clamp(tasteArtists.GetValueOrDefault(track.ArtistKey), -1, 0.75);
     }
-
-    private bool IsLiked(WaveCandidate track) => explicitLikes.Contains(track.TrackId)
-        || track.Recording is not null && explicitLikes.Any(id => track.Recording.Matches(recordings.GetValueOrDefault(id)));
 
     public IEnumerable<WaveCandidate> Unused(IEnumerable<WaveCandidate> candidates, IEnumerable<WaveCandidate> used)
     {
