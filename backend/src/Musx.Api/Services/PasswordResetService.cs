@@ -106,6 +106,6 @@ public sealed class PasswordResetService
             .ExecuteDeleteAsync(cancellationToken);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await playback.DisconnectYandexAsync(account.UserId);
+        await playback.DisconnectYandexAsync(account.UserId, null, CancellationToken.None);
     }
 }

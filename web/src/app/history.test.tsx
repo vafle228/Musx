@@ -31,8 +31,11 @@ test('история группирует повторные запуски по
     .mockResolvedValueOnce(Response.json({ items: [row('first', 0), row('second', 1)], nextCursor: 'next' }))
     .mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValueOnce(Response.json({ items: [row('third', 1)] }))
-  vi.stubGlobal('fetch', (url: string) => url === '/api/collection'
-    ? Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] })) : fetchPage(url))
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
+    if (url === '/api/queue') return Response.json({ revision: 0, positionMs: 0, upcoming: [], waveActive: false })
+    return fetchPage(url)
+  })
   render(<HistoryView />)
   expect(await screen.findByText('Сегодня')).toBeTruthy()
   expect(screen.getByText('Вчера')).toBeTruthy()
@@ -49,8 +52,11 @@ test('история группирует повторные запуски по
 })
 
 test('демотреки без звука не попадают в историю аккаунта', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/collection'
-    ? { likes: [], playlists: [], albums: [] } : { items: [] })))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
+    if (url === '/api/queue') return Response.json({ revision: 0, positionMs: 0, upcoming: [], waveActive: false })
+    return Response.json({ items: [] })
+  }))
   render(<HistoryView />)
   await screen.findByText('Найти трек')
   fireEvent.click(screen.getByText('Демо'))

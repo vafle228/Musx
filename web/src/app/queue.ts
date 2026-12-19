@@ -10,6 +10,8 @@ export type QueueEntry = {
 
 export type PlaybackQueue = {
   revision: number
+  positionMs: number
+  currentPreparationId?: string | null
   current?: QueueEntry
   previous?: QueueEntry
   upcoming: QueueEntry[]

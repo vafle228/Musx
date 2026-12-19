@@ -10,4 +10,5 @@ public sealed record PlaySample(
     [Required] string SourceId,
     [property: JsonRequired] DateTimeOffset StartedAt,
     [property: JsonRequired] long PositionMs,
-    [property: JsonRequired] long ListenedMs);
+    [property: JsonRequired] long ListenedMs,
+    [StringLength(32)] string? PreparationId = null);

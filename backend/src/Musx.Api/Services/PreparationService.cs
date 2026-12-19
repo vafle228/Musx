@@ -25,6 +25,7 @@ public sealed class PreparationService
     private readonly YandexConnections connections;
     private readonly AudioStreamClient audioClient;
     private readonly PlaybackStore store;
+    private readonly PlaybackTickets tickets;
     private readonly WaveService wave;
     private readonly TimeProvider clock;
 
@@ -35,6 +36,7 @@ public sealed class PreparationService
         YandexConnections connections,
         AudioStreamClient audioClient,
         PlaybackStore store,
+        PlaybackTickets tickets,
         WaveService wave,
         TimeProvider clock)
     {
@@ -44,6 +46,7 @@ public sealed class PreparationService
         this.connections = connections;
         this.audioClient = audioClient;
         this.store = store;
+        this.tickets = tickets;
         this.wave = wave;
         this.clock = clock;
     }
@@ -56,7 +59,7 @@ public sealed class PreparationService
     {
         var item = await RunAsync(token => PreparePlaybackAsync(owner, baseUrl, request, token),
             cancellationToken, request.Preload);
-        store.Save(item);
+        tickets.Save(item);
 
         return item.Preparation;
     }
@@ -67,7 +70,7 @@ public sealed class PreparationService
         var connection = TrackFactory.IsYandex(trackId) ? connections.Require(owner) : null;
         var prepared = await RunAsync(token => PrepareTrackAsync(trackId, connection, token), cancellationToken);
         var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
-        store.Save(ticket);
+        tickets.Save(ticket);
 
         return ticket;
     }
@@ -75,7 +78,7 @@ public sealed class PreparationService
     private async Task<Reservation> PreparePlaybackAsync(
         PlaybackOwner owner, string baseUrl, PrepareRequest request, CancellationToken cancellationToken)
     {
-        var session = store.GetSession(owner);
+        var session = await store.GetSessionAsync(owner, cancellationToken);
         var yandex = connections.Find(owner);
         Entry selected;
         PreparedAudio prepared;
@@ -132,8 +135,8 @@ public sealed class PreparationService
     public async Task<PlaybackQueue> ActivateAsync(
         PlaybackOwner owner, long revision, Activation request, CancellationToken cancellationToken)
     {
-        var session = store.GetSession(owner, revision);
-        var item = store.GetPending(owner, request.PreparationId);
+        var session = await store.GetSessionAsync(owner, cancellationToken, revision);
+        var item = tickets.GetPending(owner, request.PreparationId);
         var next = item.Next;
         if (item.Preload is { } preload)
         {

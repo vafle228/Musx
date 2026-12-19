@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Musx.Api.Models.Responses;
 
 namespace Musx.Api.Models;
@@ -17,5 +18,6 @@ internal sealed class WaveDiscovery
         _ = shared.Value;
     }
 
+    [JsonIgnore]
     public (WaveSeed Seed, Task<Track[]> Pool)? Pending => Volatile.Read(ref radio)?.Value;
 }

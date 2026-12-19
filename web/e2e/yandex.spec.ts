@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
   })))
   await page.route('**/api/me', route => route.fulfill({ json: { userId: 'test', name: 'Мира', email: 'mira@example.test' } }))
   await page.route('**/api/taste', route => route.fulfill({ json: { status: 'skipped', revision: 1 } }))
+  await page.route('**/api/queue', route => route.fulfill({ json: { revision: 0, positionMs: 0, upcoming: [], waveActive: false } }))
   await page.route('**/api/history?*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/history/*', route => route.fulfill({ status: 204 }))
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))

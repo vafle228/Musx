@@ -18,6 +18,7 @@ public sealed class YandexConnections
     private readonly IMemoryCache cache;
     private readonly TimeProvider clock;
     private readonly bool enabled;
+    internal Guid HostId { get; } = Guid.NewGuid();
 
     public YandexConnections(
         IYandexAuthorization authorization, IMemoryCache cache, TimeProvider clock, IOptions<YandexSettings> settings)

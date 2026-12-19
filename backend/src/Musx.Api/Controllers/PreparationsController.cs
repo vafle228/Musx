@@ -21,13 +21,13 @@ public sealed class PreparationsController : ControllerBase
 {
     private readonly PlayerSession session;
     private readonly PreparationService preparations;
-    private readonly PlaybackStore store;
+    private readonly PlaybackTickets store;
     private readonly PlaybackSettings settings;
 
     public PreparationsController(
         PlayerSession session,
         PreparationService preparations,
-        PlaybackStore store,
+        PlaybackTickets store,
         IOptions<PlaybackSettings> settings)
     {
         this.session = session;

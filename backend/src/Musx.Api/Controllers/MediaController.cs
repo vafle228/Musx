@@ -20,12 +20,12 @@ public sealed class MediaController : ControllerBase
     private const int SecondaryPrefixKiB = 256;
     private const int MetadataBytes = 128 * 1024;
 
-    private readonly PlaybackStore store;
+    private readonly PlaybackTickets store;
     private readonly AudioStreamClient audioClient;
     private readonly PrefixCache prefixes;
     private readonly TimeProvider clock;
 
-    public MediaController(PlaybackStore store, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
+    public MediaController(PlaybackTickets store, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
     {
         this.store = store;
         this.audioClient = audioClient;

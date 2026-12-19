@@ -1482,6 +1482,10 @@ components:
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
         waveActive: { type: boolean }
+        positionMs: { $ref: '#/components/schemas/Milliseconds' }
+        currentPreparationId:
+          type: [string, 'null']
+          description: Последняя подтверждённая подготовка текущей записи
         previous: { $ref: '#/components/schemas/Entry' }
         current: { $ref: '#/components/schemas/Entry' }
         upcoming: { type: array, items: { $ref: '#/components/schemas/Entry' } }
@@ -1581,6 +1585,7 @@ components:
       additionalProperties: false
       required: [sample, trackId, sourceId, startedAt, positionMs, listenedMs]
       properties:
+        preparationId: { $ref: '#/components/schemas/Id' }
         sample:
           type: integer
           minimum: 0
@@ -1843,12 +1848,14 @@ components:
       value: { preparationId: prep_42 }
     EmptyQueue:
       summary: Первый вход
-      value: { revision: 0, waveActive: false, upcoming: [] }
+      value: { revision: 0, waveActive: false, positionMs: 0, currentPreparationId: null, upcoming: [] }
     WaveQueue:
       summary: Звучит сет, следующим играет добавленный вручную клип
       value:
         revision: 8
         waveActive: true
+        positionMs: 3972000
+        currentPreparationId: prep_42
         current:
           entryId: entry_11
           origin: wave

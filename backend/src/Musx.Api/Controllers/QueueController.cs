@@ -34,7 +34,8 @@ public sealed class QueueController : ControllerBase
     [HttpGet(Name = "GetQueue")]
     [EndpointSummary("Прочитать очередь слушателя и её версию")]
     [ProducesResponseType<PlaybackQueue>(Status200OK, MediaTypeNames.Application.Json)]
-    public PlaybackQueue GetQueue() => store.GetQueue(session.Owner);
+    public Task<PlaybackQueue> GetQueueAsync(CancellationToken cancellationToken) =>
+        store.GetQueueAsync(session.Owner, cancellationToken);
 
     [HttpPut("current", Name = "ActivatePreparation")]
     [Consumes(MediaTypeNames.Application.Json)]

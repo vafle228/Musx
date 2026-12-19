@@ -21,9 +21,23 @@ public sealed class WaveAccountTests : AccountFixture
     private const string FavoriteId = "0QfZTKO-cpw";
 
     [Test]
+    public async Task StartWave_AvoidsImmediateRepeat_AfterRestart()
+    {
+        var session = await RegisterAndListenAsync();
+        await using var host = CreateApplication();
+        using var client = CreateClient(host, session);
+
+        var wave = await StartWaveAsync(client);
+
+        wave.Current!.Track.TrackId.Should().NotBe(FavoriteId);
+        wave.Previous!.Track.TrackId.Should().Be(FavoriteId);
+    }
+
+    [Test]
     public async Task StartWave_PrefersTheListenedSong_OnAnotherApiHost()
     {
         var session = await RegisterAndListenAsync();
+        await PlayOtherTracksAsync(Client);
         await using var host = CreateApplication();
         using var client = CreateClient(host, session);
 
@@ -89,6 +103,7 @@ public sealed class WaveAccountTests : AccountFixture
     {
         var session = await RegisterAndListenAsync();
         var feedbackId = await ReduceSimilarAsync();
+        await PlayOtherTracksAsync(Client);
         await using var host = CreateApplication();
         using var client = CreateClient(host, session);
 
@@ -111,12 +126,15 @@ public sealed class WaveAccountTests : AccountFixture
     {
         var owner = await RegisterAndListenAsync();
         var feedbackId = await ReduceSimilarAsync();
+        await PlayOtherTracksAsync(Client);
         var other = await RegisterAndListenAsync();
+        await PlayOtherTracksAsync(Client);
         await using var host = CreateApplication();
         using var otherClient = CreateClient(host, other);
         using var ownerClient = CreateClient(host, owner);
 
-        using var foreignUndo = await otherClient.DeleteAsync($"/queue/feedback/{feedbackId}?revision=0");
+        var otherQueue = (await otherClient.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        using var foreignUndo = await otherClient.DeleteAsync($"/queue/feedback/{feedbackId}?revision={otherQueue.Revision}");
         var otherWave = await StartWaveAsync(otherClient);
         var ownerWave = await StartWaveAsync(ownerClient);
 
@@ -128,6 +146,8 @@ public sealed class WaveAccountTests : AccountFixture
 
     private async Task<Session> RegisterAndListenAsync()
     {
+        // Отличаем запись от остальных треков с одинаковыми тестовыми метаданными.
+        Resolver.Titles[FavoriteId] = "Favorite";
         var session = await RegisterAsync();
         var request = new PrepareRequest(new Target("track", FavoriteId));
         using var prepared = await Client.PostAsJsonAsync("/preparations", request);
@@ -168,14 +188,24 @@ public sealed class WaveAccountTests : AccountFixture
 
     private static Task<PlaybackQueue> StartWaveAsync(HttpClient client) => StartAsync(client, new Target("wave"));
 
+    private static async Task PlayOtherTracksAsync(HttpClient client)
+    {
+        // Старт волны избегает трёх недавних записей, теперь и после перезапуска API.
+        // Убираем любимую песню из этого окна, чтобы проверить именно влияние истории и оценки.
+        foreach (var id in new[] { "otherSong01", "otherSong02", "otherSong03" })
+            await StartAsync(client, new Target("track", id));
+    }
+
     private static async Task<PlaybackQueue> StartAsync(HttpClient client, Target target)
     {
+        var queue = (await client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
         var request = new PrepareRequest(target);
         using var prepared = await client.PostAsJsonAsync("/preparations", request);
         prepared.EnsureSuccessStatusCode();
         var ready = await prepared.Content.ReadFromJsonAsync<Preparation>();
 
-        using var response = await client.PutAsJsonAsync("/queue/current?revision=0", new Activation(ready!.PreparationId));
+        using var response = await client.PutAsJsonAsync(
+            $"/queue/current?revision={queue.Revision}", new Activation(ready!.PreparationId));
         response.EnsureSuccessStatusCode();
 
         return (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;

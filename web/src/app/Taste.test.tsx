@@ -20,6 +20,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   api.mockReset()
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/queue') return Response.json({ revision: 0, positionMs: 0, upcoming: [], waveActive: false })
     if (url === '/api/me') return Response.json({ userId: 'one', name: 'Алиса', email: 'alice@example.test' })
     if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })

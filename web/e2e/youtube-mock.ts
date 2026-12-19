@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
+export async function mockYouTubeAudio(page: Page) {
   await page.route('https://*.ytimg.com/**', route => {
     const url = route.request().url()
     const large = url.endsWith('/maxresdefault.jpg')
@@ -28,11 +28,14 @@ export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
       Object.assign(this, { paused: false })
       this.dispatchEvent(new Event('play'))
       this.dispatchEvent(new Event('playing'))
-      this.currentTime = 2
+      this.currentTime += 2
       this.dispatchEvent(new Event('timeupdate'))
     }
   })
+}
 
+export async function mockYouTube(page: Page, waitForEntry?: Promise<void>) {
+  await mockYouTubeAudio(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Поиск' }).click()
   const ids = await page.locator('.youtube .mx-track-hit img')

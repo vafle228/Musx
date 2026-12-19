@@ -66,7 +66,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const overlay = useRef<HTMLElement>(null)
   const lastFocus = useRef<HTMLElement | null>(null)
   const lastScroll = useRef(0)
-  const inCatalog = view === 'catalog'
+  const inCatalog = view === 'catalog' || !player.current
   const tab = page === 'seed' || page === 'taste' ? 'home' : page === 'history' ? 'collection' : page
 
   function go(next: Page) {
@@ -93,6 +93,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
 
   useLayoutEffect(() => {
     if (inCatalog) {
+      if (view !== 'catalog') setView('catalog')
       if (lastFocus.current) {
         window.scrollTo(0, lastScroll.current)
         const target = lastFocus.current.isConnected ? lastFocus.current : catalog.current
@@ -106,7 +107,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
       window.scrollTo(0, 0)
       overlay.current?.focus({ preventScroll: true })
     }
-  }, [view, page])
+  }, [view, page, inCatalog])
 
   useLayoutEffect(() => {
     // Выбранная или удалённая строка исчезает вместе с кнопкой в фокусе.

@@ -152,6 +152,63 @@ public sealed class YandexConnectionTests : AccountFixture
     }
 
     [Test]
+    public async Task GetQueue_DoesNotRestoreExpiredEntries_AfterRestart()
+    {
+        await ConnectAsync();
+        var track = await PrepareAsync(new PrepareRequest(new Target("track", TrackId), SourceId));
+        using var activation = await ActivateAsync(track, 0);
+        activation.EnsureSuccessStatusCode();
+        Clock.Now += TimeSpan.FromHours(1);
+
+        var expired = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
+        await using var host = CreateApplication();
+        using var phone = host.CreateClient();
+        phone.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        var restored = await phone.GetFromJsonAsync<PlaybackQueue>("/queue");
+
+        expired.Current.Should().BeNull();
+        expired.CurrentPreparationId.Should().BeNull();
+        expired.Revision.Should().Be(2);
+        restored.Should().BeEquivalentTo(expired);
+    }
+
+    [Test]
+    public async Task GetQueue_KeepsYandexPositionWithoutRestoringAccess_UntilReconnected()
+    {
+        await ConnectAsync();
+        var track = await PrepareAsync(new PrepareRequest(new Target("track", TrackId), SourceId));
+        using var activation = await ActivateAsync(track, 0);
+        activation.EnsureSuccessStatusCode();
+        var sample = new PlaySample(0, TrackId, SourceId, Clock.Now, 17_500, 1000, track.PreparationId);
+        using var saved = await Client.PutAsJsonAsync($"/history/{Guid.NewGuid()}", sample);
+        saved.EnsureSuccessStatusCode();
+        await using var host = CreateApplication();
+        using var phone = host.CreateClient();
+        phone.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+
+        var resume = new PrepareRequest(new Target("current"));
+        using var denied = await phone.PostAsJsonAsync("/preparations", resume);
+        using var edit = await phone.PostAsJsonAsync("/queue/entries?revision=1", new EnqueueRequest(VideoId, "next"));
+        edit.EnsureSuccessStatusCode();
+        var queue = (await edit.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        using var challenge = await phone.PostAsync(Path, null);
+        var code = (await challenge.Content.ReadFromJsonAsync<DeviceLogin>())!;
+        Clock.Now += TimeSpan.FromSeconds(6);
+        using var confirm = await phone.PostAsJsonAsync(Path + "/confirm", new ConfirmConnection(code.ConnectionId));
+        confirm.EnsureSuccessStatusCode();
+        using var prepare = await phone.PostAsJsonAsync("/preparations", resume);
+        var ready = (await prepare.Content.ReadFromJsonAsync<Preparation>())!;
+        using var resumed = await phone.PutAsJsonAsync("/queue/current?revision=2", new Activation(ready.PreparationId));
+
+        denied.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        queue.Current!.Track.TrackId.Should().Be(TrackId);
+        queue.Upcoming[0].Track.TrackId.Should().Be(VideoId);
+        queue.PositionMs.Should().Be(17_500);
+        resumed.EnsureSuccessStatusCode();
+        (await resumed.Content.ReadFromJsonAsync<PlaybackQueue>())!.PositionMs.Should().Be(17_500);
+    }
+
+    [Test]
     public async Task Search_GroupsOnlyMatchingRecordings_AndPreservesTheSelectedSource()
     {
         await ConnectAsync();

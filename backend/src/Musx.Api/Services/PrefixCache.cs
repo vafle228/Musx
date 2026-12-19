@@ -11,21 +11,21 @@ public sealed class PrefixCache
     private const int ConcurrentReads = 2;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly PlaybackStore store;
+    private readonly PlaybackTickets store;
     private readonly TimeProvider clock;
     private readonly CancellationToken stopping;
     private readonly Lock gate = new();
     private readonly Dictionary<string, AudioPrefix> entries = [];
     private int loading;
 
-    public PrefixCache(PlaybackStore store, TimeProvider clock, IHostApplicationLifetime lifetime)
+    public PrefixCache(PlaybackTickets store, TimeProvider clock, IHostApplicationLifetime lifetime)
     {
         this.store = store;
         this.clock = clock;
         stopping = lifetime.ApplicationStopping;
     }
 
-    // Основной поток уже проверил билет в PlaybackStore.Open и не ждёт фонового чтения.
+    // Основной поток уже проверил билет в PlaybackTickets.Open и не ждёт фонового чтения.
     public ReadOnlyMemory<byte> Get(string preparationId, long start, long end)
     {
         if (start < 0 || start >= PrefixBytes || end < start)

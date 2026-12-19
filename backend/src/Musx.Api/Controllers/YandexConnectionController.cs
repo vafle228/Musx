@@ -2,6 +2,7 @@ using System.Net.Mime;
 using Microsoft.AspNetCore.Mvc;
 using Musx.Api.Exceptions;
 using Musx.Api.Filters;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.OpenApi;
@@ -48,19 +49,25 @@ public sealed class YandexConnectionController : ControllerBase
     [ProducesProblem(Status503ServiceUnavailable)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesResponseType<YandexConnection>(Status200OK, MediaTypeNames.Application.Json)]
-    public Task<YandexConnection> ConfirmAsync([FromBody] ConfirmConnection request, CancellationToken cancellationToken) =>
-        connections.ConfirmAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
+    public async Task<YandexConnection> ConfirmAsync([FromBody] ConfirmConnection request, CancellationToken cancellationToken)
+    {
+        var status = await connections.ConfirmAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
+        if (status.Connected)
+            await playback.RefreshYandexAsync(new PlaybackOwner(account.Id), cancellationToken);
+
+        return status;
+    }
 
     [HttpDelete(Name = "DisconnectYandex")]
     [EndpointSummary("Отменить указанный вход или отключить Яндекс Музыку для аккаунта MusX")]
     [ProducesProblem(Status400BadRequest)]
     [ProducesResponseType(Status204NoContent)]
-    public async Task<IActionResult> DisconnectAsync([FromQuery] Guid? connectionId)
+    public async Task<IActionResult> DisconnectAsync([FromQuery] Guid? connectionId, CancellationToken cancellationToken)
     {
         if (connectionId == Guid.Empty || connectionId is null && Request.Query.ContainsKey(nameof(connectionId)))
             throw new ApiException(ApiErrors.InvalidRequest);
 
-        await playback.DisconnectYandexAsync(account.Id, connectionId);
+        await playback.DisconnectYandexAsync(account.Id, connectionId, cancellationToken);
 
         return NoContent();
     }

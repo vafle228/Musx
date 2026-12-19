@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
+
+function changesPlayback(request: Request) {
+  return /\/api\/(preparations|media)(\/|\?|$)/.test(request.url())
+    || (request.method() !== 'GET' && /\/api\/(queue|history)(\/|\?|$)/.test(request.url()))
+}
 
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
@@ -32,8 +37,7 @@ test.describe('Аккаунты в Compose', () => {
     const audioRequests: string[] = []
     for (const device of [page, phone]) {
       device.on('request', request => {
-        if (/\/api\/(preparations|media|queue)(\/|\?|$)/.test(request.url())
-          || (request.url().includes('/api/history') && request.method() !== 'GET')) audioRequests.push(request.method())
+        if (changesPlayback(request)) audioRequests.push(request.method())
       })
     }
     try {
@@ -282,8 +286,7 @@ test.describe('Аккаунты в Compose', () => {
     test.setTimeout(210_000)
     const requests: string[] = []
     page.on('request', request => {
-      if (/\/api\/(preparations|media|queue)(\/|\?|$)/.test(request.url())
-        || (request.url().includes('/api/history') && request.method() !== 'GET')) requests.push(request.method())
+      if (changesPlayback(request)) requests.push(request.method())
     })
     await page.goto('/')
     await enter(page, randomUUID() + '@example.com', 'Вера')

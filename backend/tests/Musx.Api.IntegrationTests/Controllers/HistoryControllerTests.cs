@@ -27,7 +27,7 @@ public sealed class HistoryControllerTests : AccountFixture
         using var revoked = await Client.GetAsync("/history");
         await AssertProblemAsync(revoked, HttpStatusCode.Unauthorized, "unauthorized");
 
-        // Новый хост не имеет доступа к очереди и кэшу первого плеера.
+        // Новый хост не имеет доступа к кэшу первого плеера.
         await using var anotherHost = CreateApplication();
         using var client = anotherHost.CreateClient();
         var credentials = new Credentials { Email = session.Profile.Email, Password = Password };

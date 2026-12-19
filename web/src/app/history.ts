@@ -11,6 +11,7 @@ type HistoryPage = {
 }
 type PageState = { state: 'loading' | 'ready' | 'error'; cursor?: string }
 type Sample = {
+  preparationId: string
   trackId: string
   sourceId: string
   startedAt: string
@@ -31,7 +32,7 @@ function newPlayId() {
 }
 
 // У запуска может смениться аудиоэлемент при повторной подготовке после обрыва.
-function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
+function playback(entry: Entry, preparationId: string, record: (entry: Entry) => Play, save: (id: string, data: Sample) => void) {
   let play: Play | undefined
   let previous: Sample | undefined
   let listened = 0
@@ -57,6 +58,7 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
     previous = {
+      preparationId: tracker.preparationId,
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
     }
@@ -69,8 +71,8 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
     from = undefined
   }
 
-  return {
-    id: entry.id, resume, update, stop,
+  const tracker = {
+    id: entry.id, preparationId, resume, update, stop,
     earlySkip(audio: HTMLAudioElement) {
       count(audio)
       return !!play && listened < 30
@@ -94,6 +96,7 @@ function playback(entry: Entry, record: (entry: Entry) => Play, save: (id: strin
       listened = 0
     },
   }
+  return tracker
 }
 
 export function useHistory(token?: string) {
@@ -162,8 +165,9 @@ export function useHistory(token?: string) {
     return pending.current.size === 0
   }
 
-  function forAudio(entry: Entry) {
-    if (active.current?.id !== entry.id) active.current = playback(entry, record, save)
+  function forAudio(entry: Entry, preparationId: string) {
+    if (active.current?.id !== entry.id) active.current = playback(entry, preparationId, record, save)
+    else active.current.preparationId = preparationId
     return active.current
   }
 
@@ -178,6 +182,7 @@ export function useHistory(token?: string) {
 
   return {
     rows, forAudio, demo, changeSource,
+    detach: () => { active.current = undefined },
     earlySkip: (audio: HTMLAudioElement) => active.current?.earlySkip(audio),
     pause: (audio: HTMLAudioElement) => active.current?.pause(audio),
     beforeSeek: (audio: HTMLAudioElement) => active.current?.stop(audio),

@@ -5,4 +5,6 @@ public sealed record PlaybackQueue(
     Entry? Current,
     Entry? Previous,
     Entry[] Upcoming,
-    bool WaveActive = false);
+    bool WaveActive = false,
+    long PositionMs = 0,
+    string? CurrentPreparationId = null);
