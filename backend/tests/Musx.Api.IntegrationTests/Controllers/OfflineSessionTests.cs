@@ -13,6 +13,8 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class OfflineSessionTests : AccountFixture
 {
+    private const string MixId = "uhC9fC6YXfk";
+
     [TestCase(false, false)]
     [TestCase(false, true)]
     [TestCase(true, false)]
@@ -97,6 +99,98 @@ public sealed class OfflineSessionTests : AccountFixture
 
         (await LastBreakAsync(account)).Should().BeNull();
         (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.WaveRefreshDue.Should().BeFalse();
+    }
+
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task RecordPlayback_KeepsOneSession_WhenOfflineTrackPrecedesOverlappingPlays(bool late, bool nested)
+    {
+        var account = await RegisterAsync();
+        var download = await PrepareDownloadAsync();
+        var first = new PlaySample(0, VideoId, download.SourceId, Clock.Now, 60_000, 60_000, Offline: true);
+        Clock.Now = Clock.Now.AddMinutes(1);
+        if (!late)
+            await SendAsync(Guid.NewGuid(), first);
+
+        Clock.Now = Clock.Now.AddHours(1);
+        var mix = await StartMixAsync();
+        var id = Guid.NewGuid();
+        await SendAsync(id, mix);
+        Clock.Now = Clock.Now.AddMinutes(81);
+        if (nested)
+            await SendAsync(Guid.NewGuid(), first with { StartedAt = Clock.Now.AddMinutes(-1) });
+
+        Clock.Now = Clock.Now.AddMinutes(9);
+        await SendAsync(id, mix with { Sample = 1, PositionMs = 5_400_000, ListenedMs = 5_400_000 });
+
+        if (late)
+            await SendAsync(Guid.NewGuid(), first);
+
+        (await LastBreakAsync(account)).Should().BeNull();
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.WaveRefreshDue.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task RecordPlayback_RemovesBreak_WhenOfflineTrackBridgesPauseBeforeResumedMix()
+    {
+        var account = await RegisterAsync();
+        var download = await PrepareDownloadAsync();
+        var mix = await StartMixAsync();
+        var id = Guid.NewGuid();
+        await SendAsync(id, mix);
+        var first = new PlaySample(0, VideoId, download.SourceId, Clock.Now.AddMinutes(59), 60_000, 60_000, Offline: true);
+        Clock.Now = Clock.Now.AddMinutes(125);
+        await SendAsync(id, mix with { Sample = 1, PositionMs = 1000, ListenedMs = 1000 });
+        Clock.Now = Clock.Now.AddMinutes(66);
+        await SendAsync(Guid.NewGuid(), first with { StartedAt = Clock.Now.AddMinutes(-1) });
+        Clock.Now = Clock.Now.AddMinutes(4);
+        await SendAsync(id, mix with { Sample = 2, PositionMs = 4_200_000, ListenedMs = 4_200_000 });
+        (await LastBreakAsync(account)).Should().NotBeNull();
+
+        await SendAsync(Guid.NewGuid(), first);
+
+        (await LastBreakAsync(account)).Should().BeNull();
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.WaveRefreshDue.Should().BeFalse();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task RecordPlayback_PreservesInitialSound_WhenTwoLateReportsSurroundAPause(bool bridgeFirst)
+    {
+        var account = await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        Cdn.LongMix = true;
+        await PrepareDownloadAsync();
+        var id = Guid.NewGuid();
+        var online = new PlaySample(0, VideoId, playing.SourceId, Clock.Now, 0, 0, playing.PreparationId);
+        var early = new PlaySample(0, VideoId, playing.SourceId, Clock.Now.AddMinutes(-70), 60_000, 60_000, Offline: true);
+        var bridge = early with { StartedAt = Clock.Now.AddMinutes(59), PositionMs = 4_860_000, ListenedMs = 4_860_000 };
+        await SendAsync(id, online);
+        Clock.Now = Clock.Now.AddMinutes(125);
+        await SendAsync(id, online with { Sample = 1, PositionMs = 1000, ListenedMs = 1000 });
+        Clock.Now = Clock.Now.AddMinutes(5);
+        await SendAsync(id, online with { Sample = 2, PositionMs = 301_000, ListenedMs = 301_000 });
+        Clock.Now = Clock.Now.AddMinutes(10);
+
+        await SendAsync(Guid.NewGuid(), bridgeFirst ? bridge : early);
+        await SendAsync(Guid.NewGuid(), bridgeFirst ? early : bridge);
+
+        (await LastBreakAsync(account)).Should().BeNull();
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!.WaveRefreshDue.Should().BeFalse();
+    }
+
+    private async Task<PlaySample> StartMixAsync()
+    {
+        Cdn.LongMix = true;
+        var request = new PrepareRequest(new Target("wave", MixId));
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.EnsureSuccessStatusCode();
+        var mix = (await response.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activation = await ActivateAsync(mix, 0);
+        activation.EnsureSuccessStatusCode();
+
+        return new PlaySample(0, MixId, mix.SourceId, Clock.Now, 0, 0, mix.PreparationId);
     }
 
     private async Task SendAsync(Guid id, PlaySample report)

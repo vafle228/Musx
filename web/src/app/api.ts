@@ -40,8 +40,7 @@ export async function request(path: string, signal?: AbortSignal, method = 'GET'
     // Запоздалый ответ после смены аккаунта не должен завершать новый сеанс.
     if (response.status === 401 && token === currentToken) expire?.()
     const problem = await response.json().catch(() => null)
-    if (problem?.title) throw new ApiError(problem.title, response.status, problem.code)
-    throw new Error('Сервер MusX недоступен')
+    throw new ApiError(problem?.title || 'Сервер MusX недоступен', response.status, problem?.code)
   }
   return response
 }

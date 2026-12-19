@@ -212,7 +212,7 @@ public sealed class PlaybackStore
                 var audio = TrackFactory.Candidate(current.Track).Recording;
                 var play = new RecentPlay(activation.Id, current.EntryId, current.Track.TrackId,
                     current.Explicit, current.Category, ActivatedAt: clock.GetUtcNow(),
-                    CatalogRecording: selected == audio ? null : selected);
+                    CatalogRecording: selected == audio ? null : selected, MediaExpiresAt: activation.State.MediaExpiresAt);
                 var plays = await signals.RememberAsync(owner, session, play, skippedEntryId, cancellationToken);
                 next = next with { Plays = plays, SkippedEntryId = null };
             }

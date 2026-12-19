@@ -15,6 +15,7 @@ public sealed class Listening
     public DateTimeOffset? ActivatedAt { get; init; }
     public Recording? CatalogRecording { get; init; }
     public DateTimeOffset? LastSoundAt { get; set; }
+    public DateTimeOffset? ResumedAt { get; set; }
     public DateTimeOffset? SessionStartedAt { get; set; }
     public required string TrackId { get; init; }
     public required string SourceId { get; init; }

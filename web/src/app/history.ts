@@ -17,6 +17,7 @@ type Sample = Omit<OfflineReport, 'playId'> & {
   likedTrackIds?: string[]
 }
 type Pending = { data: Sample; sending?: Promise<void> }
+type HistorySession = { owner: string; token?: string; profileToken?: string }
 
 function newPlayId() {
   // На iPhone при подключении по локальному HTTP нет crypto.randomUUID.
@@ -131,7 +132,7 @@ function playback(entry: Entry, preparationId: string | undefined, record: (entr
   return tracker
 }
 
-export function useHistory(token?: string, owner = 'guest', notify?: (text: string) => void) {
+export function useHistory({ token, owner, profileToken }: HistorySession, notify?: (text: string) => void) {
   // При смене слушателя последнее обновление всё ещё принадлежит прежней очереди.
   const sessionToken = token ?? getToken()
   const [rows, setRows] = useState<Play[]>([])
@@ -143,7 +144,7 @@ export function useHistory(token?: string, owner = 'guest', notify?: (text: stri
     const known = new Set(rows.map(row => row.playId))
     if (ids.some(id => !known.has(id))) setPage({ state: 'loading' })
   })
-  const saveOffline = useOfflineHistory(owner, token, refreshHistory, notify)
+  const saveOffline = useOfflineHistory(owner, profileToken, refreshHistory, notify)
   const previousToken = useRef(token)
 
   useEffect(() => {
@@ -155,7 +156,7 @@ export function useHistory(token?: string, owner = 'guest', notify?: (text: stri
   }, [token])
 
   useEffect(() => {
-    if (!token || page.state !== 'loading') return
+    if (!profileToken || page.state !== 'loading') return
     const controller = new AbortController()
     const { signal } = controller
     const query = new URLSearchParams({ limit: '20' })
@@ -163,7 +164,7 @@ export function useHistory(token?: string, owner = 'guest', notify?: (text: stri
     async function load() {
       try {
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-        const response = await request('/history?' + query, timeout, 'GET', undefined, token)
+        const response = await request('/history?' + query, timeout, 'GET', undefined, profileToken)
         const { items, nextCursor }: HistoryPage = await response.json()
         if (signal.aborted) return
         const loaded = items.map(({ playId, startedAt, track, sourceId }) => {
@@ -182,7 +183,7 @@ export function useHistory(token?: string, owner = 'guest', notify?: (text: stri
     }
     void load()
     return () => controller.abort()
-  }, [page, token])
+  }, [page, profileToken])
 
   function record({ song, source }: Entry, local = false): Play {
     const play = { playId: newPlayId(), song, source, time: Date.now(), local }

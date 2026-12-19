@@ -149,11 +149,45 @@ test('после выхода загрузки аккаунта не попад�
   await page.route('**/api/session', route => route.fulfill({ status: 204 }))
   await button(page, 'Профиль').click()
   await button(page, 'Выйти').click()
+  await expect(page.getByRole('heading', { name: 'Моя волна', exact: true })).toBeVisible()
   await button(page, 'Коллекция').click()
   await button(page, 'На устройстве').click()
   await expect(page.locator('.downloads')).toContainText('Здесь будут треки')
   expect(await page.evaluate(() => localStorage.getItem('musx.downloads.owner'))).toBeNull()
   expect(await files(page)).toBe(1)
+})
+
+test('выход закрывает загрузки в дубликате даже без связи с профилем и после перезагрузки', async ({ page, context }) => {
+  await source(page)
+  await page.route('**/api/session', route => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 204 })
+    : route.fulfill({ json: {
+      accessToken: 'first-session', expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      profile: { userId: 'first', name: 'Мира', email: 'mira@example.test' },
+    } }))
+  await button(page, 'Профиль').click()
+  await button(page, 'Войти').click()
+  await page.getByLabel('Электронная почта').fill('mira@example.test')
+  await page.getByLabel('Пароль').fill('Test-musx-2026')
+  await button(page, 'Войти').click()
+  await expect(page.getByRole('heading', { name: 'Моя волна', exact: true })).toBeVisible()
+  await saveSingle(page)
+  await expect(page.getByText('Трек на устройстве')).toBeVisible()
+
+  await context.route('**/api/**', route => route.abort())
+  const popup = page.waitForEvent('popup')
+  await page.evaluate(() => { window.open(location.href, '_blank') })
+  const copy = await popup
+  await expect(button(copy, /Включить На рассвете/)).toBeVisible()
+  await button(page, 'Профиль').click()
+  await button(page, 'Выйти').click()
+  await expect(button(copy, /Включить На рассвете/)).toHaveCount(0)
+  await copy.reload()
+  await expect(button(copy, 'Коллекция')).toBeVisible()
+  await button(copy, 'Коллекция').click()
+  await button(copy, 'На устройстве').click()
+  await expect(copy.locator('.downloads')).toContainText('Здесь будут треки')
+  expect(await files(copy)).toBe(1)
 })
 
 async function saveAlbum(page: Page) {

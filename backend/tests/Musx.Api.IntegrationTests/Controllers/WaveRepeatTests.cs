@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using AwesomeAssertions;
 using Musx.Api.IntegrationTests.Fixtures;
@@ -111,6 +112,48 @@ public sealed class WaveRepeatTests : PlaybackFixture
 
         pending.Upcoming.Should().HaveCount(5).And.NotContain(item => item.Track.TrackId == VideoId);
         after.Upcoming.Should().HaveCount(5).And.NotContain(item => item.Track.TrackId == VideoId);
+    }
+
+    [TestCase(28, 0, HttpStatusCode.NoContent)]
+    [TestCase(29, 0, HttpStatusCode.NoContent)]
+    [TestCase(31, 5, HttpStatusCode.NoContent)]
+    [TestCase(31, 25, HttpStatusCode.NotFound)]
+    public async Task RecordGuestPlayback_RespectsReportLifetime_AfterResumingSameEntry(
+        int changes, int hours, HttpStatusCode expected)
+    {
+        var first = await PlayAsync(new Target("wave", VideoId), 0);
+        var delayed = Sample(first, 0);
+        Clock.Now = Clock.Now.AddMinutes(1);
+        var queue = await PlayAsync(new Target("current"), first.Revision);
+        queue.Current!.EntryId.Should().Be(first.Current!.EntryId);
+        queue.CurrentPreparationId.Should().NotBe(first.CurrentPreparationId);
+        await ReportAsync(queue, 5000);
+        Clock.Now = Clock.Now.AddHours(hours);
+
+        await AdvanceWithoutReportsAsync(queue, changes);
+
+        using var late = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", delayed);
+
+        late.StatusCode.Should().Be(expected);
+    }
+
+    [Test]
+    public async Task RecordGuestPlayback_AcceptsRepeatOnActiveTicket_AfterThirtyChanges()
+    {
+        var first = await PlayAsync(new Target("wave", VideoId), 0);
+        await ReportAsync(first, 180_000);
+        var repeat = Sample(first, 0);
+        await AdvanceWithoutReportsAsync(first, 30);
+
+        using var late = await Client.PutAsJsonAsync($"/queue/plays/{Guid.NewGuid()}", repeat);
+
+        late.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    private async Task AdvanceWithoutReportsAsync(PlaybackQueue queue, int count)
+    {
+        for (var i = 0; i < count; i++)
+            queue = await PlayAsync(new Target("track", $"otherId{i:0000}"), queue.Revision);
     }
 
     private async Task<PlaybackQueue> PlayOthersAsync(int count)

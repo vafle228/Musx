@@ -18,6 +18,7 @@ export type OfflineReport = {
 }
 
 type AudioFile = { data: ArrayBuffer; type: string }
+type StoredReport = OfflineReport & { rejected?: true }
 const library = ['tracks', 'albums', 'audio']
 
 // Ключ каждой записи — [владелец, строковый ID]. Массив в IndexedDB больше любой строки.
@@ -151,8 +152,9 @@ export function removeAlbum(owner: string, albumId: string) {
 }
 
 export async function pendingReports(owner: string): Promise<OfflineReport[]> {
-  const request = await transaction(['reports'], 'readonly', tx => tx.objectStore('reports').getAll(ownedBy(owner)))
-  return request.result.sort((a: OfflineReport, b: OfflineReport) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+  const request: IDBRequest<StoredReport[]> = await transaction(['reports'], 'readonly',
+    tx => tx.objectStore('reports').getAll(ownedBy(owner)))
+  return request.result.filter(item => !item.rejected).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
 }
 
 export function saveReport(owner: string, report: OfflineReport) {
@@ -166,13 +168,16 @@ export function saveReport(owner: string, report: OfflineReport) {
   })
 }
 
-export function confirmReport(owner: string, playId: string, sample: number) {
+export function settleReport(owner: string, playId: string, sample: number, result: 'confirmed' | 'rejected') {
   return transaction(['reports'], 'readwrite', tx => {
     const reports = tx.objectStore('reports')
     const key = [owner, playId]
     const current: IDBRequest<OfflineReport | undefined> = reports.get(key)
     current.onsuccess = () => {
-      if (current.result?.sample === sample) reports.delete(key)
+      // Пока шёл запрос, плеер мог сохранить новую версию. Отказ относится только к отправленной.
+      if (current.result?.sample !== sample) return
+      if (result === 'confirmed') reports.delete(key)
+      else reports.put({ ...current.result, rejected: true }, key)
     }
   })
 }
