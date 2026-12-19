@@ -3,6 +3,7 @@ using System.Net.Mime;
 using Microsoft.AspNetCore.Mvc;
 using Musx.Api.Exceptions;
 using Musx.Api.Filters;
+using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.OpenApi;
@@ -54,7 +55,7 @@ public sealed class HistoryController : ControllerBase
         [FromBody] PlaySample sample,
         CancellationToken cancellationToken)
     {
-        await history.RecordAsync(session.Id, playId, sample, cancellationToken);
+        await history.RecordAsync(new PlaybackOwner(session.Id), playId, sample, cancellationToken);
 
         return NoContent();
     }

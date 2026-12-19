@@ -3,6 +3,46 @@ import { mockYouTube } from './youtube-mock'
 
 test.beforeEach(async ({ page }) => { await mockYouTube(page) })
 
+test('гость меняет режим волны на главной и в плеере без перезапуска', async ({ page }) => {
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  const modes = page.getByRole('radiogroup', { name: 'Режим волны' })
+  const radio = (name: string) => modes.getByRole('radio', { name })
+  const position = page.getByRole('slider', { name: 'Позиция воспроизведения' })
+  const patches: { recommendations: { balance: string } }[] = []
+  page.on('request', request => {
+    if (request.method() === 'PATCH' && request.url().includes('/settings?')) patches.push(request.postDataJSON())
+  })
+  await button('Моя волна').click()
+  await expect(radio('Баланс')).toBeChecked()
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 844 })
+    await expect(modes).toBeInViewport({ ratio: 1 })
+    const targets = await modes.getByRole('radio').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()))
+    expect(targets).toHaveLength(3)
+    expect(targets.every(box => box.width >= 44 && box.height >= 44 && box.right <= width)).toBe(true)
+  }
+  await radio('Баланс').press('ArrowRight')
+  await expect(radio('Больше нового')).toBeChecked()
+  await button('Своя волна').click()
+  await button(/Открыть плеер/).click()
+  await expect(radio('Больше нового')).toBeChecked()
+  await position.fill('44')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(modes).toBeInViewport({ ratio: 1 })
+  await radio('Больше знакомого').check()
+  await expect(page.locator('.up-next')).toContainText('Undress Rehearsal 6')
+  await expect(button('Пауза')).toBeVisible()
+  await expect(position).toHaveValue('44')
+  await button('Пауза').click()
+  await radio('Баланс').check()
+  await expect(button('Воспроизвести')).toBeVisible()
+  await expect(position).toHaveValue('44')
+  await button(/Свернуть плеер/).click()
+  await expect(radio('Баланс')).toBeChecked()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toContainText('Undress Rehearsal 0')
+  expect(patches.map(patch => patch.recommendations.balance)).toEqual(['discovery', 'familiar', 'balanced'])
+})
+
 test('волна на телефоне и компьютере — переход, отмена и перезапуск под настроение', async ({ page }) => {
   const click = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
   await click('Моя волна')

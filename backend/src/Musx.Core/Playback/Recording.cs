@@ -3,7 +3,7 @@ namespace Musx.Core.Playback;
 // Метаданные позволяют сопоставить публикации для подбора, но не заменяют их ID при воспроизведении.
 public sealed record Recording(string Artist, string Title, long DurationMs)
 {
-    private const int DurationToleranceMs = 2_000;
+    public const int DurationToleranceMs = 2_000;
     private static readonly string[] AudioSuffixes = [" (OFFICIAL AUDIO)", " [OFFICIAL AUDIO]", " (AUDIO)", " [AUDIO]"];
 
     public static Recording? Identify(string artist, string title, long durationMs, string kind)

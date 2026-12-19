@@ -175,17 +175,32 @@ namespace Musx.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Category")
+                        .HasColumnType("text");
+
                     b.Property<string>("CoverUrl")
                         .HasColumnType("text");
 
                     b.Property<long>("DurationMs")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("Ended")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EntryId")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Explicit")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
                         .HasDefaultValue("uncertain");
+
+                    b.Property<DateTimeOffset?>("LastSoundAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<long>("ListenedMs")
                         .HasColumnType("bigint");
@@ -196,6 +211,12 @@ namespace Musx.Infrastructure.Persistence.Migrations
                     b.Property<int>("Sample")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("SessionStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Skipped")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("SourceId")
                         .IsRequired()
@@ -214,6 +235,13 @@ namespace Musx.Infrastructure.Persistence.Migrations
 
                     b.HasKey("UserId", "PlayId")
                         .HasName("PK_Listenings");
+
+                    b.HasIndex("UserId", "EntryId");
+
+                    b.HasIndex("UserId", "LastSoundAt");
+
+                    b.HasIndex("UserId", "SessionStartedAt")
+                        .HasFilter("\"SessionStartedAt\" IS NOT NULL");
 
                     b.HasIndex("UserId", "StartedAt", "PlayId");
 

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { emptyQueue } from '../test/queue'
 import { App } from './App'
 import { catalog, findDemoTracks, trackCount } from './catalog'
 import { usePlayer } from './usePlayer'
@@ -17,6 +18,25 @@ afterEach(() => {
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
 const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Позиция воспроизведения' })
+
+test('при исчерпании рекомендаций гость может выбрать другую стартовую песню', async () => {
+  vi.useRealTimers()
+  const track = { trackId: '11aucq-07hU', title: 'Night City', artist: 'Nova', sources: [{ durationMs: 215000 }] }
+  const current = { entryId: 'first', track, sourceId: 'yt_' + track.trackId, origin: 'wave' }
+  const audio = document.createElement('audio')
+  audio.load = vi.fn(() => { fireEvent.canPlay(audio) })
+  audio.play = vi.fn(async () => {})
+  audio.pause = vi.fn()
+  vi.stubGlobal('Audio', class { constructor() { return audio } })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(emptyQueue))
+    .mockResolvedValueOnce(Response.json({ preparationId: 'one', media: { url: '/test' } }))
+    .mockResolvedValueOnce(Response.json({ ...emptyQueue, current, waveActive: true, waveExhausted: true })))
+  render(<App />)
+  await act(async () => { click('Своя волна') })
+  expect(await screen.findByText(/Рекомендации закончились/)).toBeTruthy()
+  click('Начать с песни')
+  expect(screen.getByRole('searchbox')).toBeTruthy()
+})
 
 test('первый вход, запуск, пауза и общая позиция длинного сета', () => {
   render(<App />)

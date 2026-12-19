@@ -14,6 +14,9 @@ public sealed class ListeningConfiguration : IEntityTypeConfiguration<Listening>
         builder.HasKey(row => new { row.UserId, row.PlayId }).HasName(PrimaryKey);
         builder.HasOne<Account>().WithMany().HasForeignKey(row => row.UserId);
         builder.HasIndex(row => new { row.UserId, row.StartedAt, row.PlayId });
+        builder.HasIndex(row => new { row.UserId, row.EntryId });
+        builder.HasIndex(row => new { row.UserId, row.LastSoundAt });
+        builder.HasIndex(row => new { row.UserId, row.SessionStartedAt }).HasFilter("\"SessionStartedAt\" IS NOT NULL");
         builder.Property(row => row.Sample).IsConcurrencyToken();
         builder.Property(row => row.Kind).HasDefaultValue(TrackKinds.Uncertain);
     }

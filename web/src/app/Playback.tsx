@@ -7,6 +7,7 @@ import { trackCount, type Song } from './catalog'
 import { useMusic } from './music'
 import { Actions, SongActions } from './Track'
 import type { Entry, Player } from './usePlayer'
+import { WaveModes } from './WaveModes'
 
 type ToggleQueue = { onQueue: () => void }
 
@@ -117,11 +118,12 @@ export function FullPlayer({ back, from, onQueue }: ToggleQueue & { back: () => 
         </div>
         <SeekBar value={player.position} duration={song.seconds} onSeek={player.seek} />
         <PlaybackControls {...controls} modes={compact ? undefined : modes} />
+        <WaveModes />
       </section>
       <WaveFeedback />
     </div>
     <div className="up-next">
-      {next ? <button type="button" onClick={() => player.skip()}>
+      {next ? <button type="button" onClick={() => player.skip(0)}>
         <Artwork src={next.cover} />
         <span className="mx-track-copy"><small>Дальше</small><strong>{next.title} · {next.artist}</strong></span>
       </button> : <p>Очередь пуста</p>}

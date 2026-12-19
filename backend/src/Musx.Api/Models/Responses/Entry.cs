@@ -5,4 +5,7 @@ public sealed record Entry(
     Track Track,
     string SourceId,
     string SelectionMode,
-    string Origin = "manual");
+    string Origin = "manual",
+    bool Pinned = false,
+    bool Explicit = false,
+    string? Category = null);

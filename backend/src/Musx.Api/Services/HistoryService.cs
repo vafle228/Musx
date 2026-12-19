@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Musx.Api.Exceptions;
 using Musx.Api.Factories;
@@ -5,7 +6,6 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Infrastructure.Persistence;
-using Musx.Infrastructure.Persistence.Configurations;
 using Listening = Musx.Core.Entities.Listening;
 
 namespace Musx.Api.Services;
@@ -14,11 +14,18 @@ public sealed class HistoryService
 {
     private readonly AppDbContext database;
     private readonly PlaybackStore playback;
+    private readonly PlaybackTickets tickets;
+    private readonly PlaySignals signals;
+    private readonly TimeProvider clock;
 
-    public HistoryService(AppDbContext database, PlaybackStore playback)
+    public HistoryService(
+        AppDbContext database, PlaybackStore playback, PlaybackTickets tickets, PlaySignals signals, TimeProvider clock)
     {
         this.database = database;
         this.playback = playback;
+        this.tickets = tickets;
+        this.signals = signals;
+        this.clock = clock;
     }
 
     public async Task<HistoryPage> GetPageAsync(
@@ -52,10 +59,12 @@ public sealed class HistoryService
         return new HistoryPage(items, nextCursor);
     }
 
-    public async Task RecordAsync(Guid userId, Guid playId, PlaySample sample, CancellationToken cancellationToken)
+    public async Task RecordAsync(
+        PlaybackOwner owner, Guid playId, PlaySample sample, CancellationToken cancellationToken)
     {
         if (playId == Guid.Empty || sample.PositionMs < 0 || sample.ListenedMs < 0
-            || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId))
+            || sample.StartedAt == default || !TrackFactory.IsValidId(sample.TrackId)
+            || sample.LikedTrackIds?.Any(id => !TrackFactory.IsValidId(id)) == true)
             throw new ApiException(ApiErrors.InvalidRequest);
 
         if (sample.SourceId != TrackFactory.SourceId(sample.TrackId))
@@ -65,78 +74,139 @@ public sealed class HistoryService
         var ticks = sample.StartedAt.UtcTicks;
         var startedAt = new DateTimeOffset(ticks - ticks % TimeSpan.TicksPerMicrosecond, TimeSpan.Zero);
 
-        while (true)
-        {
-            var row = await database.Listenings.FindAsync([userId, playId], cancellationToken)
-                ?? await CreateListeningAsync(userId, playId, sample, startedAt, cancellationToken);
-
-            var newer = sample.Sample > row.Sample;
-            if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
-                || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs))
-                throw new ApiException(ApiErrors.SampleConflict);
-
-            if (!newer)
-                return;
-
-            try
-            {
-                await SaveAsync(row, sample, cancellationToken);
-                return;
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                // Другое обновление уже изменило Sample. Повторяем проверку по новому значению.
-                database.Entry(row).State = EntityState.Detached;
-            }
-            catch (DbUpdateException exception) when (
-                PostgresErrors.IsUniqueViolation(exception, ListeningConfiguration.PrimaryKey))
-            {
-                // Два первых запроса одного запуска могли одновременно не найти строку.
-                database.Entry(row).State = EntityState.Detached;
-            }
-        }
+        if (owner.Guest)
+            await RecordGuestAsync(owner, playId, sample, startedAt, cancellationToken);
+        else
+            await RecordAccountAsync(owner, playId, sample, startedAt, cancellationToken);
     }
 
-    private async Task SaveAsync(Listening row, PlaySample sample, CancellationToken cancellationToken)
+    private async Task RecordAccountAsync(
+        PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
-        if (sample.PreparationId is null)
+        // Такой же порядок блокировок, как при переходе. Если переход первым записал пропуск,
+        // запоздалый первый отчёт подхватит его из снимка той же очереди.
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var saved = await playback.LockPlaybackAsync(owner.Id, cancellationToken)
+            ?? throw new ApiException(ApiErrors.UnknownPlayback);
+        var row = await database.Listenings.FindAsync([owner.Id, playId], cancellationToken);
+        if (row is null)
         {
-            await database.SaveChangesAsync(cancellationToken);
-            return;
+            var session = JsonSerializer.Deserialize<PlaybackSession>(saved.Snapshot)!;
+            var play = ResolvePlay(session, saved.PreparationId, sample);
+            if (play?.Category is not null && await database.Listenings.AnyAsync(
+                item => item.UserId == owner.Id && item.EntryId == play.EntryId, cancellationToken))
+                play = play with { Category = null };
+
+            row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
+            database.Listenings.Add(row);
         }
 
-        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        await database.SaveChangesAsync(cancellationToken);
+        if (!await UpdateAsync(owner, row, sample, startedAt, cancellationToken))
+            return;
 
-        // На втором устройстве даже у той же позиции очереди будет другая подготовка.
-        // Время сравниваем лишь для повторов на одном билете, без сравнения часов устройств.
-        var position = row.ResumePositionMs(sample.Ended);
-        await database.SavedPlaybacks
-            .Where(item => item.UserId == row.UserId && item.PreparationId == sample.PreparationId && item.TrackId == row.TrackId
-                && (item.StartedAt == null || item.StartedAt <= row.StartedAt))
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(item => item.PositionMs, position)
-                .SetProperty(item => item.StartedAt, row.StartedAt), cancellationToken);
+        // Только активная подготовка может менять позицию. Для повторов на одном билете
+        // сравниваем время старта, а не часы разных устройств.
+        if (sample.PreparationId is not null && saved.PreparationId == sample.PreparationId
+            && saved.TrackId == row.TrackId && (saved.StartedAt is null || saved.StartedAt <= row.StartedAt))
+        {
+            saved.PositionMs = row.ResumePositionMs();
+            saved.StartedAt = row.StartedAt;
+        }
+
+        await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private async Task<Listening> CreateListeningAsync(
-        Guid userId, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    private async Task RecordGuestAsync(
+        PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
     {
-        var track = playback.GetActivatedTrack(userId, sample.TrackId);
-        if (track is null)
+        // Гостевые отчёты и смена позиции должны видеть пропуск в одном порядке.
+        var gate = tickets.Gate(owner);
+        await gate.WaitAsync(cancellationToken);
+        try
         {
-            var queue = await playback.GetQueueAsync(new PlaybackOwner(userId), cancellationToken);
-            if (queue.Current?.Track.TrackId != sample.TrackId)
-                throw new ApiException(ApiErrors.UnknownPlayback);
+            var rows = signals.GuestRows(owner);
+            var index = Array.FindIndex(rows, item => item.PlayId == playId);
+            Listening row;
+            if (index < 0)
+            {
+                var session = signals.GuestSession(owner);
+                var play = ResolvePlay(session, session.Queue.CurrentPreparationId, sample);
+                if (play?.Category is not null && rows.Any(item => item.EntryId == play.EntryId))
+                    play = play with { Category = null };
 
-            track = queue.Current.Track;
+                row = await CreateListeningAsync(owner, playId, sample, startedAt, session, play, cancellationToken);
+            }
+            else
+                row = rows[index].Snapshot();
+
+            if (!await UpdateAsync(owner, row, sample, startedAt, cancellationToken))
+                return;
+
+            var updated = index < 0 ? [.. rows, row] : rows.ToArray();
+            if (index >= 0)
+                updated[index] = row;
+
+            signals.SaveGuest(owner, updated);
         }
-
-        var row = new Listening
+        finally
         {
-            UserId = userId,
+            gate.Release();
+        }
+    }
+
+    private async Task<bool> UpdateAsync(
+        PlaybackOwner owner, Listening row, PlaySample sample, DateTimeOffset startedAt, CancellationToken cancellationToken)
+    {
+        var newer = sample.Sample > row.Sample;
+        var previous = row.LastSoundAt;
+        if (row.TrackId != sample.TrackId || row.StartedAt != startedAt
+            || !row.TryUpdate(sample.Sample, sample.PositionMs, sample.ListenedMs, sample.Ended, clock.GetUtcNow()))
+            throw new ApiException(ApiErrors.SampleConflict);
+
+        if (newer)
+            await signals.DetectBreakAsync(owner, row, previous, cancellationToken);
+
+        return newer;
+    }
+
+    private static RecentPlay? ResolvePlay(PlaybackSession session, string? currentPreparationId, PlaySample sample)
+    {
+        var play = session.Plays.LastOrDefault(item => item.TrackId == sample.TrackId
+            && (sample.PreparationId is null || sample.PreparationId == item.PreparationId));
+        if (play is not null)
+            return play;
+
+        // Снимки до MX-031 не содержат списка подготовок, а старый клиент не передавал их ID.
+        if (session.Queue.Current is { } current && current.Track.TrackId == sample.TrackId
+            && (sample.PreparationId is null || sample.PreparationId == currentPreparationId))
+            return new RecentPlay(currentPreparationId ?? current.EntryId, current.EntryId, sample.TrackId,
+                current.Explicit, current.Category);
+
+        return sample.PreparationId is null ? null : throw new ApiException(ApiErrors.UnknownPlayback);
+    }
+
+    private async Task<Listening> CreateListeningAsync(
+        PlaybackOwner owner, Guid playId, PlaySample sample, DateTimeOffset startedAt, PlaybackSession session,
+        RecentPlay? play, CancellationToken cancellationToken)
+    {
+        var track = session.Queue.Current?.Track.TrackId == sample.TrackId
+            ? session.Queue.Current.Track
+            : session.Recent.LastOrDefault(item => item.TrackId == sample.TrackId);
+        if (track is null && !owner.Guest)
+            track = playback.GetActivatedTrack(owner.Id, sample.TrackId);
+        if (track is null)
+            throw new ApiException(ApiErrors.UnknownPlayback);
+
+        return new Listening
+        {
+            UserId = owner.Id,
             PlayId = playId,
+            EntryId = play?.EntryId,
+            Explicit = play?.Explicit ?? false,
+            Category = play?.Category is null ? null
+                : await signals.CategoryAsync(owner, session, track, play.Category, sample.LikedTrackIds, cancellationToken),
+            Skipped = play?.Skipped ?? false,
             TrackId = track.TrackId,
             SourceId = sample.SourceId,
             Title = track.Title,
@@ -146,10 +216,6 @@ public sealed class HistoryService
             DurationMs = track.Sources[0].DurationMs,
             StartedAt = startedAt
         };
-
-        database.Listenings.Add(row);
-
-        return row;
     }
 
     private static HistoryItem ToItem(Listening row)

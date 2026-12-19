@@ -37,11 +37,11 @@ public sealed class QueueService
         return await store.UpdateAsync(owner, revision, session =>
         {
             var queue = session.Queue;
-            var rest = queue.Upcoming.Where(entry => entry.Origin != "wave"
+            var rest = queue.Upcoming.Where(entry => entry.Origin != "wave" || entry.Pinned
                 || !added.SameRecording(TrackFactory.Candidate(entry.Track)));
             Entry[] upcoming = request.Placement == "next" ? [item, .. rest] : [.. rest, item];
 
-            return Task.FromResult(session with { Queue = queue with { Upcoming = upcoming } });
+            return Task.FromResult(session with { Queue = queue with { Upcoming = upcoming, WaveExhausted = false } });
         }, cancellationToken);
     }
 
@@ -62,9 +62,9 @@ public sealed class QueueService
                 if (index < 0)
                     throw new ApiException(ApiErrors.MissingEntry);
 
-                upcoming.Insert(index, item);
+                upcoming.Insert(index, item.Origin == "wave" ? item with { Pinned = true } : item);
             }
-            else if (item.Origin == "wave")
+            else if (session.Queue.WaveActive)
                 session = session.Omit(item.Track);
 
             var queue = session.Queue with { Upcoming = upcoming.ToArray() };
