@@ -54,6 +54,14 @@ public abstract class PlaybackFixture
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder => builder.ConfigureServices(ConfigureServices));
 
+    protected HttpClient CreateClientWithSameSession(WebApplicationFactory<Program> host)
+    {
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+
+        return client;
+    }
+
     [TearDown]
     public async Task StopAsync()
     {

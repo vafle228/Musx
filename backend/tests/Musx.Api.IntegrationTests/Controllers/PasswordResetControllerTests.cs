@@ -1,15 +1,20 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Mail;
 using AwesomeAssertions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Settings;
 using Musx.Infrastructure.Mail;
 using Musx.Infrastructure.Mail.Interfaces;
+using Musx.Infrastructure.Persistence;
+using Musx.Infrastructure.Providers.Yandex.Interfaces;
 using NUnit.Framework;
 
 namespace Musx.Api.IntegrationTests.Controllers;
@@ -18,11 +23,14 @@ namespace Musx.Api.IntegrationTests.Controllers;
 public sealed class PasswordResetControllerTests : AccountFixture
 {
     private const string NewPassword = "new-MusX-password";
+    private const string YandexPath = "/connections/yandex";
     private FakePasswordResetSender mail = null!;
 
     protected override void ConfigureServices(IServiceCollection services)
     {
         base.ConfigureServices(services);
+        services.AddSingleton<IYandexAuthorization, FakeYandexAuthorization>();
+        services.Configure<YandexSettings>(options => options.Enabled = true);
         mail = new FakePasswordResetSender();
         services.AddSingleton<IPasswordResetSender>(mail);
         services.AddSingleton(Options.Create(new PasswordResetSettings
@@ -131,6 +139,40 @@ public sealed class PasswordResetControllerTests : AccountFixture
     }
 
     [Test]
+    public async Task ResetPassword_RevokesYandexAccessOnRetry_WhenSavedQueueCannotBeRead()
+    {
+        var session = await RegisterAsync();
+        var playing = await PlayYandexAsync();
+        var token = await RequestTokenAsync(session.Profile.Email);
+        await using var host = CreateApplication();
+        await using var scope = host.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        using var failed = await ResetWithUnreadableQueueAsync(database, session.Profile.UserId, token);
+
+        await AssertProblemAsync(failed, HttpStatusCode.InternalServerError, "internal_error");
+        (await Client.GetFromJsonAsync<YandexConnection>(YandexPath))!.Connected.Should().BeTrue();
+
+        using var retried = await ResetAsync(token);
+        using var media = await Client.GetAsync(playing.Media.Url);
+
+        retried.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await AssertProblemAsync(media, HttpStatusCode.Unauthorized, "invalid_ticket");
+
+        // Другой хост видит сохранённую очередь без локального кэша подключений.
+        using var client = host.CreateClient();
+        var credentials = new Credentials { Email = session.Profile.Email, Password = NewPassword };
+        using var login = await client.PostAsJsonAsync("/session", credentials);
+        login.EnsureSuccessStatusCode();
+        var signedIn = (await login.Content.ReadFromJsonAsync<Session>())!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", signedIn.AccessToken);
+        var queue = await client.GetFromJsonAsync<PlaybackQueue>("/queue");
+
+        queue!.Current.Should().BeNull();
+        queue.CurrentPreparationId.Should().BeNull();
+    }
+
+    [Test]
     public async Task ResetPassword_AcceptsExactlyOnce_WhenRequestsRace()
     {
         var session = await RegisterAsync();
@@ -220,6 +262,44 @@ public sealed class PasswordResetControllerTests : AccountFixture
         await AssertProblemAsync(rejected, HttpStatusCode.BadRequest, "invalid");
         using var valid = await ResetAsync(token);
         valid.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    private async Task<Preparation> PlayYandexAsync()
+    {
+        using var start = await Client.PostAsync(YandexPath, null);
+        start.EnsureSuccessStatusCode();
+        var code = (await start.Content.ReadFromJsonAsync<DeviceLogin>())!;
+        Clock.Now += TimeSpan.FromSeconds(code.IntervalSeconds);
+        using var confirm = await Client.PostAsJsonAsync(YandexPath + "/confirm", new ConfirmConnection(code.ConnectionId));
+        confirm.EnsureSuccessStatusCode();
+
+        var request = new PrepareRequest(new Target("track", "ym:42"), "ym_42");
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+        response.EnsureSuccessStatusCode();
+        var track = (await response.Content.ReadFromJsonAsync<Preparation>())!;
+        using var activated = await ActivateAsync(track, 0);
+        activated.EnsureSuccessStatusCode();
+
+        return track;
+    }
+
+    private async Task<HttpResponseMessage> ResetWithUnreadableQueueAsync(AppDbContext database, Guid userId, string token)
+    {
+        var saved = await database.SavedPlaybacks.SingleAsync(row => row.UserId == userId);
+        var original = saved.Snapshot;
+        // Массив допустим для JSONB, но не является снимком очереди.
+        saved.Snapshot = "[]";
+        await database.SaveChangesAsync();
+
+        try
+        {
+            return await ResetAsync(token);
+        }
+        finally
+        {
+            saved.Snapshot = original;
+            await database.SaveChangesAsync();
+        }
     }
 
     private async Task<string> RequestTokenAsync(string email)

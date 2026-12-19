@@ -1486,6 +1486,10 @@ components:
         currentPreparationId:
           type: [string, 'null']
           description: Последняя подтверждённая подготовка текущей записи
+        currentMediaExpired:
+          type: boolean
+          default: false
+          description: При чтении очереди сервер проверил билет текущей записи. При true нужно заново подготовить звук.
         previous: { $ref: '#/components/schemas/Entry' }
         current: { $ref: '#/components/schemas/Entry' }
         upcoming: { type: array, items: { $ref: '#/components/schemas/Entry' } }
@@ -1586,6 +1590,10 @@ components:
       required: [sample, trackId, sourceId, startedAt, positionMs, listenedMs]
       properties:
         preparationId: { $ref: '#/components/schemas/Id' }
+        ended:
+          type: boolean
+          default: false
+          description: Плеер дошёл до конца дорожки. Сбросить позицию продолжения, сохранив фактическое время в истории.
         sample:
           type: integer
           minimum: 0

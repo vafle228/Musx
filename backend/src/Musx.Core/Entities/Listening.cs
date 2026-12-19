@@ -18,6 +18,9 @@ public sealed class Listening
     public long PositionMs { get; private set; }
     public long ListenedMs { get; private set; }
 
+    // Декодер может закончить воспроизведение раньше длительности из каталога.
+    public long ResumePositionMs(bool ended) => ended || PositionMs >= DurationMs ? 0 : PositionMs;
+
     public bool TryUpdate(int sample, long positionMs, long listenedMs)
     {
         if (sample < Sample)

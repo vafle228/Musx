@@ -18,6 +18,7 @@ type Sample = {
   sample: number
   positionMs: number
   listenedMs: number
+  ended?: boolean
 }
 type Pending = { data: Sample; sending?: Promise<void> }
 
@@ -48,19 +49,21 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
     from = audio.currentTime
   }
 
-  function update(audio: HTMLAudioElement, periodic = false) {
+  function update(audio: HTMLAudioElement, event?: 'timeupdate' | 'ended') {
     if (!play) return
     count(audio)
     const positionMs = Math.round(audio.currentTime * 1000)
     const listenedMs = Math.round(listened * 1000)
-    if (previous) {
-      if (periodic && listenedMs - previous.listenedMs < 15_000) return
+    // Перед ended браузер может прислать pause с той же позицией, даже если звук короче записи в каталоге.
+    if (previous && event !== 'ended') {
+      if (event === 'timeupdate' && listenedMs - previous.listenedMs < 15_000) return
       if (positionMs === previous.positionMs && listenedMs === previous.listenedMs) return
     }
     previous = {
       preparationId: tracker.preparationId,
       trackId: entry.song.trackId!, sourceId: entry.song.sourceId!, startedAt: new Date(play.time).toISOString(),
       sample: (previous?.sample ?? -1) + 1, positionMs, listenedMs,
+      ...(event === 'ended' && { ended: true }),
     }
     save(play.playId, previous)
   }
@@ -91,7 +94,7 @@ function playback(entry: Entry, preparationId: string, record: (entry: Entry) =>
     },
     end(audio: HTMLAudioElement) {
       stop(audio)
-      update(audio)
+      update(audio, 'ended')
       play = previous = undefined
       listened = 0
     },

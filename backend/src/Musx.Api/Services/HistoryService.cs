@@ -80,7 +80,7 @@ public sealed class HistoryService
 
             try
             {
-                await SaveAsync(row, sample.PreparationId, cancellationToken);
+                await SaveAsync(row, sample, cancellationToken);
                 return;
             }
             catch (DbUpdateConcurrencyException)
@@ -97,9 +97,9 @@ public sealed class HistoryService
         }
     }
 
-    private async Task SaveAsync(Listening row, string? preparationId, CancellationToken cancellationToken)
+    private async Task SaveAsync(Listening row, PlaySample sample, CancellationToken cancellationToken)
     {
-        if (preparationId is null)
+        if (sample.PreparationId is null)
         {
             await database.SaveChangesAsync(cancellationToken);
             return;
@@ -110,9 +110,9 @@ public sealed class HistoryService
 
         // На втором устройстве даже у той же позиции очереди будет другая подготовка.
         // Время сравниваем лишь для повторов на одном билете, без сравнения часов устройств.
-        var position = row.PositionMs >= row.DurationMs ? 0 : row.PositionMs;
+        var position = row.ResumePositionMs(sample.Ended);
         await database.SavedPlaybacks
-            .Where(item => item.UserId == row.UserId && item.PreparationId == preparationId && item.TrackId == row.TrackId
+            .Where(item => item.UserId == row.UserId && item.PreparationId == sample.PreparationId && item.TrackId == row.TrackId
                 && (item.StartedAt == null || item.StartedAt <= row.StartedAt))
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(item => item.PositionMs, position)

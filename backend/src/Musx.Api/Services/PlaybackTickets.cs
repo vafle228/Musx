@@ -80,6 +80,10 @@ public sealed class PlaybackTickets
         item.Activation.TrySetResult(true);
     }
 
+    internal bool CanResume(PlaybackOwner owner, string id) =>
+        cache.Get(id) is Reservation item && item.Owner == owner && item.State.Active
+        && HasConnection(item) && item.State.CanPlay(clock.GetUtcNow());
+
     internal MediaTicket Open(string id, string? ticket)
     {
         var item = cache.Get<MediaTicket>(id);

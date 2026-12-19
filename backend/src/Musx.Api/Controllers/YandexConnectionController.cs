@@ -2,7 +2,6 @@ using System.Net.Mime;
 using Microsoft.AspNetCore.Mvc;
 using Musx.Api.Exceptions;
 using Musx.Api.Filters;
-using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.OpenApi;
@@ -49,14 +48,8 @@ public sealed class YandexConnectionController : ControllerBase
     [ProducesProblem(Status503ServiceUnavailable)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesResponseType<YandexConnection>(Status200OK, MediaTypeNames.Application.Json)]
-    public async Task<YandexConnection> ConfirmAsync([FromBody] ConfirmConnection request, CancellationToken cancellationToken)
-    {
-        var status = await connections.ConfirmAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
-        if (status.Connected)
-            await playback.RefreshYandexAsync(new PlaybackOwner(account.Id), cancellationToken);
-
-        return status;
-    }
+    public Task<YandexConnection> ConfirmAsync([FromBody] ConfirmConnection request, CancellationToken cancellationToken) =>
+        playback.ConfirmYandexAsync(account.Id, account.TokenHash, request.ConnectionId, cancellationToken);
 
     [HttpDelete(Name = "DisconnectYandex")]
     [EndpointSummary("Отменить указанный вход или отключить Яндекс Музыку для аккаунта MusX")]

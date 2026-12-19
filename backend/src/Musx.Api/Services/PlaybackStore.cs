@@ -28,8 +28,14 @@ public sealed class PlaybackStore
         this.connections = connections;
     }
 
-    public async Task<PlaybackQueue> GetQueueAsync(PlaybackOwner owner, CancellationToken cancellationToken) =>
-        (await GetSessionAsync(owner, cancellationToken)).Queue;
+    public async Task<PlaybackQueue> GetQueueAsync(PlaybackOwner owner, CancellationToken cancellationToken)
+    {
+        var queue = (await GetSessionAsync(owner, cancellationToken)).Queue;
+        // У сохранённой позиции есть владелец даже после того, как хост потерял его билет.
+        return queue.CurrentPreparationId is { } id && !tickets.CanResume(owner, id)
+            ? queue with { CurrentMediaExpired = true }
+            : queue;
+    }
 
     internal async Task<PlaybackSession> GetSessionAsync(
         PlaybackOwner owner, CancellationToken cancellationToken, long? revision = null)
@@ -38,7 +44,7 @@ public sealed class PlaybackStore
             .SingleOrDefaultAsync(item => item.UserId == owner.Id, cancellationToken);
 
         var session = Restore(owner, row);
-        if (Expired(owner, session))
+        if (IsYandexConnectionStale(owner, session))
             session = await RefreshYandexAsync(owner, cancellationToken);
 
         CheckRevision(session, revision);
@@ -74,21 +80,34 @@ public sealed class PlaybackStore
     }
 
     // У нового хоста нет токена. Сам по себе перезапуск не означает отзыв доступа слушателем.
-    private bool Expired(PlaybackOwner owner, PlaybackSession session) =>
+    private bool IsYandexConnectionStale(PlaybackOwner owner, PlaybackSession session) =>
         session.YandexHostId == connections.HostId && session.YandexConnectionId != connections.Find(owner)?.Id;
 
-    internal Task<PlaybackSession> RefreshYandexAsync(PlaybackOwner owner, CancellationToken cancellationToken) =>
+    public async Task<YandexConnection> ConfirmYandexAsync(
+        Guid userId, string sessionHash, Guid connectionId, CancellationToken cancellationToken)
+    {
+        var status = await connections.ConfirmAsync(userId, sessionHash, connectionId, cancellationToken);
+        if (status.Connected)
+            await RefreshYandexAsync(new PlaybackOwner(userId), cancellationToken);
+
+        return status;
+    }
+
+    private Task<PlaybackSession> RefreshYandexAsync(PlaybackOwner owner, CancellationToken cancellationToken) =>
         ChangeAsync(owner, null, session =>
         {
-            if (Expired(owner, session))
+            if (IsYandexConnectionStale(owner, session))
                 return Task.FromResult(RemoveYandex(session));
 
             var connection = connections.Find(owner);
             if (connection is null || session.YandexHostId is null || session.YandexHostId == connections.HostId)
                 return Task.FromResult(session);
 
-            return Task.FromResult(session with { YandexHostId = connections.HostId, YandexConnectionId = connection.Id });
+            return Task.FromResult(BindYandex(session, connection.Id));
         }, cancellationToken);
+
+    private PlaybackSession BindYandex(PlaybackSession session, Guid connectionId) =>
+        session with { YandexHostId = connections.HostId, YandexConnectionId = connectionId };
 
     public Track? GetActivatedTrack(Guid userId, string trackId) => cache.Get<Track>((userId, trackId));
 
@@ -100,6 +119,27 @@ public sealed class PlaybackStore
 
             return Task.FromResult(remove ? RemoveYandex(session) : session);
         }, cancellationToken);
+
+    // Сброс пароля уже открыл транзакцию. Снимок и сеансы устройств должны измениться вместе.
+    internal async Task ClearYandexForResetAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var row = await LockPlaybackAsync(userId, cancellationToken);
+        if (row is null)
+            return;
+
+        var owner = new PlaybackOwner(userId);
+        var session = Restore(owner, row);
+        if (session.YandexHostId is null && !ContainsYandex(session))
+            return;
+
+        WriteSnapshot(row, RemoveYandex(session));
+        cache.Remove((owner, session.Queue.Revision));
+    }
+
+    private Task<SavedPlayback?> LockPlaybackAsync(Guid userId, CancellationToken cancellationToken) =>
+        database.SavedPlaybacks
+            .FromSql($"""SELECT * FROM "SavedPlaybacks" WHERE "UserId" = {userId} FOR UPDATE""")
+            .SingleOrDefaultAsync(cancellationToken);
 
     internal async Task<PlaybackQueue> ActivateAsync(
         PlaybackOwner owner, string id, long revision, PlaybackSession next, CancellationToken cancellationToken) =>
@@ -124,11 +164,9 @@ public sealed class PlaybackStore
             // Блокировка строки защищает также от правок из второго процесса и от потери позиции
             // во время перехода. Запись реакции выполняется в той же транзакции, что и смена версии.
             await using var transaction = owner.Guest ? null : await database.Database.BeginTransactionAsync(cancellationToken);
-            var row = owner.Guest ? null : await database.SavedPlaybacks
-                .FromSql($"""SELECT * FROM "SavedPlaybacks" WHERE "UserId" = {owner.Id} FOR UPDATE""")
-                .SingleOrDefaultAsync(cancellationToken);
+            var row = owner.Guest ? null : await LockPlaybackAsync(owner.Id, cancellationToken);
             var session = Restore(owner, row);
-            if (revision is not null && Expired(owner, session))
+            if (revision is not null && IsYandexConnectionStale(owner, session))
                 throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
             CheckRevision(session, revision);
@@ -143,18 +181,8 @@ public sealed class PlaybackStore
                 next = Activate(activation, session, next);
             }
 
-            var connectionId = connections.Find(owner)?.Id;
             if (revision is not null)
-            {
-                if (Expired(owner, session) || !owner.Guest && connectionId is null
-                    && session.YandexHostId is null && ContainsYandex(next))
-                    throw new PlaybackException(PlaybackErrorCode.QueueChanged);
-
-                if (connectionId is not null)
-                    next = next with { YandexHostId = connections.HostId, YandexConnectionId = connectionId };
-
-                next = next with { Queue = next.Queue with { Revision = revision.Value + 1 } };
-            }
+                next = NextRevision(owner, session, next);
 
             var queue = next.Queue;
 
@@ -182,23 +210,28 @@ public sealed class PlaybackStore
         }
     }
 
-    private async Task SaveAsync(
-        Guid userId, SavedPlayback? row, PlaybackSession session, CancellationToken cancellationToken)
+    private PlaybackSession NextRevision(PlaybackOwner owner, PlaybackSession session, PlaybackSession next)
+    {
+        // Пока готовили переход, источник мог отозвать доступ.
+        var connection = connections.Find(owner);
+        if (IsYandexConnectionStale(owner, session) || !owner.Guest && connection is null
+            && session.YandexHostId is null && ContainsYandex(next))
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+
+        if (connection is not null)
+            next = BindYandex(next, connection.Id);
+
+        return next with { Queue = next.Queue with { Revision = session.Queue.Revision + 1 } };
+    }
+
+    private static void WriteSnapshot(SavedPlayback row, PlaybackSession session)
     {
         // Прогресс меняется чаще очереди. Обновляем его отдельно, без перезаписи JSON и смены revision.
         var queue = session.Queue;
-        var snapshot = JsonSerializer.Serialize(session with
+        row.Snapshot = JsonSerializer.Serialize(session with
         {
             Queue = queue with { PositionMs = 0, CurrentPreparationId = null }
         });
-        if (row is null)
-        {
-            row = new SavedPlayback { UserId = userId, Snapshot = snapshot };
-            database.SavedPlaybacks.Add(row);
-        }
-        else
-            row.Snapshot = snapshot;
-
         row.TrackId = queue.Current?.Track.TrackId;
         row.PositionMs = queue.PositionMs;
         if (queue.CurrentPreparationId != row.PreparationId)
@@ -206,7 +239,18 @@ public sealed class PlaybackStore
             row.PreparationId = queue.CurrentPreparationId;
             row.StartedAt = null;
         }
+    }
 
+    private async Task SaveAsync(
+        Guid userId, SavedPlayback? row, PlaybackSession session, CancellationToken cancellationToken)
+    {
+        if (row is null)
+        {
+            row = new SavedPlayback { UserId = userId, Snapshot = string.Empty };
+            database.SavedPlaybacks.Add(row);
+        }
+
+        WriteSnapshot(row, session);
         try
         {
             await database.SaveChangesAsync(cancellationToken);
@@ -215,7 +259,7 @@ public sealed class PlaybackStore
             PostgresErrors.IsUniqueViolation(exception, SavedPlaybackConfiguration.PrimaryKey))
         {
             // При первой записи ещё нет строки для FOR UPDATE. Другой хост успел создать её первым.
-            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged, exception);
         }
     }
 
@@ -241,6 +285,7 @@ public sealed class PlaybackStore
     private static PlaybackSession RemoveYandex(PlaybackSession session)
     {
         var queue = session.Queue;
+        var removeCurrent = IsYandex(queue.Current);
 
         return session with
         {
@@ -249,9 +294,9 @@ public sealed class PlaybackStore
             Queue = queue with
             {
                 Revision = queue.Revision + 1,
-                Current = IsYandex(queue.Current) ? null : queue.Current,
-                PositionMs = IsYandex(queue.Current) ? 0 : queue.PositionMs,
-                CurrentPreparationId = IsYandex(queue.Current) ? null : queue.CurrentPreparationId,
+                Current = removeCurrent ? null : queue.Current,
+                PositionMs = removeCurrent ? 0 : queue.PositionMs,
+                CurrentPreparationId = removeCurrent ? null : queue.CurrentPreparationId,
                 Previous = IsYandex(queue.Previous) ? null : queue.Previous,
                 Upcoming = queue.Upcoming.Where(entry => !IsYandex(entry)).ToArray()
             },

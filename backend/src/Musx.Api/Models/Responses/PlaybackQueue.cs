@@ -7,4 +7,5 @@ public sealed record PlaybackQueue(
     Entry[] Upcoming,
     bool WaveActive = false,
     long PositionMs = 0,
-    string? CurrentPreparationId = null);
+    string? CurrentPreparationId = null,
+    bool CurrentMediaExpired = false);

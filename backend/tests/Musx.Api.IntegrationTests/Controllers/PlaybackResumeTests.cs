@@ -33,7 +33,7 @@ public sealed class PlaybackResumeTests : AccountFixture
         await LoginAsync(phone, account);
         var restored = await ReadQueueAsync(phone);
 
-        restored.Should().BeEquivalentTo(expected, options => options.WithStrictOrdering());
+        restored.Should().BeEquivalentTo(expected with { CurrentMediaExpired = true }, options => options.WithStrictOrdering());
         restored.Revision.Should().Be(3);
         restored.PositionMs.Should().Be(41_230);
         restored.Current!.EntryId.Should().Be(second.PreparationId);
@@ -51,15 +51,19 @@ public sealed class PlaybackResumeTests : AccountFixture
         var playing = await PrepareAndActivateAsync();
         var pending = await PrepareAsync();
         await using var host = CreateApplication();
-        using var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        using var client = CreateClientWithSameSession(host);
 
+        var local = await ReadQueueAsync(Client);
+        var restored = await ReadQueueAsync(client);
         using var media = await client.GetAsync(playing.Media.Url);
         using var rejected = await ConfirmAsync(client, pending, 1);
 
         await AssertProblemAsync(media, HttpStatusCode.Unauthorized, "invalid_ticket");
         await AssertProblemAsync(rejected, HttpStatusCode.NotFound, "not_found");
-        (await ReadQueueAsync(client)).Current!.EntryId.Should().Be(playing.PreparationId);
+        local.CurrentMediaExpired.Should().BeFalse();
+        restored.CurrentMediaExpired.Should().BeTrue();
+        restored.CurrentPreparationId.Should().Be(playing.PreparationId);
+        restored.Current!.EntryId.Should().Be(playing.PreparationId);
     }
 
     [Test]
@@ -75,8 +79,7 @@ public sealed class PlaybackResumeTests : AccountFixture
         var guest = await ReadQueueAsync(Client);
         await PrepareAndActivateAsync();
         await using var host = CreateApplication();
-        using var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        using var client = CreateClientWithSameSession(host);
         var guestAfterRestart = await ReadQueueAsync(client);
 
         foreach (var empty in new[] { other, guest, guestAfterRestart })
@@ -117,7 +120,9 @@ public sealed class PlaybackResumeTests : AccountFixture
         var queue = await ReadQueueAsync(Client);
         queue.Revision.Should().Be(revision + 1);
         queue.Current!.EntryId.Should().Be(winner.PreparationId);
-        (await ReadQueueAsync(phone)).Should().BeEquivalentTo(queue, options => options.WithStrictOrdering());
+        queue.CurrentMediaExpired.Should().Be(phoneResult.IsSuccessStatusCode);
+        var other = queue with { CurrentMediaExpired = desktopResult.IsSuccessStatusCode };
+        (await ReadQueueAsync(phone)).Should().BeEquivalentTo(other, options => options.WithStrictOrdering());
     }
 
     [Test]
@@ -126,8 +131,7 @@ public sealed class PlaybackResumeTests : AccountFixture
         await RegisterAsync();
         var playing = await PrepareAndActivateAsync();
         await using var host = CreateApplication();
-        using var client = host.CreateClient();
-        client.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        using var client = CreateClientWithSameSession(host);
 
         await RecordAsync(client, playing, Guid.NewGuid(), 0, 15_500);
 
@@ -179,6 +183,30 @@ public sealed class PlaybackResumeTests : AccountFixture
         var queue = await ReadQueueAsync(Client);
         queue.Revision.Should().Be(1);
         queue.PositionMs.Should().Be(13_000);
+    }
+
+    [Test]
+    public async Task RecordPlayback_ResetsOnlyResumePosition_WhenDecoderEndsBeforeCatalogDuration()
+    {
+        await RegisterAsync();
+        var playing = await PrepareAndActivateAsync();
+        var playId = Guid.NewGuid();
+        var position = playing.Track.Sources[0].DurationMs - 5000;
+        await RecordAsync(Client, playing, playId, 0, position);
+        var paused = await ReadQueueAsync(Client);
+        var finished = new PlaySample(1, VideoId, playing.SourceId, Clock.Now, position, 9000,
+            playing.PreparationId, Ended: true);
+
+        using var response = await Client.PutAsJsonAsync($"/history/{playId}", finished);
+        response.EnsureSuccessStatusCode();
+        await RecordAsync(Client, playing, playId, 0, position);
+
+        paused.PositionMs.Should().Be(position);
+        (await ReadQueueAsync(Client)).PositionMs.Should().Be(0);
+        var history = await Client.GetFromJsonAsync<HistoryPage>("/history");
+        var item = history!.Items.Should().ContainSingle().Which;
+        item.PositionMs.Should().Be(position);
+        item.ListenedMs.Should().Be(9000);
     }
 
     [Test]

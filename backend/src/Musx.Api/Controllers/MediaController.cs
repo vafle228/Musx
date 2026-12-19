@@ -20,14 +20,14 @@ public sealed class MediaController : ControllerBase
     private const int SecondaryPrefixKiB = 256;
     private const int MetadataBytes = 128 * 1024;
 
-    private readonly PlaybackTickets store;
+    private readonly PlaybackTickets tickets;
     private readonly AudioStreamClient audioClient;
     private readonly PrefixCache prefixes;
     private readonly TimeProvider clock;
 
-    public MediaController(PlaybackTickets store, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
+    public MediaController(PlaybackTickets tickets, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
     {
-        this.store = store;
+        this.tickets = tickets;
         this.audioClient = audioClient;
         this.prefixes = prefixes;
         this.clock = clock;
@@ -48,7 +48,7 @@ public sealed class MediaController : ControllerBase
         [FromHeader(Name = "Range")] string? range,
         CancellationToken cancellationToken)
     {
-        var access = store.Open(mediaId, ticket);
+        var access = tickets.Open(mediaId, ticket);
         using var registration = access.Disconnected.Register(HttpContext.Abort);
         var media = access.Prepared;
         var bytes = SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
@@ -111,7 +111,7 @@ public sealed class MediaController : ControllerBase
         [FromQuery] string? ticket,
         [FromHeader(Name = "Range")] string? range)
     {
-        var media = store.Open(mediaId, ticket).Prepared;
+        var media = tickets.Open(mediaId, ticket).Prepared;
         SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
     }
 

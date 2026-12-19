@@ -3513,6 +3513,10 @@
               "null",
               "string"
             ]
+          },
+          "currentMediaExpired": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -3601,6 +3605,10 @@
               "null",
               "string"
             ]
+          },
+          "ended": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { emptyQueue } from '../test/queue'
 import { catalog, youtube } from './catalog'
 import { History } from './Library'
 import { MusicContext } from './music'
@@ -33,7 +34,7 @@ test('история группирует повторные запуски по
     .mockResolvedValueOnce(Response.json({ items: [row('third', 1)] }))
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
-    if (url === '/api/queue') return Response.json({ revision: 0, positionMs: 0, upcoming: [], waveActive: false })
+    if (url === '/api/queue') return Response.json(emptyQueue)
     return fetchPage(url)
   })
   render(<HistoryView />)
@@ -54,7 +55,7 @@ test('история группирует повторные запуски по
 test('демотреки без звука не попадают в историю аккаунта', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/collection') return Response.json({ likes: [], playlists: [], albums: [] })
-    if (url === '/api/queue') return Response.json({ revision: 0, positionMs: 0, upcoming: [], waveActive: false })
+    if (url === '/api/queue') return Response.json(emptyQueue)
     return Response.json({ items: [] })
   }))
   render(<HistoryView />)

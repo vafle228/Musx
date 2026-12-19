@@ -162,8 +162,7 @@ public sealed class YandexConnectionTests : AccountFixture
 
         var expired = (await Client.GetFromJsonAsync<PlaybackQueue>("/queue"))!;
         await using var host = CreateApplication();
-        using var phone = host.CreateClient();
-        phone.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        using var phone = CreateClientWithSameSession(host);
         var restored = await phone.GetFromJsonAsync<PlaybackQueue>("/queue");
 
         expired.Current.Should().BeNull();
@@ -183,8 +182,7 @@ public sealed class YandexConnectionTests : AccountFixture
         using var saved = await Client.PutAsJsonAsync($"/history/{Guid.NewGuid()}", sample);
         saved.EnsureSuccessStatusCode();
         await using var host = CreateApplication();
-        using var phone = host.CreateClient();
-        phone.DefaultRequestHeaders.Authorization = Client.DefaultRequestHeaders.Authorization;
+        using var phone = CreateClientWithSameSession(host);
 
         var resume = new PrepareRequest(new Target("current"));
         using var denied = await phone.PostAsJsonAsync("/preparations", resume);
@@ -200,7 +198,7 @@ public sealed class YandexConnectionTests : AccountFixture
         var ready = (await prepare.Content.ReadFromJsonAsync<Preparation>())!;
         using var resumed = await phone.PutAsJsonAsync("/queue/current?revision=2", new Activation(ready.PreparationId));
 
-        denied.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        await AssertProblemAsync(denied, HttpStatusCode.UnprocessableEntity, "invalid_source");
         queue.Current!.Track.TrackId.Should().Be(TrackId);
         queue.Upcoming[0].Track.TrackId.Should().Be(VideoId);
         queue.PositionMs.Should().Be(17_500);

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { emptyQueue } from '../src/test/queue'
 
 test('запуск с выбранной песни и возврат на главную', async ({ page }) => {
   await page.route('**/api/search', route => route.abort())
@@ -26,7 +27,7 @@ test('фотография заполняет кнопку профиля на �
   const avatar = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"/>')
   await page.route('**/api/me', route => route.fulfill({ json: { userId: 'test', name: 'Мира', avatar } }))
   await page.route('**/api/taste', route => route.fulfill({ json: { status: 'new', revision: 0 } }))
-  await page.route('**/api/queue', route => route.fulfill({ json: { revision: 0, positionMs: 0, upcoming: [], waveActive: false } }))
+  await page.route('**/api/queue', route => route.fulfill({ json: emptyQueue }))
   await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
   await page.route('**/api/history**', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/')

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { emptyQueue } from '../src/test/queue'
 import { mockYouTube } from './youtube-mock'
 
 const tracks = ['Back to Blue', 'Signal Bend', 'Slow Dance', 'Tidal Forms', 'Apricot Sun',
@@ -33,7 +34,7 @@ async function fixture(page: Page, responses: object[], theme: 'dark' | 'light')
       email: 'mira@example.test', appearance: { theme, material: 'solid', accent: 'wave' } } })
     if (path === '/api/history' && request.method() === 'GET') return route.fulfill({ json: { items: [] } })
     if (path === '/api/queue' && request.method() === 'GET')
-      return route.fulfill({ json: { revision: 0, positionMs: 0, upcoming: [], waveActive: false } })
+      return route.fulfill({ json: emptyQueue })
     if (path === '/api/collection' && request.method() === 'GET') {
       return route.fulfill({ json: { likes: [], playlists: [], albums: [] } })
     }
