@@ -21,7 +21,7 @@ internal sealed class YandexImportReader
     private readonly Dictionary<string, YandexTrack> tracks = [];
     private readonly List<YandexImportItem> items = [];
     private long unavailable;
-    private bool rateLimited;
+    private YandexMusicApiException? rateLimit;
 
     public YandexImportReader(YandexMusicClient music)
     {
@@ -49,7 +49,7 @@ internal sealed class YandexImportReader
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new YandexImportPage(items.ToArray(), (int)Math.Min(unavailable, int.MaxValue));
+        return new YandexImportPage(items.ToArray(), (int)Math.Min(unavailable, int.MaxValue), rateLimit is not null);
     }
 
     private async Task<string> UserIdAsync(CancellationToken cancellationToken)
@@ -161,7 +161,8 @@ internal sealed class YandexImportReader
                 continue;
 
             var album = await OptionalAsync(() => music.Albums.GetWithTracksAsync(id, cancellationToken), cancellationToken);
-            if (album?.Volumes is null || album.Id != id || string.IsNullOrWhiteSpace(album.Title))
+            var title = album?.Title?.Trim();
+            if (album?.Volumes is null || album.Id != id || string.IsNullOrEmpty(title) || title.Contains('\0'))
             {
                 unavailable++;
                 continue;
@@ -170,7 +171,7 @@ internal sealed class YandexImportReader
             var contents = album.Volumes.SelectMany(volume => volume ?? []).ToArray();
             var list = contents.Select(YandexTrackMapper.Map).OfType<YandexTrack>().ToArray();
             unavailable += contents.Length - list.Length;
-            AddCollection(id, album.Title, list.DistinctBy(track => track.Id).ToArray(), contents.Length,
+            AddCollection(id, title, list.DistinctBy(track => track.Id).ToArray(), contents.Length,
                 Math.Max(saved?.Album?.TrackCount ?? 0, Math.Max(album.TrackCount, album.Pager?.Total ?? 0)));
         }
     }
@@ -182,7 +183,7 @@ internal sealed class YandexImportReader
         var saved = ProvidedList(await OptionalAsync(
             () => music.Library.GetLikedPlaylistsAsync(userId, cancellationToken), cancellationToken));
         if (owned is null && saved is null)
-            throw new YandexMusicException();
+            throw new YandexMusicException(innerException: rateLimit, rateLimited: rateLimit is not null);
         if (owned is null || saved is null)
             unavailable++;
 
@@ -204,15 +205,16 @@ internal sealed class YandexImportReader
             var kind = key.Kind.ToString(CultureInfo.InvariantCulture);
             var playlist = await OptionalAsync(
                 () => music.Playlists.GetAsync(owner, kind, cancellationToken), cancellationToken);
+            var title = playlist?.Title?.Trim();
             if (playlist is null || ProvidedList(playlist.Tracks) is not { } rows
-                || PlaylistKey(playlist) != key || string.IsNullOrWhiteSpace(playlist.Title))
+                || PlaylistKey(playlist) != key || string.IsNullOrEmpty(title) || title.Any(char.IsControl))
             {
                 unavailable++;
                 continue;
             }
 
             var list = await ReadTracksAsync(rows, cancellationToken);
-            AddCollection($"{owner}:{kind}", playlist.Title, list, rows.Count,
+            AddCollection($"{owner}:{kind}", title, list, rows.Count,
                 Math.Max(expected, Math.Max(playlist.TrackCount, playlist.Pager?.Total ?? 0)));
         }
     }
@@ -243,7 +245,7 @@ internal sealed class YandexImportReader
         // SDK возвращает состав одним запросом и не даёт запросить следующую страницу.
         unavailable += Math.Max(0, expected - received);
         if (list.Length > 0 || received == 0 && expected == 0)
-            items.Add(new YandexImportItem(id, title.Trim(), list));
+            items.Add(new YandexImportItem(id, title, list));
     }
 
     private async Task<YandexTrack[]> ReadTracksAsync(IReadOnlyList<TrackShort> rows, CancellationToken cancellationToken)
@@ -302,7 +304,7 @@ internal sealed class YandexImportReader
     private async Task<T?> OptionalAsync<T>(Func<Task<T>> request, CancellationToken cancellationToken) where T : class?
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (rateLimited)
+        if (rateLimit is not null)
             return null;
 
         try
@@ -312,7 +314,8 @@ internal sealed class YandexImportReader
         catch (Exception exception) when (YandexMusicProvider.IsRequestFailure(exception, cancellationToken)
                                           && exception is not YandexMusicApiException { StatusCode: HttpStatusCode.Unauthorized })
         {
-            rateLimited = exception is YandexMusicApiException { StatusCode: HttpStatusCode.TooManyRequests };
+            if (exception is YandexMusicApiException { StatusCode: HttpStatusCode.TooManyRequests } limit)
+                rateLimit = limit;
             return null;
         }
     }

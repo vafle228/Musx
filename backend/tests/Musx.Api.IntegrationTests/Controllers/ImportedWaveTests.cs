@@ -1,9 +1,11 @@
 using System.Net.Http.Json;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Playback;
+using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.Yandex.Models;
 using NUnit.Framework;
 
@@ -51,9 +53,7 @@ public sealed class ImportedWaveTests : TasteImportFixture
     {
         await ConnectAsync();
         var song = Music.SearchResults[0];
-        var events = Enumerable.Range(1, days)
-            .Select(day => new YandexImportItem($"day{day}", song.Title, [song], Clock.Now.AddDays(-day))).ToArray();
-        Music.ImportPages["history"] = new(events);
+        Music.ImportPages["history"] = History(song, days);
         await ImportAsync(new { history = true });
 
         var entries = await StartWaveAsync();
@@ -82,8 +82,7 @@ public sealed class ImportedWaveTests : TasteImportFixture
     {
         await ConnectAsync();
         var song = Music.SearchResults[0];
-        Music.ImportPages["history"] = new(Enumerable.Range(1, 3)
-            .Select(day => new YandexImportItem($"day{day}", song.Title, [song], Clock.Now.AddDays(-day))).ToArray());
+        Music.ImportPages["history"] = History(song, 3);
         await ImportAsync(new { history = true });
         using var removed = await Client.DeleteAsync(Path);
         removed.EnsureSuccessStatusCode();
@@ -92,6 +91,46 @@ public sealed class ImportedWaveTests : TasteImportFixture
 
         Music.SeedId.Should().BeNull();
         entries.Single(entry => entry.Track.TrackId == "ym:" + song.Id).Category.Should().Be(WaveCategories.New);
+    }
+
+    [TestCase(WaveCategories.New, WaveCategories.Familiar)]
+    [TestCase(WaveCategories.Familiar, WaveCategories.New)]
+    [TestCase(WaveCategories.Favorite, WaveCategories.Familiar)]
+    public async Task RecordPlayback_UsesCurrentExternalHistory_WhenImportOrLikeChangesBeforeFirstSound(
+        string planned, string expected)
+    {
+        var session = await ConnectAsync();
+        var song = Music.SearchResults[0];
+        Music.ImportPages["history"] = History(song, 3);
+        Music.ImportPages["likes"] = new([new(song.Id, song.Title, [song])]);
+        if (planned != WaveCategories.New)
+            await ImportAsync(new { history = true, likes = planned == WaveCategories.Favorite });
+
+        var queue = await StartQueueAsync("focus");
+        var current = queue.Current!;
+        current.Track.TrackId.Should().Be("ym:" + song.Id);
+        current.Category.Should().Be(planned);
+        if (planned == WaveCategories.New)
+            await ImportAsync(new { history = true });
+        else
+        {
+            var path = planned == WaveCategories.Favorite ? $"/collection/likes/{current.Track.TrackId}" : Path;
+            using var removed = await Client.DeleteAsync(path);
+            removed.EnsureSuccessStatusCode();
+        }
+
+        var id = Guid.NewGuid();
+        var sample = new PlaySample(0, current.Track.TrackId, current.SourceId, Clock.Now, 1000, 1000,
+            queue.CurrentPreparationId);
+
+        using var response = await Client.PutAsJsonAsync($"/history/{id}", sample);
+
+        response.EnsureSuccessStatusCode();
+        await using var host = CreateApplication();
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var row = await database.Listenings.FindAsync(session.Profile.UserId, id);
+        row!.Category.Should().Be(expected);
     }
 
     [Test]
@@ -112,16 +151,27 @@ public sealed class ImportedWaveTests : TasteImportFixture
         entries.Single(entry => entry.Track.TrackId == YouTubeCopy).Category.Should().Be(WaveCategories.Favorite);
     }
 
+    private YandexImportPage History(YandexTrack song, int days) =>
+        new(Enumerable.Range(1, days)
+            .Select(day => new YandexImportItem($"day{day}", song.Title, [song], Clock.Now.AddDays(-day))).ToArray());
+
     private async Task<Entry[]> StartWaveAsync()
     {
+        var started = await StartQueueAsync();
+
+        return [started.Current!, .. started.Upcoming];
+    }
+
+    private async Task<PlaybackQueue> StartQueueAsync(string? moodId = null)
+    {
         var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
-        using var prepared = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(new Target("wave")));
+        var request = new PrepareRequest(new Target("wave", MoodId: moodId));
+        using var prepared = await Client.PostAsJsonAsync("/preparations", request);
         prepared.EnsureSuccessStatusCode();
         var ready = await prepared.Content.ReadFromJsonAsync<Preparation>();
         using var activated = await ActivateAsync(ready!, queue!.Revision);
         activated.EnsureSuccessStatusCode();
-        var started = (await activated.Content.ReadFromJsonAsync<PlaybackQueue>())!;
 
-        return [started.Current!, .. started.Upcoming];
+        return (await activated.Content.ReadFromJsonAsync<PlaybackQueue>())!;
     }
 }

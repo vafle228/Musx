@@ -48,15 +48,20 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
   const connect = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
+    // Отзыв доступа может прийти уже после повторного открытия профиля.
     const controller = lifetime.current = new AbortController()
-    void checkStatus(controller.signal)
-    void importer?.load()
+    void checkStatus(controller.signal, status?.connected ? '' : undefined)
     return () => controller.abort()
-  }, [])
+  }, [importer?.connectionRevision])
 
   useEffect(() => {
-    if (importer?.expanded && status?.enabled && !status.connected) connect.current?.focus()
-  }, [importer?.expanded, status])
+    void importer?.load()
+  }, [importer?.load])
+
+  const expanded = !!importer?.selected
+  useEffect(() => {
+    if (expanded && status?.enabled && !status.connected) connect.current?.focus()
+  }, [expanded, status])
 
   // Ответ мог потеряться уже после сохранения или отзыва доступа на сервере.
   async function checkStatus(signal: AbortSignal, afterAction?: string) {
@@ -173,10 +178,6 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
       </Button>
     </>}
     {error && <p role="alert">{error}</p>}
-    {importer && !pairing && <YandexImport importer={importer} connected={!!status?.connected && !pending}
-      recheck={() => {
-        const signal = lifetime.current?.signal
-        if (signal && !signal.aborted) void checkStatus(signal, '')
-      }} />}
+    {importer && !pairing && <YandexImport importer={importer} connected={!!status?.connected && !pending} />}
   </section>
 }

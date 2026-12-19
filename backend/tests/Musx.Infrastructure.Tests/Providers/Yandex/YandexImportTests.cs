@@ -57,7 +57,23 @@ public sealed class YandexImportTests
 
         page.Items.Single().Id.Should().Be("1");
         page.Unavailable.Should().Be(2);
+        page.RateLimited.Should().BeTrue();
         handler.Requests.Should().HaveCount(4);
+    }
+
+    [TestCase("likes")]
+    [TestCase("playlists")]
+    public async Task ImportAsync_ReportsRateLimit_WhenTheFirstListIsBlocked(string category)
+    {
+        var handler = new YandexHttpHandler(Account(), new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        using var client = new HttpClient(handler);
+        var provider = new YandexMusicProvider(client, Token, TimeProvider.System);
+
+        var import = () => provider.ImportAsync(category, CancellationToken.None);
+
+        var error = await import.Should().ThrowAsync<YandexMusicException>();
+        error.Which.RateLimited.Should().BeTrue();
+        handler.Requests.Should().HaveCount(2);
     }
 
     [Test]
@@ -70,6 +86,22 @@ public sealed class YandexImportTests
 
         page.Items.Should().BeEmpty();
         page.Unavailable.Should().Be(0);
+    }
+
+    [Test]
+    public async Task ImportAsync_SkipsOnlyInvalidTracks_WhenMetadataContainsNullCharacters()
+    {
+        var tracks = Tracks(Track("1", title: "Се\0вер"), Track("2", version: "Li\0ve"),
+            Track("3", artist: "Гру\0ппа"), Track("4", cover: Cover + "\0"));
+        using var client = new HttpClient(new YandexHttpHandler(Account(), Likes("1", "2", "3", "4"), tracks));
+        var provider = new YandexMusicProvider(client, Token, TimeProvider.System);
+
+        var page = await provider.ImportAsync("likes", CancellationToken.None);
+
+        var track = page.Items.Single().Tracks.Single();
+        track.Id.Should().Be("4");
+        track.CoverUrl.Should().BeNull();
+        page.Unavailable.Should().Be(3);
     }
 
     [Test]
@@ -120,6 +152,21 @@ public sealed class YandexImportTests
         page.Unavailable.Should().Be(3);
         handler.Requests.Select(request => request.RequestUri!.AbsolutePath)
             .Should().Equal("/account/status", "/users/42/likes/albums", "/albums/123/with-tracks", "/albums/456/with-tracks");
+    }
+
+    [Test]
+    public async Task ImportAsync_KeepsOtherAlbums_WhenOneTitleContainsANullCharacter()
+    {
+        var saved = Result(new[] { new { id = 1 }, new { id = 2 } });
+        var invalid = Result(new { id = 1, title = "Ле\0то", volumes = new[] { new[] { Track("5") } } });
+        var valid = Result(new { id = 2, title = "Зима", volumes = new[] { new[] { Track("6") } } });
+        using var client = new HttpClient(new YandexHttpHandler(Account(), saved, invalid, valid));
+        var provider = new YandexMusicProvider(client, Token, TimeProvider.System);
+
+        var page = await provider.ImportAsync("albums", CancellationToken.None);
+
+        page.Items.Single().Id.Should().Be("2");
+        page.Unavailable.Should().Be(1);
     }
 
     [Test]
@@ -192,6 +239,24 @@ public sealed class YandexImportTests
         page.Items.Single().Id.Should().Be("42:101");
         page.Items.Single().Tracks.Should().BeEmpty();
         page.Unavailable.Should().Be(1);
+    }
+
+    [Test]
+    public async Task ImportAsync_SkipsPlaylistBeforeLoadingTracks_WhenTitleContainsAControlCharacter()
+    {
+        var own = Result(new[] { new { uid = 42, kind = 101 }, new { uid = 42, kind = 102 } });
+        var saved = Result(Array.Empty<object>());
+        var invalid = Result(new { uid = 42, kind = 101, title = "Моя\nмузыка", tracks = new[] { new { id = "1" } } });
+        var valid = Result(new { uid = 42, kind = 102, title = " Музыка ", tracks = Array.Empty<object>() });
+        var handler = new YandexHttpHandler(Account(), own, saved, invalid, valid);
+        using var client = new HttpClient(handler);
+        var provider = new YandexMusicProvider(client, Token, TimeProvider.System);
+
+        var page = await provider.ImportAsync("playlists", CancellationToken.None);
+
+        page.Items.Single().Name.Should().Be("Музыка");
+        page.Unavailable.Should().Be(1);
+        handler.Requests.Should().NotContain(request => request.RequestUri!.AbsolutePath == "/tracks");
     }
 
     [Test]

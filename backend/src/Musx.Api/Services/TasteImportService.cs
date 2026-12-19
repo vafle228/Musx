@@ -6,7 +6,6 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Core.Entities;
-using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.Yandex.Models;
@@ -15,7 +14,7 @@ namespace Musx.Api.Services;
 
 public sealed class TasteImportService
 {
-    private const string Provider = "yandex";
+    internal const string Provider = "yandex";
 
     private readonly AppDbContext database;
     private readonly CollectionService collection;
@@ -55,9 +54,7 @@ public sealed class TasteImportService
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Disconnected);
         try
         {
-            var pages = new Dictionary<string, YandexImportPage?>();
-            foreach (var category in selected)
-                pages[category] = await ReadAsync(session, category, linked.Token);
+            var pages = await ReadAsync(session, selected, linked.Token);
 
             await using var transaction = await database.Database.BeginTransactionAsync(linked.Token);
             await collection.LockAsync(userId, linked.Token);
@@ -75,9 +72,10 @@ public sealed class TasteImportService
 
             return new TasteImportResult(row.Collection is not null || row.History is not null, results);
         }
-        catch (OperationCanceledException) when (session.Disconnected.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (session.Disconnected.IsCancellationRequested
+                                                         && !cancellationToken.IsCancellationRequested)
         {
-            throw new ApiException(ApiErrors.YandexNotConnected);
+            throw new ApiException(ApiErrors.YandexNotConnected, exception);
         }
     }
 
@@ -111,24 +109,22 @@ public sealed class TasteImportService
             return ImportedPreferences.Empty;
 
         var history = ImportedListening.ReadHistory(data.History);
-        var plays = history.Select(pair => new WaveImport(pair.Key, TrackFactory.Candidate(pair.Value.Track),
-            pair.Value.Track.Sources[0].DurationMs, pair.Value.StartedAt, pair.Value.ListenedMs)).ToArray();
+        var plays = history.Select(pair => pair.Value.ToWaveImport(pair.Key)).ToArray();
         var tracks = history.Values.Select(item => item.Track).DistinctBy(track => track.TrackId).ToArray();
         if (!data.HasLibrary)
             return new ImportedPreferences([], tracks, plays);
 
         var rows = await database.CollectionTracks.AsNoTracking()
-            .Where(item => item.UserId == userId && item.ImportedFrom == Provider)
+            .Where(item => item.UserId == userId && item.ImportedFrom == Provider && item.PlaylistId != null)
             .OrderBy(item => item.Sequence).ToArrayAsync(cancellationToken);
         var albums = await database.SavedAlbums.AsNoTracking()
             .Where(item => item.UserId == userId && item.AlbumKey.StartsWith(CollectionFactory.YandexAlbumPrefix))
             .OrderBy(item => item.Sequence).ToArrayAsync(cancellationToken);
-        var hints = rows.Where(row => row.PlaylistId.HasValue).Select(item => CollectionFactory.ToTrack(item))
+        var hints = rows.Select(item => CollectionFactory.ToTrack(item))
             .Concat(albums.SelectMany(item => CollectionFactory.ReadAlbum(item).Tracks))
             .DistinctBy(track => track.TrackId).ToArray();
-        var likes = rows.Where(row => row.PlaylistId is null).Select(row => row.TrackId).ToHashSet();
 
-        return new ImportedPreferences(hints, tracks, plays, likes);
+        return new ImportedPreferences(hints, tracks, plays);
     }
 
     private IQueryable<TasteImport> Imports(Guid userId) =>
@@ -138,18 +134,28 @@ public sealed class TasteImportService
         await Imports(userId).SingleOrDefaultAsync(cancellationToken)
         ?? database.TasteImports.Add(new TasteImport { UserId = userId, Source = Provider }).Entity;
 
-    private static async Task<YandexImportPage?> ReadAsync(
-        YandexSession session, string category, CancellationToken cancellationToken)
+    private static async Task<Dictionary<string, YandexImportPage?>> ReadAsync(
+        YandexSession session, string[] selected, CancellationToken cancellationToken)
     {
-        try
+        // После ограничения со стороны площадки оставшиеся разделы считаем недоступными.
+        var pages = selected.ToDictionary(category => category, _ => (YandexImportPage?)null);
+        foreach (var category in selected)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return await session.RequestAsync(client => client.ImportAsync(category, cancellationToken));
+            try
+            {
+                var page = await session.RequestAsync(client => client.ImportAsync(category, cancellationToken));
+                pages[category] = page;
+                if (page.RateLimited)
+                    break;
+            }
+            catch (YandexMusicException exception) when (!exception.Unauthorized)
+            {
+                if (exception.RateLimited)
+                    break;
+            }
         }
-        catch (YandexMusicException exception) when (!exception.Unauthorized)
-        {
-            // Сбой одного раздела не превращаем в успешный пустой список.
-            return null;
-        }
+
+        return pages;
     }
 }

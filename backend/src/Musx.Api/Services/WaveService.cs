@@ -190,9 +190,9 @@ public sealed class WaveService
         var feedback = owner.Guest ? session.GuestFeedback : await database.WaveFeedback.AsNoTracking()
             .Where(row => row.UserId == owner.Id).ToArrayAsync(cancellationToken);
         ResolveHistoryKinds(owner, history);
-        var liked = owner.Guest
-            ? (likedIds ?? []).Select(id => catalog.Find(owner, id)).OfType<Track>().ToArray()
-            : await collection.GetAllLikesAsync(owner.Id, cancellationToken);
+        var (liked, importedLikes) = owner.Guest
+            ? ((likedIds ?? []).Select(id => catalog.Find(owner, id)).OfType<Track>().ToArray(), Array.Empty<Track>())
+            : await collection.GetLikesAsync(owner.Id, cancellationToken);
         var likes = owner.Guest ? likedIds ?? [] : liked.Select(track => track.TrackId).ToArray();
         var imported = owner.Guest
             ? ImportedPreferences.Empty
@@ -233,17 +233,17 @@ public sealed class WaveService
             .SelectMany(group => group.Index()).OrderBy(item => item.Index)
             .Select(item => Direction(item.Item, profile)).ToArray();
         if (directions.Length == 0 && favorites.Length == 0)
-            directions = ImportDirections(imported, liked, profile, connected);
+            directions = ImportDirections(imported, importedLikes, profile, connected);
 
         return new WavePreferences(profile, favorites, directions, Unreported(session, history, profile));
     }
 
     private static WaveSeed[] ImportDirections(
-        ImportedPreferences imported, Track[] liked, WaveProfile profile, bool connected)
+        ImportedPreferences imported, Track[] importedLikes, WaveProfile profile, bool connected)
     {
         // Без примеров и доступных любимых песен ищем похожую музыку. Если площадка
         // отключена, по имени исполнителя можно найти публикации на другой площадке.
-        return liked.Where(track => imported.LikeIds?.Contains(track.TrackId) == true)
+        return importedLikes
             .Concat(imported.HistoryTracks.Where(track => profile.Preference(track.TrackId) > 0))
             .Concat(imported.Hints.Where(track => profile.TasteScore(Candidate(track)) > 0))
             .Where(track => track.Kind is TrackKinds.Music or TrackKinds.Mix)
@@ -574,7 +574,7 @@ public sealed class WaveService
 
         var tracks = listId switch
         {
-            "likes" => await collection.GetAllLikesAsync(owner.Id, cancellationToken),
+            "likes" => (await collection.GetLikesAsync(owner.Id, cancellationToken)).Tracks,
             _ when Guid.TryParse(listId, out var id) => await collection.GetPlaylistAsync(owner.Id, id, cancellationToken),
             _ => await collection.GetAlbumAsync(owner.Id, listId, cancellationToken)
         };

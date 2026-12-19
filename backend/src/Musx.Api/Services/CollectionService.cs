@@ -31,14 +31,22 @@ public sealed class CollectionService
         this.search = search;
     }
 
-    public async Task<Track[]> GetAllLikesAsync(Guid userId, CancellationToken cancellationToken)
+    internal async Task<(Track[] Tracks, Track[] Imported)> GetLikesAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var query = database.CollectionTracks.AsNoTracking()
+        var rows = await database.CollectionTracks.AsNoTracking()
             .Where(row => row.UserId == userId && row.PlaylistId == null)
-            .OrderByDescending(row => row.Sequence);
-        var rows = await query.ToArrayAsync(cancellationToken);
+            .OrderByDescending(row => row.Sequence).ToArrayAsync(cancellationToken);
 
-        return rows.Select(row => CollectionFactory.ToTrack(row, true)).ToArray();
+        var tracks = new Track[rows.Length];
+        var imported = new List<Track>();
+        foreach (var (index, row) in rows.Index())
+        {
+            tracks[index] = CollectionFactory.ToTrack(row, true);
+            if (row.ImportedFrom is not null)
+                imported.Add(tracks[index]);
+        }
+
+        return (tracks, imported.ToArray());
     }
 
     public async Task<Track[]> GetPlaylistAsync(Guid userId, Guid id, CancellationToken cancellationToken)

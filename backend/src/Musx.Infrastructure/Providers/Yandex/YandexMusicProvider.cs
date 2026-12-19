@@ -125,7 +125,8 @@ public sealed class YandexMusicProvider : IYandexMusic
             throw new YandexMusicException(
                 unavailable: trackRequest && status == HttpStatusCode.NotFound,
                 unauthorized: status == HttpStatusCode.Unauthorized,
-                innerException: exception);
+                innerException: exception,
+                rateLimited: status == HttpStatusCode.TooManyRequests);
         }
     }
 

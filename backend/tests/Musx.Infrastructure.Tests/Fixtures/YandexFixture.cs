@@ -12,15 +12,14 @@ internal static class YandexFixture
     public const string Cover = "avatars.yandex.net/get-music-content/11/22/%%";
     public const string CoverUrl = "https://avatars.yandex.net/get-music-content/11/22/400x400";
 
-    public static object Track(object id, bool available = true, string type = "music", string cover = Cover) =>
+    public static object Track(object id, bool available = true, string type = "music", string cover = Cover,
+        string title = "Север", string version = "Live", string artist = "Первый") =>
         new
         {
-            id, available, type,
-            title = "Север",
-            version = "Live",
+            id, available, type, title, version,
             durationMs = 212345,
             fileSize = 100,
-            artists = new[] { new { name = "Первый" }, new { name = "Второй" } },
+            artists = new[] { new { name = artist }, new { name = "Второй" } },
             coverUri = cover
         };
 

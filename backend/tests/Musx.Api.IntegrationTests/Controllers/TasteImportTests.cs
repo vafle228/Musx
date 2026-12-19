@@ -12,15 +12,18 @@ namespace Musx.Api.IntegrationTests.Controllers;
 [TestFixture]
 public sealed class TasteImportTests : TasteImportFixture
 {
-    private static readonly TasteImportRequest All = new(true, true, true, true);
-    private static readonly YandexTrack One = Song("42");
-    private static readonly YandexTrack Two = Song("57");
-
     [Test]
-    public async Task Import_RequiresAnAccountAndConnection_OnlyForReadingTheProvider()
+    public async Task Import_RejectsGuests_WithoutQueryingYandex()
     {
         using var guest = await Client.PostAsJsonAsync(Path, All);
+
         await AssertProblemAsync(guest, HttpStatusCode.Unauthorized, "unauthorized");
+        Music.ImportRequests.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Import_RequiresConnection_WhenReadingTheProvider()
+    {
         await RegisterAsync();
 
         using var disconnected = await Client.PostAsJsonAsync(Path, All);
@@ -62,25 +65,59 @@ public sealed class TasteImportTests : TasteImportFixture
     }
 
     [Test]
-    public async Task Import_DoesNotRestoreRemovedLikes_AndPreservesLocallyAddedLikesDuringCleanup()
+    public async Task Import_StopsAfterPartialCategory_WhenTrackRequestsAreRateLimited()
     {
         await ConnectAsync();
-        Music.ImportPages["likes"] = new YandexImportPage([Item(One), Item(Two)]);
-        using var like = await Client.PutAsync("/collection/likes/ym:57", null);
-        like.EnsureSuccessStatusCode();
-        var first = await ImportAsync(new { likes = true });
-        first.Results.Single().Should().Be(new ImportCategoryResult("likes", 1, 1, 0, false));
-        using var remove = await Client.DeleteAsync("/collection/likes/ym:42");
-        remove.EnsureSuccessStatusCode();
+        SetPages();
+        Music.ImportPages["likes"] = new YandexImportPage([Item(One)], 2, RateLimited: true);
+
+        var result = await ImportAsync(All);
+
+        Music.ImportRequests.Should().Equal("likes");
+        result.Results.First().Should().Be(new ImportCategoryResult("likes", 1, 0, 2, false));
+        result.Results.Where(item => item.Failed).Select(item => item.Category)
+            .Should().Equal("playlists", "albums", "history");
+        (await CollectionAsync()).Likes.Single().TrackId.Should().Be("ym:42");
+    }
+
+    [Test]
+    public async Task Import_KeepsCompletedCategories_WhenNextListIsRateLimited()
+    {
+        await ConnectAsync();
+        SetPages();
+        Music.RateLimitedCategory = "playlists";
+
+        var result = await ImportAsync(All);
+
+        Music.ImportRequests.Should().Equal("likes", "playlists");
+        result.Results.Where(item => item.Failed).Select(item => item.Category)
+            .Should().Equal("playlists", "albums", "history");
+        (await CollectionAsync()).Likes.Single().TrackId.Should().Be("ym:42");
+    }
+
+    [Test]
+    public async Task Import_DoesNotRestoreRemovedLikes_WhenImportingAgain()
+    {
+        var first = await ImportAndRemoveLikeAsync();
 
         var second = await ImportAsync(new { likes = true });
 
+        first.Results.Single().Should().Be(new ImportCategoryResult("likes", 1, 1, 0, false));
         second.Results.Single().Should().Be(new ImportCategoryResult("likes", 0, 2, 0, false));
         Music.ImportRequests.Should().Equal("likes", "likes");
         (await CollectionAsync()).Likes.Single().TrackId.Should().Be("ym:57");
+    }
+
+    [Test]
+    public async Task Delete_KeepsLocalLikes_WhenLikedBeforeImportOrRelikedAfterwards()
+    {
+        await ImportAndRemoveLikeAsync();
+        await ImportAsync(new { likes = true });
         using var relike = await Client.PutAsync("/collection/likes/ym:42", null);
         relike.EnsureSuccessStatusCode();
+
         await DeleteAsync();
+
         (await CollectionAsync()).Likes.Select(track => track.TrackId).Should().BeEquivalentTo(["ym:42", "ym:57"]);
     }
 
@@ -106,25 +143,23 @@ public sealed class TasteImportTests : TasteImportFixture
     [Test]
     public async Task Import_ExtendsPlaylists_WithoutRestoringRemovedItemsOrOverwritingLocalChanges()
     {
-        await ConnectAsync();
-        Music.ImportPages["playlists"] = new YandexImportPage([new("7:1", "Спорт", [One, Two])]);
-        await ImportAsync(new { playlists = true });
-        var id = (await CollectionAsync()).Playlists.Single().Id;
-        var path = $"/collection/playlists/{id}";
-        using var rename = await Client.PatchAsJsonAsync(path, new { name = "Пробежка" });
-        using var remove = await Client.DeleteAsync(path + "/tracks/ym:42");
-        using var add = await Client.PutAsync(path + "/tracks/ym:12", null);
-        rename.EnsureSuccessStatusCode();
-        remove.EnsureSuccessStatusCode();
-        add.EnsureSuccessStatusCode();
-        Music.ImportPages["playlists"] = new YandexImportPage([new("7:1", "Спорт", [One, Two, Song("99")])]);
+        await ImportAndEditPlaylistAsync();
 
         await ImportAsync(new { playlists = true });
 
         var playlist = (await CollectionAsync()).Playlists.Single();
         playlist.Name.Should().Be("Пробежка");
         playlist.Tracks.Select(track => track.TrackId).Should().Equal("ym:57", "ym:12", "ym:99");
+    }
+
+    [Test]
+    public async Task Delete_KeepsPlaylistEdits_AfterRepeatedImport()
+    {
+        await ImportAndEditPlaylistAsync();
+        await ImportAsync(new { playlists = true });
+
         await DeleteAsync();
+
         var remaining = (await CollectionAsync()).Playlists.Single();
         remaining.Name.Should().Be("Пробежка");
         remaining.Tracks.Single().TrackId.Should().Be("ym:12");
@@ -152,33 +187,76 @@ public sealed class TasteImportTests : TasteImportFixture
         saved.YandexAlbums.Single().Tracks.Single().TrackId.Should().Be("ym:57");
     }
 
-    [Test]
-    public async Task Import_KeepsDataWhenDisconnected_AndDeletesOnlyTheOwnersImport()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Import_LeavesQueueIntact_WhenMusicIsPlaying(bool repeat)
     {
-        var owner = await ConnectAsync();
+        await ConnectAsync();
         SetPages();
         await PrepareAndActivateAsync();
         var before = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        if (repeat)
+            await ImportAsync(All);
+
+        await ImportAsync(All);
+
+        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(before);
+    }
+
+    [Test]
+    public async Task Import_CountsExistingItems_WhenRepeatingAllCategories()
+    {
+        await ConnectAsync();
+        SetPages();
         var first = await ImportAsync(All);
 
         var second = await ImportAsync(All);
 
         first.Results.Should().OnlyContain(item => item.Added == 1);
         second.Results.Should().OnlyContain(item => item.Added == 0 && item.Existing == 1);
-        (await Client.GetFromJsonAsync<PlaybackQueue>("/queue")).Should().BeEquivalentTo(before);
         var local = await CollectionAsync();
         local.Playlists.Single().Tracks.Select(item => item.TrackId).Should().Equal("ym:57", "ym:42");
         local.YouTubeAlbums.Should().BeEmpty();
         local.YandexAlbums.Single().Tracks.First().Liked.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Disconnect_KeepsImportedCollection_WhenConnectionIsRemoved()
+    {
+        await ConnectAsync();
+        SetPages();
+        await ImportAsync(All);
+        var local = await CollectionAsync();
 
         using var disconnect = await Client.DeleteAsync(Connection);
+
         disconnect.EnsureSuccessStatusCode();
         (await CollectionAsync()).Should().BeEquivalentTo(local);
+    }
+
+    [Test]
+    public async Task Delete_KeepsOwnersImport_WhenAnotherAccountDeletesItsData()
+    {
+        var owner = await ConnectAsync();
+        SetPages();
+        await ImportAsync(All);
         await RegisterAsync();
         (await Client.GetFromJsonAsync<TasteImportStatus>(Path))!.HasData.Should().BeFalse();
+
         await DeleteAsync();
+
         Authenticate(owner.AccessToken);
         (await Client.GetFromJsonAsync<TasteImportStatus>(Path))!.HasData.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Delete_RemovesImportedCollection_AfterDisconnectingYandex()
+    {
+        await ConnectAsync();
+        SetPages();
+        await ImportAsync(All);
+        using var disconnect = await Client.DeleteAsync(Connection);
+        disconnect.EnsureSuccessStatusCode();
 
         await DeleteAsync();
 
@@ -188,12 +266,25 @@ public sealed class TasteImportTests : TasteImportFixture
         after.Likes.Should().BeEmpty();
     }
 
-    [Test]
-    public async Task Import_PlaysSavedAlbumInOrder_AndAllowsLikingTracksAfterDisconnect()
+    [TestCase(new[] { "42", "99" }, new[] { "ym:42", "ym:57", "ym:99" })]
+    [TestCase(new[] { "12", "42", "99", "100" }, new[] { "ym:12", "ym:42", "ym:57", "ym:99", "ym:100" })]
+    public async Task Import_KeepsAlbumOrder_WhenAnotherImportOmitsAMiddleTrack(string[] received, string[] expected)
     {
         await ConnectAsync();
-        Music.ImportPages["albums"] = new YandexImportPage([new("8", "Лето", [One, Two])]);
+        Music.ImportPages["albums"] = Album(0, "42", "57", "99");
         await ImportAsync(new { albums = true });
+        Music.ImportPages["albums"] = Album(1, received);
+
+        await ImportAsync(new { albums = true });
+
+        var album = (await CollectionAsync()).YandexAlbums.Single();
+        album.Tracks.Select(track => track.TrackId).Should().Equal(expected);
+    }
+
+    [Test]
+    public async Task Prepare_PlaysTracksInSourceOrder_WhenStartingAnImportedAlbum()
+    {
+        await ImportAlbumAsync();
 
         var request = new PrepareRequest(new Target("list", ListId: "ya_8"));
         using var response = await Client.PostAsJsonAsync("/preparations", request);
@@ -205,11 +296,19 @@ public sealed class TasteImportTests : TasteImportFixture
         var queue = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
         queue!.Current!.Track.TrackId.Should().Be("ym:42");
         queue.Upcoming.Single().Track.TrackId.Should().Be("ym:57");
+    }
+
+    [Test]
+    public async Task Delete_KeepsAlbumTrack_WhenLikedAfterDisconnectingYandex()
+    {
+        await ImportAlbumAsync();
         using var disconnect = await Client.DeleteAsync(Connection);
         disconnect.EnsureSuccessStatusCode();
         using var like = await Client.PutAsync("/collection/likes/ym:57", null);
         like.EnsureSuccessStatusCode();
+
         await DeleteAsync();
+
         (await CollectionAsync()).Likes.Single().TrackId.Should().Be("ym:57");
     }
 
@@ -253,14 +352,6 @@ public sealed class TasteImportTests : TasteImportFixture
         (await CollectionAsync()).Likes.Should().BeEmpty();
     }
 
-    private void SetPages()
-    {
-        Music.ImportPages["likes"] = new YandexImportPage([Item(One)]);
-        Music.ImportPages["playlists"] = new YandexImportPage([new("7:1", "Плейлист", [Two, One])]);
-        Music.ImportPages["albums"] = new YandexImportPage([new("8", "Альбом", [One, Two])]);
-        Music.ImportPages["history"] = new YandexImportPage([new("day:42", "", [One], Clock.Now.AddDays(-1))]);
-    }
-
     private async Task DeleteAsync()
     {
         using var response = await Client.DeleteAsync(Path);
@@ -268,12 +359,4 @@ public sealed class TasteImportTests : TasteImportFixture
         (await response.Content.ReadFromJsonAsync<TasteImportStatus>())!.HasData.Should().BeFalse();
         (await Client.GetFromJsonAsync<TasteImportStatus>(Path))!.HasData.Should().BeFalse();
     }
-
-    private async Task<CollectionSnapshot> CollectionAsync() =>
-        (await Client.GetFromJsonAsync<CollectionSnapshot>("/collection"))!;
-
-    private static YandexImportItem Item(YandexTrack track) => new(track.Id, track.Title, [track]);
-
-    private static YandexTrack Song(string id) =>
-        new(id, "Песня " + id, "Артист " + id, TimeSpan.FromMinutes(3), null);
 }

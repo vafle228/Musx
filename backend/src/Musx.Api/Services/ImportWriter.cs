@@ -13,7 +13,6 @@ namespace Musx.Api.Services;
 
 public sealed class ImportWriter
 {
-    private const int PlaylistNameLimit = 80;
     private readonly AppDbContext database;
 
     public ImportWriter(AppDbContext database)
@@ -123,7 +122,7 @@ public sealed class ImportWriter
         foreach (var item in items)
         {
             var key = CollectionFactory.YandexAlbumPrefix + item.Id;
-            var tracks = item.Tracks.Select(TrackFactory.Create);
+            var tracks = item.Tracks.Select(TrackFactory.Create).DistinctBy(track => track.TrackId).ToArray();
             if (!current.TryGetValue(key, out var album))
             {
                 if (!index.Albums.Add(key))
@@ -134,16 +133,35 @@ public sealed class ImportWriter
                 added++;
             }
             else
-            {
-                // Частичный ответ не должен удалить ранее доступные треки.
-                tracks = tracks.Concat(CollectionFactory.ReadAlbum(album).Tracks);
-            }
+                tracks = MergeAlbumTracks(CollectionFactory.ReadAlbum(album).Tracks, tracks);
 
-            var details = new AlbumDetails(key, item.Name, tracks.DistinctBy(track => track.TrackId).ToArray());
+            var details = new AlbumDetails(key, item.Name, tracks);
             album.Metadata = JsonSerializer.Serialize(details);
         }
 
         return added;
+    }
+
+    private static Track[] MergeAlbumTracks(Track[] previous, Track[] tracks)
+    {
+        // Пропущенные треки оставляем перед следующей общей песней.
+        // Остальные берём в порядке Яндекса вместе с обновлёнными метаданными.
+        var positions = tracks.Index().ToDictionary(pair => pair.Item.TrackId, pair => pair.Index);
+        var merged = new List<Track>();
+        var next = 0;
+        foreach (var saved in previous)
+        {
+            if (!positions.TryGetValue(saved.TrackId, out var position))
+            {
+                merged.Add(saved);
+                continue;
+            }
+
+            while (next <= position)
+                merged.Add(tracks[next++]);
+        }
+
+        return [.. merged, .. tracks.Skip(next)];
     }
 
     private static int AddHistory(TasteImport row, YandexImportItem[] items)
@@ -171,10 +189,10 @@ public sealed class ImportWriter
 
     private static string PlaylistTitle(string title)
     {
-        if (title.Length <= PlaylistNameLimit)
+        if (title.Length <= Playlist.NameLimit)
             return title;
 
-        var length = char.IsHighSurrogate(title[PlaylistNameLimit - 1]) ? PlaylistNameLimit - 1 : PlaylistNameLimit;
+        var length = char.IsHighSurrogate(title[Playlist.NameLimit - 1]) ? Playlist.NameLimit - 1 : Playlist.NameLimit;
         return title[..length];
     }
 }

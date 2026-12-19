@@ -15,6 +15,7 @@ public sealed class FakeYandexMusic : IYandexMusic
     public int SearchCount { get; private set; }
     public Dictionary<string, YandexImportPage> ImportPages { get; } = [];
     public List<string> ImportRequests { get; } = [];
+    public string? RateLimitedCategory { get; set; }
     public TaskCompletionSource? ImportStarted { get; set; }
     public TaskCompletionSource? ResumeImport { get; set; }
 
@@ -27,6 +28,8 @@ public sealed class FakeYandexMusic : IYandexMusic
 
         if (Unauthorized)
             throw new YandexMusicException(unauthorized: true);
+        if (category == RateLimitedCategory)
+            throw new YandexMusicException(rateLimited: true);
 
         return ImportPages.GetValueOrDefault(category)
             ?? throw new YandexMusicException(innerException: new IOException("secret"));

@@ -1,18 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Button } from '@musx/design'
 import { categories, type ImportSelection, type TasteImport } from './useTasteImport'
 
 const keys = Object.keys(categories) as (keyof ImportSelection)[]
 
-export function YandexImport({ importer, connected, recheck }: {
-  importer: TasteImport; connected: boolean; recheck: () => void
-}) {
-  const { hasData, expanded, failed, pending, report, deleted, error, show } = importer
-  const [selected, setSelected] = useState<ImportSelection>({ likes: true, playlists: true, albums: true, history: true })
+export function YandexImport({ importer, connected }: { importer: TasteImport; connected: boolean }) {
+  const { hasData, selected, setSelected, failed, pending, report, deleted, error, show } = importer
   const confirm = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const choosing = connected && expanded
-  const canImport = Object.values(selected).some(Boolean)
+  const choosing = connected && !!selected
+  const canImport = choosing && Object.values(selected).some(Boolean)
   const wasPending = useRef(pending)
 
   useEffect(() => {
@@ -31,7 +28,7 @@ export function YandexImport({ importer, connected, recheck }: {
       ? 'Переносим музыку… Можно продолжать слушать.' : 'Удаляем импортированные данные…'}</p>
     : choosing ? <form onSubmit={event => {
       event.preventDefault()
-      if (canImport) void importer.transfer(selected, recheck)
+      if (canImport) void importer.transfer(selected)
     }}>
       <p>Выбери, что перенести в MusX. История нужна только для подбора музыки. Повторить импорт можно вручную.</p>
       <fieldset>

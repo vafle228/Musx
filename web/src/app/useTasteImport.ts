@@ -11,10 +11,11 @@ type Result = { category: Category; added: number; existing: number; unavailable
 type Snapshot = { hasData: boolean; results?: Result[]; deleted?: boolean }
 export type TasteImport = ReturnType<typeof useTasteImport>
 
-// Держим запрос вместе с коллекцией, чтобы можно было уйти из профиля во время переноса.
+// Выбор и запрос живут вместе с коллекцией, даже когда слушатель уходит из профиля.
 export function useTasteImport(token: string | undefined, reload: () => void) {
   const [status, setStatus] = useState<Snapshot>()
-  const [expanded, setExpanded] = useState(false)
+  const [selected, setSelected] = useState<ImportSelection>()
+  const [connectionRevision, setConnectionRevision] = useState(0)
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState<'import' | 'delete'>()
   const [error, setError] = useState('')
@@ -42,7 +43,7 @@ export function useTasteImport(token: string | undefined, reload: () => void) {
     }
   }, [token])
 
-  async function change(selection?: ImportSelection, onDisconnect?: () => void) {
+  async function change(selection?: ImportSelection) {
     if (!token || writing.current) return
     reading.current?.abort()
     const controller = writing.current = new AbortController()
@@ -56,7 +57,7 @@ export function useTasteImport(token: string | undefined, reload: () => void) {
       const state: Snapshot = await response.json()
       if (controller.signal.aborted) return
       setStatus({ ...state, deleted: !selection })
-      setExpanded(false)
+      setSelected(undefined)
       reload()
     } catch (error) {
       if (controller.signal.aborted) return
@@ -66,7 +67,7 @@ export function useTasteImport(token: string | undefined, reload: () => void) {
       writing.current = null
       void load()
       reload()
-      if (error instanceof ApiError && error.code === 'invalid_source') onDisconnect?.()
+      if (error instanceof ApiError && error.code === 'invalid_source') setConnectionRevision(value => value + 1)
     } finally {
       writing.current = null
       if (!controller.signal.aborted) setPending(undefined)
@@ -76,11 +77,11 @@ export function useTasteImport(token: string | undefined, reload: () => void) {
   function show(open: boolean) {
     setStatus(previous => previous && { hasData: previous.hasData })
     setError('')
-    setExpanded(open)
+    setSelected(previous => open ? previous ?? { likes: true, playlists: true, albums: true, history: true } : undefined)
   }
 
-  return { hasData: status?.hasData, expanded, failed, pending, report: status?.results, deleted: status?.deleted,
-    error, load, show,
-    transfer: (selection: ImportSelection, onDisconnect?: () => void) => change(selection, onDisconnect),
+  return { hasData: status?.hasData, failed, pending, report: status?.results, deleted: status?.deleted,
+    selected, setSelected, connectionRevision, error, load, show,
+    transfer: (selection: ImportSelection) => change(selection),
     remove: () => change() }
 }
