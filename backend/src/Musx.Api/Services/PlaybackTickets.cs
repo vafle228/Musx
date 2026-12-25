@@ -68,7 +68,11 @@ public sealed class PlaybackTickets
         var active = item.State.Activate(clock.GetUtcNow(), next.Queue.Revision, revision);
         var selected = next.Queue.Current!;
         if (item.Preload is { } preload && (selected.EntryId != preload.EntryId
-            || selected.Track.TrackId != item.Preparation.Track.TrackId || selected.SourceId != item.Preparation.SourceId))
+            || selected.Track.TrackId != preload.TrackId || selected.SourceId != preload.SourceId))
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+
+        // После предзагрузки слушатель мог выбрать строку явно или закрепить её в очереди.
+        if (item.Replacement is not null && selected is not { Origin: "wave", Explicit: false, Pinned: false })
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
         return item with { State = active, Next = null, Preload = null };

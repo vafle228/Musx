@@ -8,6 +8,7 @@ internal sealed class YtDlpMetadata
     public string? Title { get; init; }
     public string? Artist { get; init; }
     public string? Uploader { get; init; }
+    public string? Availability { get; init; }
     public double Duration { get; init; }
     public long FileSize { get; init; }
     public string? Url { get; init; }

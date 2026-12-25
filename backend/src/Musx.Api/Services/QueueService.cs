@@ -4,6 +4,7 @@ using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
 using Musx.Core.Exceptions;
 using Musx.Infrastructure.Persistence;
 using WaveFeedback = Musx.Core.Entities.WaveFeedback;
@@ -15,12 +16,14 @@ public sealed class QueueService
     private readonly PlaybackStore store;
     private readonly SearchService search;
     private readonly AppDbContext database;
+    private readonly IMusicCatalog musicCatalog;
 
-    public QueueService(PlaybackStore store, SearchService search, AppDbContext database)
+    public QueueService(PlaybackStore store, SearchService search, AppDbContext database, IMusicCatalog musicCatalog)
     {
         this.store = store;
         this.search = search;
         this.database = database;
+        this.musicCatalog = musicCatalog;
     }
 
     public async Task<PlaybackQueue> EnqueueAsync(
@@ -33,12 +36,13 @@ public sealed class QueueService
         var track = await search.LookupAsync(owner, request.TrackId, cancellationToken);
         var item = EntryFactory.Create(track, "manual", request.SourceId);
         var added = TrackFactory.Candidate(track);
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
 
         return await store.UpdateAsync(owner, revision, session =>
         {
             var queue = session.Queue;
             var rest = queue.Upcoming.Where(entry => entry.Origin != "wave" || entry.Pinned
-                || !added.SameRecording(TrackFactory.Candidate(entry.Track)));
+                || !added.SameRecording(TrackFactory.Candidate(entry.Track), snapshot));
             Entry[] upcoming = request.Placement == "next" ? [item, .. rest] : [.. rest, item];
 
             return Task.FromResult(session with { Queue = queue with { Upcoming = upcoming, WaveExhausted = false } });

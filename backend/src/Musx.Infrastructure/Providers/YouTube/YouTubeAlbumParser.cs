@@ -48,7 +48,7 @@ public static class YouTubeAlbumParser
             artist = string.IsNullOrWhiteSpace(artist) ? "YouTube" : ReadText(artist);
             var duration = TimeSpan.FromSeconds(item.Duration.Value);
             var kind = YouTubeMusicFilter.Classify("", title, artist, "", duration) ?? TrackKinds.Uncertain;
-            tracks.Add(new YouTubeSearchResult(item.Id, title, artist, duration, kind));
+            tracks.Add(new YouTubeSearchResult(item.Id, title, artist, duration, kind, item.Availability == "public"));
         }
 
         if (album is null || album.Id != playlistId)
@@ -58,7 +58,7 @@ public static class YouTubeAlbumParser
         if (album.Availability is not (null or "public") || tracks.Count == 0)
             throw new YouTubeException(YouTubeErrorCode.AudioUnavailable);
 
-        return new YouTubeAlbum(ReadText(album.Title), tracks.ToArray());
+        return new YouTubeAlbum(ReadText(album.Title), tracks.ToArray(), album.Availability == "public");
     }
 
     private static string ReadText(string? text)

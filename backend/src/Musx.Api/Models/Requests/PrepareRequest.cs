@@ -8,4 +8,5 @@ public sealed record PrepareRequest(
     [MaxLength(1000)] string[]? LikedTrackIds = null,
     string? SkippedEntryId = null,
     bool Preload = false,
-    [Range(1, int.MaxValue)] int? AdvanceCount = null);
+    [Range(1, int.MaxValue)] int? AdvanceCount = null,
+    [RegularExpression("youtube|yandex")] string? PreferredProvider = null);

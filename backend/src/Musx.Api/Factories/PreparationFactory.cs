@@ -31,8 +31,22 @@ internal static class PreparationFactory
     {
         var audio = ticket.Prepared.Audio;
         var track = TrackFactory.Create(selected.Track.TrackId, audio);
-        if (selected.Track.Kind != TrackKinds.Uncertain)
-            track = track with { Kind = selected.Track.Kind };
+        var publication = selected.Track.Sources[0];
+        var source = track.Sources[0];
+        // У аудиопотока есть фактическая длительность, но нет описания клипа и его вступления.
+        track = track with
+        {
+            Kind = selected.Track.Kind == TrackKinds.Uncertain ? track.Kind : selected.Track.Kind,
+            CoverUrl = track.CoverUrl ?? selected.Track.CoverUrl,
+            Details = selected.Track.Details,
+            Sources = [source with
+            {
+                Kind = publication.Kind,
+                IntroMs = publication.IntroMs,
+                Official = publication.Official,
+                Channel = source.Channel ?? publication.Channel
+            }]
+        };
 
         var expiresAt = download ? ticket.State.ExpiresAt : ticket.State.MediaExpiresAt;
         var media = new Media(ticket.Url, expiresAt, ticket.Prepared.SizeBytes, audio.ContentType);

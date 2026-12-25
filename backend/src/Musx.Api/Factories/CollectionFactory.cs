@@ -45,7 +45,9 @@ internal static class CollectionFactory
         }
 
         var metadata = JsonSerializer.Deserialize<YouTubeAlbum>(album.Metadata!)!;
-        var tracks = metadata.Tracks.Select(item => TrackFactory.Create(item)
+        // Личный снимок альбома и сохранённый из него лайк имеют один набор полей.
+        var tracks = metadata.Tracks.Select(item => TrackFactory.Create(
+                item.VideoId, item.Title, item.Artist, item.Duration, item.Kind)
             with { Liked = liked?.Contains(item.VideoId) == true }).ToArray();
 
         return new AlbumDetails(album.AlbumKey, metadata.Name, tracks);

@@ -18,6 +18,7 @@ public static class YouTubeSearchParser
 
             var item = ReadItem(line);
             if (item.Id is null || !YouTubeResolver.IsValidId(item.Id) || string.IsNullOrWhiteSpace(item.Title)
+                || item.Availability is not (null or "public")
                 || item.LiveStatus is "is_live" or "is_upcoming" or "post_live")
                 continue;
 

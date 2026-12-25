@@ -1,3 +1,4 @@
+using Musx.Infrastructure.Providers.Models;
 using Musx.Infrastructure.Providers.Yandex.Models;
 using YandexMusic.Models.Tracks;
 
@@ -16,8 +17,10 @@ internal static class YandexTrackMapper
             || track.DurationMs <= 0 || track.DurationMs >= TimeSpan.MaxValue.TotalMilliseconds)
             return null;
 
-        var names = (track.Artists ?? []).Select(artist => artist?.Name?.Trim()).Where(name => !string.IsNullOrWhiteSpace(name));
-        var artist = string.Join(", ", names);
+        var artists = (track.Artists ?? []).Where(item => !string.IsNullOrWhiteSpace(item?.Name))
+            .Select(item => new Performer(YandexMusicProvider.IsValidId(item.Id) ? item.Id : null, item.Name!.Trim()))
+            .ToArray();
+        var artist = string.Join(", ", artists.Select(item => item.Name));
         if (artist.Length == 0)
             artist = string.IsNullOrWhiteSpace(track.UgcArtistName) ? "Яндекс Музыка" : track.UgcArtistName.Trim();
 
@@ -29,7 +32,17 @@ internal static class YandexTrackMapper
         if (title.Contains('\0') || artist.Contains('\0'))
             return null;
 
-        return new YandexTrack(track.Id, title, artist, TimeSpan.FromMilliseconds(track.DurationMs), CoverUrl(track.CoverUri));
+        var positions = (track.Albums ?? []).Where(album => album is { TrackPosition: { Volume: > 0, Index: > 0 } }
+                && YandexMusicProvider.IsValidId(album.Id) && !string.IsNullOrWhiteSpace(album.Title)
+                && !album.Title.Contains('\0'))
+            .Select(album => new ReleasePosition(album.Id, album.Title.Trim(),
+                album.Type is "single" or "ep" or "compilation" or "live" ? album.Type : "album",
+                CoverUrl(album.CoverUri), album.ReleaseDate is { } date ? DateOnly.FromDateTime(date.Date) : null,
+                album.TrackPosition!.Volume, album.TrackPosition.Index)).ToArray();
+        var details = new PublicationDetails(track.Version?.Trim(), artists, positions);
+
+        return new YandexTrack(track.Id, title, artist, TimeSpan.FromMilliseconds(track.DurationMs),
+            CoverUrl(track.CoverUri), details);
     }
 
     private static string? CoverUrl(string? template)

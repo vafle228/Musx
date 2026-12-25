@@ -4,6 +4,8 @@ using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
+using Musx.Core.Catalog;
 using Musx.Core.Exceptions;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
@@ -20,6 +22,7 @@ public sealed class WaveService
     private const int InitialDirections = 3;
 
     private readonly WaveCatalog catalog;
+    private readonly IMusicCatalog musicCatalog;
     private readonly YandexConnections connections;
     private readonly CollectionService collection;
     private readonly TasteImportService imports;
@@ -29,9 +32,11 @@ public sealed class WaveService
     private readonly Random random;
 
     public WaveService(WaveCatalog catalog, YandexConnections connections, CollectionService collection,
-        TasteImportService imports, AppDbContext database, TimeProvider clock, PlaySignals plays, Random random)
+        TasteImportService imports, AppDbContext database, TimeProvider clock, PlaySignals plays, Random random,
+        IMusicCatalog musicCatalog)
     {
         this.catalog = catalog;
+        this.musicCatalog = musicCatalog;
         this.connections = connections;
         this.collection = collection;
         this.imports = imports;
@@ -56,7 +61,8 @@ public sealed class WaveService
                 var taste = await LoadTasteAsync(owner, cancellationToken);
                 var declined = (taste?.Answers ?? []).Where(item => item.Answer == "less_similar")
                     .Select(item => new WaveTaste(Candidate(item.Track), false));
-                var profile = new WaveProfile([], [], [], [], clock.GetUtcNow(), taste: declined);
+                var profile = new WaveProfile([], [], [], [], clock.GetUtcNow(), taste: declined,
+                    catalog: await musicCatalog.SnapshotAsync(cancellationToken));
                 seed = discovery.Direction is null ? RadioSeed(seed.Track, profile) : Direction(seed.Track, profile);
             }
             discovery.Start(seed, () => catalog.DiscoverInBackgroundAsync(owner, session.MoodId, seed));
@@ -102,6 +108,7 @@ public sealed class WaveService
         if (target.Type == "list" && target.ListId != "youtube")
             return await StartCollectionAsync(owner, session, target.ListId!, cancellationToken);
 
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
         Track[] scrolled = [];
         var start = target.Type == "wave" || target.Type == "track" && queue.Current is null
             && catalog.Find(owner, target.TrackId!)?.Kind is TrackKinds.Music or TrackKinds.Mix;
@@ -124,7 +131,7 @@ public sealed class WaveService
             {
                 var playing = Candidate(selected.Track);
                 remaining = queue.Upcoming.Where(item => item.EntryId != selected.EntryId
-                    && (item.Origin != "wave" || item.Pinned || !playing.SameRecording(Candidate(item.Track))))
+                    && (item.Origin != "wave" || item.Pinned || !playing.SameRecording(Candidate(item.Track), snapshot)))
                     .ToArray();
             }
 
@@ -138,7 +145,7 @@ public sealed class WaveService
         if (target.MoodId is not null && target.MoodId != session.MoodId)
             session = session with { MoodSince = clock.GetUtcNow() };
 
-        var preferences = await LoadPreferencesAsync(owner, session, request.LikedTrackIds,
+        var preferences = await LoadPreferencesAsync(owner, session, snapshot, request.LikedTrackIds,
             request.SkippedEntryId is null ? null : session.Queue.Previous?.Track, cancellationToken);
         var rotation = session.Rotation.Update(preferences.Directions.Select(seed => seed.Key));
         if (rotation != session.Rotation)
@@ -165,7 +172,8 @@ public sealed class WaveService
     internal async Task<PlaybackSession> RefreshAsync(
         PlaybackOwner owner, PlaybackSession session, string[]? likes, CancellationToken cancellationToken)
     {
-        var preferences = await LoadPreferencesAsync(owner, session, likes, null, cancellationToken);
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
+        var preferences = await LoadPreferencesAsync(owner, session, snapshot, likes, null, cancellationToken);
         var plan = session with
         {
             Rotation = session.Rotation.Update(preferences.Directions.Select(seed => seed.Key)),
@@ -177,7 +185,8 @@ public sealed class WaveService
     }
 
     private async Task<WavePreferences> LoadPreferencesAsync(
-        PlaybackOwner owner, PlaybackSession session, string[]? likedIds, Track? skipped, CancellationToken cancellationToken)
+        PlaybackOwner owner, PlaybackSession session, CatalogSnapshot snapshot, string[]? likedIds, Track? skipped,
+        CancellationToken cancellationToken)
     {
         var history = await plays.WaveHistoryAsync(owner, cancellationToken);
         if (session.SkippedEntryId is { } skippedEntryId)
@@ -215,7 +224,7 @@ public sealed class WaveService
         var profile = new WaveProfile(history, feedback, likes, skipped is null ? [] : [Candidate(skipped)], clock.GetUtcNow(),
             library.Concat(session.Pool).Select(Candidate).Concat(original).Concat(signals.Select(item => item.Track)), signals,
             session.Queue.WaveMode, session.ModeSince, PlaySignals.MoodSince(history, session.MoodSince), random,
-            imports: imported.History.Length > 0 ? imported.History : null, hints: hints);
+            imports: imported.History.Length > 0 ? imported.History : null, hints: hints, catalog: snapshot);
         var connected = connections.Find(owner) is not null;
         var favorites = library
             .Where(track => profile.Preference(track.TrackId) > 0 || profile.Category(Candidate(track)) != WaveCategories.New)
@@ -306,7 +315,7 @@ public sealed class WaveService
 
         var references = seeds.Select(seed => Candidate(seed.Track)).ToArray();
         var favorite = favorites.FirstOrDefault(track => !profile.Protected(Candidate(track))
-            && !recent.Any(Candidate(track).SameRecording));
+            && !recent.Any(item => Candidate(track).SameRecording(item, profile.Catalog)));
         Track[] pool;
         if (seeds.Length > 0)
         {
@@ -335,8 +344,10 @@ public sealed class WaveService
             {
                 var candidate = Candidate(track);
                 return profile.Allows(candidate) && !profile.Protected(candidate)
-                    && !reserved.Any(candidate.SameRecording) && !recent.Any(candidate.SameRecording)
-                    && (seeds.Length == 0 || profile.TrackTaste(candidate) != true && !references.Any(candidate.SameRecording));
+                    && !reserved.Any(item => candidate.SameRecording(item, profile.Catalog))
+                    && !recent.Any(item => candidate.SameRecording(item, profile.Catalog))
+                    && (seeds.Length == 0 || profile.TrackTaste(candidate) != true
+                        && !references.Any(item => candidate.SameRecording(item, profile.Catalog)));
             });
             first = discovery ?? first;
         }
@@ -373,8 +384,9 @@ public sealed class WaveService
             .OrderByDescending(track => profile.TasteScore(Candidate(track)));
         var options = favorites.Concat(seeds).Concat(starters).Concat(WaveCatalog.Reserve)
             .Where(track => track.TrackId != currentId && profile.Allows(Candidate(track))
-                && !profile.Protected(Candidate(track)) && !reserved.Any(Candidate(track).SameRecording)
-                && !recent.Any(Candidate(track).SameRecording));
+                && !profile.Protected(Candidate(track))
+                && !reserved.Any(item => Candidate(track).SameRecording(item, profile.Catalog))
+                && !recent.Any(item => Candidate(track).SameRecording(item, profile.Catalog)));
 
         return options.FirstOrDefault();
     }
@@ -426,7 +438,8 @@ public sealed class WaveService
         var current = queue.Current!.Track;
 
         // При обновлении освобождаем только автоматические позиции, сохраняя порядок остальных.
-        var slots = queue.Upcoming.Select(item => refreshing && item.Origin == "wave" && !item.Pinned ? null : item)
+        var slots = queue.Upcoming.Select(item => item.Origin == "wave" && !item.Pinned
+                && (refreshing || profile.Catalog.Hidden(item.Track.TrackId)) ? null : item)
             .ToArray();
         var remaining = Math.Max(0, Ahead - slots.Count(item => item is { Origin: "wave" or "list" }));
         var hasUpcoming = slots.Any(item => item is not null);
@@ -683,7 +696,8 @@ public sealed class WaveService
         var available = new List<WaveCandidate>();
         foreach (var track in profile.Unused(pool.Select(Candidate), used))
         {
-            if (profile.Allows(track) && !profile.Protected(track) && !available.Any(track.SameRecording))
+            if (profile.Allows(track) && !profile.Protected(track)
+                && !available.Any(item => track.SameRecording(item, profile.Catalog)))
                 available.Add(track);
         }
 

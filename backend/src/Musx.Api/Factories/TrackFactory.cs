@@ -25,19 +25,21 @@ internal static class TrackFactory
             track.Artist, track.Title, track.Sources[0].DurationMs, track.Kind));
 
     public static Track Create(string id, AudioStream audio) =>
-        Create(id, audio.Title, audio.Artist, audio.Duration, IsYandex(id) ? TrackKinds.Music : TrackKinds.Uncertain)
-            with { CoverUrl = audio.CoverUrl };
+        Create(id, audio.Title, audio.Artist, audio.Duration, IsYandex(id) ? TrackKinds.Music : TrackKinds.Uncertain,
+            audio.Channel) with { CoverUrl = audio.CoverUrl, Availability = audio.Availability };
 
     public static Track Create(YouTubeSearchResult result) =>
-        Create(result.VideoId, result.Title, result.Artist, result.Duration, result.Kind);
+        Create(result.VideoId, result.Title, result.Artist, result.Duration, result.Kind,
+            result.Artist == "YouTube" ? null : result.Artist);
 
     public static Track Create(YandexTrack result) =>
         Create(YandexPrefix + result.Id, result.Title, result.Artist, result.Duration, TrackKinds.Music)
-            with { CoverUrl = result.CoverUrl };
+            with { CoverUrl = result.CoverUrl, Details = result.Details };
 
-    public static Track Create(string id, string title, string artist, TimeSpan duration, string kind)
+    public static Track Create(string id, string title, string artist, TimeSpan duration, string kind, string? channel = null)
     {
-        var source = new Source(SourceId(id), (long)duration.TotalMilliseconds, IsYandex(id) ? "yandex" : "youtube");
+        var source = new Source(SourceId(id), (long)duration.TotalMilliseconds, IsYandex(id) ? "yandex" : "youtube",
+            Channel: channel);
 
         return new Track(id, title, artist, source.SourceId, [source], kind);
     }

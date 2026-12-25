@@ -4,6 +4,7 @@ using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
 using Musx.Infrastructure.Providers;
 using Musx.Infrastructure.Providers.Exceptions;
 using Musx.Infrastructure.Providers.Models;
@@ -29,6 +30,7 @@ public sealed class PreparationService
     private readonly PlaybackStore store;
     private readonly PlaybackTickets tickets;
     private readonly WaveService wave;
+    private readonly IMusicCatalog catalog;
     private readonly TimeProvider clock;
 
     public PreparationService(
@@ -40,7 +42,8 @@ public sealed class PreparationService
         PlaybackStore store,
         PlaybackTickets tickets,
         WaveService wave,
-        TimeProvider clock)
+        TimeProvider clock,
+        IMusicCatalog catalog)
     {
         this.limiter = limiter;
         this.preloadLimiter = preloadLimiter;
@@ -50,6 +53,7 @@ public sealed class PreparationService
         this.store = store;
         this.tickets = tickets;
         this.wave = wave;
+        this.catalog = catalog;
         this.clock = clock;
     }
 
@@ -107,26 +111,56 @@ public sealed class PreparationService
         var session = await store.GetSessionAsync(owner, cancellationToken);
         var yandex = connections.Find(owner);
         Entry selected;
-        PreparedAudio prepared;
         PreloadedEntry? preload = null;
         PlaybackSession? next = null;
         if (request.Preload)
         {
             selected = await wave.SelectPreloadAsync(owner, session, request, cancellationToken);
-            prepared = await PrepareTrackAsync(selected.Track.TrackId, yandex, cancellationToken);
-            preload = new PreloadedEntry(selected.EntryId, request.LikedTrackIds);
+            preload = new PreloadedEntry(selected.EntryId, selected.Track.TrackId, selected.SourceId, request.LikedTrackIds);
         }
         else
         {
-            var plan = await wave.PlanAsync(owner, session, request, cancellationToken);
-            (next, prepared) = await PrepareSelectionAsync(plan, request.Target, yandex, cancellationToken);
+            next = await wave.PlanAsync(owner, session, request, cancellationToken);
             selected = next.Queue.Current!;
         }
 
-        var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
-        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+        var automatic = selected is { Origin: "wave", Explicit: false, Pinned: false }
+            && request.Target.Type is "wave" or "entry";
+        var observedAt = clock.GetUtcNow();
+        (Track Track, PreparedAudio Audio) playback;
+        try
+        {
+            playback = automatic
+                ? await PrepareWaveAsync(selected.Track, request.PreferredProvider, yandex, cancellationToken)
+                : (selected.Track, await PrepareTrackAsync(selected.Track.TrackId, yandex, cancellationToken));
+        }
+        catch (Exception exception) when (request.Target is { Type: "wave", TrackId: null }
+            && IsUnavailable(exception))
+        {
+            // Когда исчерпаны публикации первой рекомендации, оставляем прежний запасной старт с другой песни.
+            cancellationToken.ThrowIfCancellationRequested();
+            var queue = next!.Queue;
+            var alternative = queue.Upcoming.FirstOrDefault(item => item.Origin == "wave");
+            if (alternative is null)
+                throw;
 
-        return PreparationFactory.Create(ticket, selected) with { Next = next, Preload = preload };
+            var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
+            next = next.Omit(selected.Track) with { Queue = queue with { Current = alternative, Upcoming = rest } };
+            selected = alternative;
+            playback = await PrepareWaveAsync(selected.Track, request.PreferredProvider, yandex, cancellationToken);
+        }
+
+        var replacement = playback.Track.TrackId == selected.Track.TrackId ? null : playback.Track;
+        if (automatic)
+            selected = selected with { Track = playback.Track, SourceId = playback.Track.DefaultSourceId };
+
+        var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
+        var prepared = playback.Audio;
+        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+        var reservation = PreparationFactory.Create(ticket, selected);
+        catalog.ObservePlayback(reservation.Preparation.Track, observedAt);
+
+        return reservation with { Next = next, Preload = preload, Replacement = replacement };
     }
 
     private async Task<T> RunAsync<T>(
@@ -178,31 +212,62 @@ public sealed class PreparationService
         return await store.ActivateAsync(owner, request.PreparationId, revision, next, cancellationToken);
     }
 
-    private async Task<(PlaybackSession Plan, PreparedAudio Prepared)> PrepareSelectionAsync(
-        PlaybackSession session, Target target, YandexSession? yandex, CancellationToken cancellationToken)
+    private async Task<(Track Track, PreparedAudio Audio)> PrepareWaveAsync(
+        Track original, string? preferredProvider, YandexSession? yandex, CancellationToken cancellationToken)
     {
-        var queue = session.Queue;
-        var id = queue.Current!.Track.TrackId;
-        try
+        var snapshot = await catalog.SnapshotAsync(cancellationToken);
+        var members = snapshot.Members(original.TrackId);
+        var publications = members.Count > 1 ? await catalog.PublicationsAsync(members, cancellationToken) : [];
+        var known = publications.FirstOrDefault(track => track.TrackId == original.TrackId);
+        if (known is not null && MusicCatalog.Changed(known, original))
+            snapshot = snapshot.WithSuspended([original.TrackId]);
+
+        var options = publications.Append(original)
+            .DistinctBy(track => track.TrackId)
+            .Where(track => !snapshot.Hidden(track.TrackId) && track.Sources[0].Available
+                && (yandex is not null || !TrackFactory.IsYandex(track.TrackId))
+                && snapshot.Same(original.TrackId, track.TrackId) == true)
+            .OrderByDescending(track => track.Sources[0].Provider == preferredProvider)
+            .ThenByDescending(track => track.Sources[0] is { Official: true, Kind: "audio" })
+            .ThenByDescending(track => track.TrackId == original.TrackId)
+            .ToArray();
+        for (var index = 0; index < options.Length; index++)
         {
-            return (session, await PrepareTrackAsync(id, yandex, cancellationToken));
-        }
-        catch (Exception exception) when (target is { Type: "wave", TrackId: null }
-            && exception is MediaException or YandexMusicException or YouTubeException
-                { Code: YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream })
-        {
-            // Один запасной вариант для автоматического старта. Явный выбор слушателя не подменяем.
             cancellationToken.ThrowIfCancellationRequested();
-            var alternative = queue.Upcoming.FirstOrDefault(item => item.Origin == "wave");
-            if (alternative is null)
-                throw;
+            var option = options[index];
+            try
+            {
+                var requestedAt = clock.GetUtcNow();
+                var audio = await PrepareTrackAsync(option.TrackId, yandex, cancellationToken);
+                if (audio.Audio.Availability is "private" or "unlisted")
+                    continue;
 
-            var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
-            var plan = session.Omit(queue.Current.Track) with { Queue = queue with { Current = alternative, Upcoming = rest } };
+                if (option.TrackId != original.TrackId)
+                {
+                    var resolved = TrackFactory.Create(option.TrackId, audio.Audio);
+                    if (MusicCatalog.Changed(option, resolved))
+                    {
+                        // Фоновая запись могла ещё не приостановить связь. Не подменяем трек другой версией.
+                        catalog.ObservePlayback(resolved, requestedAt);
+                        continue;
+                    }
+                }
 
-            return (plan, await PrepareTrackAsync(alternative.Track.TrackId, yandex, cancellationToken));
+                return (option, audio);
+            }
+            catch (Exception exception) when (index + 1 < options.Length && IsUnavailable(exception))
+            {
+                // Пробуем следующую подтверждённую публикацию в пределах общего срока подготовки.
+            }
         }
+
+        throw new ApiException(ApiErrors.TrackUnavailable);
     }
+
+    private static bool IsUnavailable(Exception exception) =>
+        exception is MediaException or YandexMusicException or YouTubeException
+            { Code: YouTubeErrorCode.AudioUnavailable or YouTubeErrorCode.InvalidAudioStream or YouTubeErrorCode.ProviderUnavailable }
+        || exception is ApiException failure && failure.Error == ApiErrors.TrackUnavailable;
 
     private async Task<PreparedAudio> PrepareTrackAsync(
         string trackId, YandexSession? yandex, CancellationToken cancellationToken)

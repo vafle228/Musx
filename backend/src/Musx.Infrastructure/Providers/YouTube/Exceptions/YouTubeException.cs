@@ -9,4 +9,5 @@ public sealed class YouTubeException : Exception
     }
 
     public YouTubeErrorCode Code { get; }
+    public bool Closed { get; init; }
 }

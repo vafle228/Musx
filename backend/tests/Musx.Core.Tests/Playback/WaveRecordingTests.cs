@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Musx.Core.Catalog;
 using Musx.Core.Entities;
 using Musx.Core.Playback;
 using NUnit.Framework;
@@ -12,6 +13,105 @@ public sealed class WaveRecordingTests
     private static readonly WaveCandidate Search = Publication("yt", "Sun");
     private static readonly WaveCandidate Other = Publication("ym:42", "Sun");
     private static readonly WaveCandidate Audio = Publication("yt", "Different title");
+
+    [TestCase("Sun (Remastered)")]
+    [TestCase("Sun (Ремастер 2022)")]
+    public void SameRecording_RequiresConfirmation_WhenRemasterLabelsMatch(string title)
+    {
+        var first = Publication("a", title);
+        var second = Publication("b", title);
+        var confirmed = CatalogSnapshot.Create([("a", "b", true)]);
+
+        first.SameRecording(second, CatalogSnapshot.Empty).Should().BeFalse();
+        first.SameRecording(second, confirmed).Should().BeTrue();
+        first.SameRecording(Search, confirmed).Should().BeFalse();
+    }
+
+    [Test]
+    public void Pick_ProtectsBothLikedPublications_WhenVideoHasAnIntro()
+    {
+        var clip = Publication("clip", "Sun (Music Video)", 208_000);
+        var snapshot = CatalogSnapshot.Create([(clip.TrackId, Other.TrackId, true)]);
+        var heard = Play(clip.TrackId, 208_000, clip.Artist, duration: 208_000);
+        var profile = new WaveProfile([heard], [], [clip.TrackId, Other.TrackId], [], Now, catalog: snapshot);
+
+        var picked = profile.Pick([new(1, [clip, Other])], [], [], 2);
+
+        picked.Should().BeEmpty();
+        profile.Category(Other).Should().Be(WaveCategories.Favorite);
+        profile.Preference(Other.TrackId).Should().Be(5);
+        profile.Protected(Other).Should().BeTrue();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Pick_KeepsBothSongs_WhenCatalogSeparatesMatchingMetadata(bool suspended)
+    {
+        var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, suspended)],
+            suspended: suspended ? [Other.TrackId] : []);
+        var profile = new WaveProfile([], [], [Search.TrackId], [], Now, [Search, Other], catalog: snapshot);
+
+        var picked = profile.Pick([new(1, [Search, Other])], [], [], 2);
+
+        picked.Should().BeEquivalentTo(Search.TrackId, Other.TrackId);
+        profile.Category(Other).Should().Be(WaveCategories.New);
+        profile.Unused([Other], [Search]).Should().Equal(Other);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Allows_DoesNotPropagateFeedbackAcrossAThirdPublication_WhenCatalogSeparatesVersions(bool bridgeFirst)
+    {
+        var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);
+        var feedback = new WaveFeedback { TrackId = Search.TrackId, Artist = Search.Artist };
+        var middle = Publication("third", "Sun");
+        WaveCandidate[] known = bridgeFirst ? [middle, Search, Other] : [Search, middle, Other];
+
+        var profile = new WaveProfile([], [feedback], [], [], Now, known, catalog: snapshot);
+
+        profile.Allows(Search).Should().BeFalse();
+        profile.Allows(Other).Should().BeTrue();
+    }
+
+    [Test]
+    public void Pick_KeepsAvailableCopy_WhenOtherPublicationIsHidden()
+    {
+        var snapshot = CatalogSnapshot.Create([(Audio.TrackId, Other.TrackId, true)], hidden: [Audio.TrackId]);
+        var profile = new WaveProfile([], [], [], [], Now, catalog: snapshot);
+
+        var picked = profile.Pick([new(1, [Audio, Other])], [], [], 2);
+
+        picked.Should().Equal(Other.TrackId);
+    }
+
+    [Test]
+    public void Pick_DoesNotMergeSeparatedVersions_WhenOnlyTheThirdPublicationWasInTheLibrary()
+    {
+        var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);
+        var middle = Publication("third", "Sun");
+        var profile = new WaveProfile([], [], [], [], Now, [middle], catalog: snapshot);
+
+        var picked = profile.Pick([new(1, [Search, Other])], [], [], 2);
+
+        picked.Should().BeEquivalentTo(Search.TrackId, Other.TrackId);
+    }
+
+    [Test]
+    public void Allows_AppliesCorrectedMembership_WhenAListenerLikedOriginalAndDeclinedRemix()
+    {
+        var feedback = new WaveFeedback { TrackId = Other.TrackId, Artist = Other.Artist };
+        var grouped = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, true)]);
+        var split = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);
+
+        var before = new WaveProfile([], [feedback], [Search.TrackId], [], Now, [Search, Other], catalog: grouped);
+        var after = new WaveProfile([], [feedback], [Search.TrackId], [], Now, [Search, Other], catalog: split);
+
+        before.Allows(Search).Should().BeFalse();
+        after.Allows(Search).Should().BeTrue();
+        after.Allows(Other).Should().BeFalse();
+        after.Category(Search).Should().Be(WaveCategories.Favorite);
+        after.Category(Other).Should().Be(WaveCategories.New);
+    }
 
     [TestCase(true)]
     [TestCase(false)]

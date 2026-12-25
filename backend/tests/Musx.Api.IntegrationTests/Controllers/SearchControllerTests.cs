@@ -50,7 +50,7 @@ public sealed class SearchControllerTests : PlaybackFixture
         mix.Title.Should().Be("Long mix");
         mix.Artist.Should().Be("DJ");
         mix.DefaultSourceId.Should().Be("yt_uhC9fC6YXfk");
-        mix.Sources.Should().ContainSingle().Which.Should().Be(new Source(mix.DefaultSourceId, 9_660_000));
+        mix.Sources.Should().ContainSingle().Which.Should().Be(new Source(mix.DefaultSourceId, 9_660_000, Channel: "DJ"));
         Search.Query.Should().Be("Музыка");
         Search.Limit.Should().Be(20);
         Resolver.RequestCount.Should().Be(0);
@@ -121,6 +121,7 @@ public sealed class SearchControllerTests : PlaybackFixture
         track.Sources.Single().DurationMs.Should().Be(5_400_000);
         Resolver.VideoId.Should().Be(VideoId);
         Search.Query.Should().BeNull();
+        Catalog.Observed.Should().BeEmpty();
         Cdn.RequestCount.Should().Be(0);
         var json = await response.Content.ReadAsStringAsync();
         json.Should().NotContain("googlevideo").And.NotContain("ticket");

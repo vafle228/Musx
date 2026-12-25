@@ -11,6 +11,12 @@ public static class YouTubeAudioParser
     private const string CdnSuffix = ".googlevideo.com";
     private const string DefaultUserAgent = "Mozilla/5.0";
 
+    public static bool IsClosed(string line) =>
+        line.StartsWith("ERROR: [youtube] ", StringComparison.Ordinal)
+        && (line.Contains(": Private video", StringComparison.OrdinalIgnoreCase)
+            || line.Contains(": This video has been removed by the uploader", StringComparison.OrdinalIgnoreCase)
+            || line.Contains(": This video has been deleted", StringComparison.OrdinalIgnoreCase));
+
     // При сетевом сбое и недоступном видео yt-dlp возвращает одинаковый код выхода.
     // Только явный отказ для конкретной записи позволяет сообщить, что недоступен сам трек.
     public static bool IsAudioUnavailable(string line) =>
@@ -43,7 +49,9 @@ public static class YouTubeAudioParser
             url,
             metadata.FileSize,
             userAgent,
-            expiresAt);
+            expiresAt,
+            Availability: metadata.Availability,
+            Channel: metadata.Uploader);
     }
 
     private static YtDlpMetadata ReadMetadata(string json)

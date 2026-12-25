@@ -6,7 +6,9 @@ public sealed record Source(
     string Provider = Source.YouTubeProvider,
     string Kind = "audio",
     int IntroMs = 0,
-    bool Available = true)
+    bool Available = true,
+    string? Channel = null,
+    bool Official = false)
 {
     private const string YouTubeProvider = "youtube";
     private const string YandexProvider = "yandex";

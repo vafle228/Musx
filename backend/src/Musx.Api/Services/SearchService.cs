@@ -5,6 +5,10 @@ using Musx.Api.Mappers;
 using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
+using Musx.Core.Catalog;
+using Musx.Core.Playback;
+using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using Musx.Infrastructure.Providers.YouTube.Models;
@@ -21,52 +25,131 @@ public sealed class SearchService
     private readonly IYouTubeResolver resolver;
     private readonly WaveCatalog catalog;
     private readonly YandexConnections connections;
+    private readonly IMusicCatalog musicCatalog;
+    private readonly TimeProvider clock;
 
     public SearchService(
         [FromKeyedServices(LimiterKey)] ConcurrencyLimiter limiter,
         IYouTubeSearch search,
         IYouTubeResolver resolver,
         WaveCatalog catalog,
-        YandexConnections connections)
+        YandexConnections connections,
+        IMusicCatalog musicCatalog,
+        TimeProvider clock)
     {
         this.limiter = limiter;
         this.search = search;
         this.resolver = resolver;
         this.catalog = catalog;
         this.connections = connections;
+        this.musicCatalog = musicCatalog;
+        this.clock = clock;
     }
 
     public async Task<SearchPage> SearchAsync(
         PlaybackOwner owner, SearchRequest request, CancellationToken cancellationToken)
     {
         var query = request.Query.Trim();
-        if (query.Contains('\0') || request.Provider is not (null or "youtube" or "yandex"))
+        if (query.Contains('\0') || request.Provider is not (null or "youtube" or "yandex")
+            || request.PreferredProvider is not (null or "youtube" or "yandex"))
             throw new ApiException(ApiErrors.InvalidRequest);
 
         var id = TrackLink.GetTrackId(query);
-        if (id is not null && request.Provider is not null && TrackFactory.IsYandex(id) != (request.Provider == "yandex"))
+        if (id is null)
+            return await RunAsync(ct => SearchTextAsync(owner, request, query, ct, cancellationToken), cancellationToken);
+
+        if (request.Provider is not null && TrackFactory.IsYandex(id) != (request.Provider == "yandex"))
             throw new ApiException(ApiErrors.InvalidSource);
 
-        var tracks = id is null
-            ? await RunAsync(ct => catalog.SearchAsync(owner, query, request.Limit, request.Provider, null, ct), cancellationToken)
-            : [await RunAsync(ct => ResolveAsync(owner, id, ct), cancellationToken)];
+        // Доступ по ссылке не подтверждает публичность и не меняет выбор публикации.
+        var track = await RunAsync(ct => ResolveAsync(owner, id, ct), cancellationToken);
+        if (TrackFactory.IsYandex(id))
+            catalog.Remember(owner, [track]);
 
-        if (id is null || TrackFactory.IsYandex(id))
-            catalog.Remember(owner, tracks);
+        return new SearchPage([track], connections.Find(owner) is not null);
+    }
+
+    private async Task<SearchPage> SearchTextAsync(PlaybackOwner owner, SearchRequest request, string query,
+        CancellationToken timeout, CancellationToken cancellationToken)
+    {
+        var catalogTask = musicCatalog.SearchAsync(query, request.Limit, request.Provider, timeout);
+        var disconnected = request.Provider == "yandex" && connections.Find(owner) is null;
+        var sourcesTask = disconnected
+            ? Task.FromResult<(Track[] Tracks, bool Partial)>(([], false))
+            : catalog.SearchAsync(owner, query, request.Limit, request.Provider, null, timeout);
+
+        Track[] tracks;
+        bool partial;
+        try
+        {
+            await Task.WhenAll(catalogTask, sourcesTask);
+            (tracks, partial) = await sourcesTask;
+        }
+        catch (Exception exception) when (exception is YouTubeException or YandexMusicException { Unauthorized: false }
+            or OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!catalogTask.IsCompletedSuccessfully || await catalogTask is null)
+                throw;
+
+            tracks = [];
+            partial = true;
+        }
+
+        var hits = await catalogTask;
+        if (disconnected && hits is not { Length: > 0 })
+            throw new ApiException(ApiErrors.YandexNotConnected);
+
+        // Даже если запрос к площадке исчерпал таймаут, найденные в каталоге варианты остаются доступны.
+        var snapshot = hits is null ? CatalogSnapshot.Empty : await musicCatalog.SnapshotAsync(cancellationToken);
+        var matches = tracks.Concat((hits ?? []).Select(hit => hit.Track)).ToArray();
+        var members = matches.Select(track => track.TrackId).Where(id => snapshot.Group(id) is not null)
+            .SelectMany(snapshot.Members).Distinct().ToArray();
+        var related = members.Length == 0 ? [] : await musicCatalog.PublicationsAsync(members, cancellationToken);
+        var known = related.ToDictionary(track => track.TrackId);
+        var changed = tracks.Where(track => known.TryGetValue(track.TrackId, out var previous)
+            && MusicCatalog.Changed(previous, track));
+        snapshot = snapshot.WithSuspended(changed.Select(track => track.TrackId));
 
         var connected = connections.Find(owner) is not null;
-        return connected && request.Provider is null && id is null
-            ? SearchPageFactory.Group(tracks, request.Limit)
-            : new SearchPage(tracks, connected);
+        var page = SearchPageFactory.Group(request, tracks, hits ?? [], related, snapshot, connected, partial);
+        catalog.Remember(owner, page.Items.Concat(page.Variants?.Values.SelectMany(items => items) ?? [])
+            .Where(track => track.Sources[0].Available));
+
+        return page;
+    }
+
+    public Task<Track[]> GetAlternativesAsync(PlaybackOwner owner, string trackId, CancellationToken cancellationToken)
+    {
+        if (!TrackFactory.IsValidId(trackId))
+            throw new ApiException(ApiErrors.InvalidRequest);
+
+        return RunAsync(ct => LoadAlternativesAsync(owner, trackId, ct), cancellationToken);
+    }
+
+    private async Task<Track[]> LoadAlternativesAsync(PlaybackOwner owner, string trackId, CancellationToken cancellationToken)
+    {
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
+        if (snapshot.Group(trackId) is null || snapshot.Hidden(trackId))
+            return [];
+
+        var connected = connections.Find(owner) is not null;
+        var ids = snapshot.Members(trackId).Where(id => id != trackId && !snapshot.Hidden(id)
+            && (connected || !TrackFactory.IsYandex(id)));
+        var alternatives = await musicCatalog.PublicationsAsync(ids, cancellationToken);
+        var available = alternatives.Where(track => track.Sources[0].Available).ToArray();
+        catalog.Remember(owner, available);
+
+        return available;
     }
 
     internal async Task<Track> LookupAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken) =>
         catalog.Find(owner, id) ?? await RunAsync(ct => ResolveAsync(owner, id, ct), cancellationToken);
 
     // Даже если в поле знакомства вставили ссылку, для него запрашиваем только метаданные поиска.
-    internal Task<Track[]> SearchMetadataAsync(
+    internal async Task<Track[]> SearchMetadataAsync(
         PlaybackOwner owner, string query, int limit, CancellationToken cancellationToken) =>
-        RunAsync(ct => catalog.SearchAsync(owner, query, limit, null, null, ct), cancellationToken);
+        (await RunAsync(ct => catalog.SearchAsync(owner, query, limit, null, null, ct), cancellationToken)).Tracks;
 
     private async Task<Track> ResolveAsync(PlaybackOwner owner, string id, CancellationToken cancellationToken)
     {
@@ -79,8 +162,18 @@ public sealed class SearchService
         return TrackFactory.Create(track);
     }
 
-    public Task<YouTubeAlbum> GetAlbumAsync(string id, CancellationToken cancellationToken) =>
-        RunAsync(ct => search.GetAlbumAsync(id, ct), cancellationToken, album: true);
+    public async Task<YouTubeAlbum> GetAlbumAsync(string id, CancellationToken cancellationToken)
+    {
+        var observedAt = clock.GetUtcNow();
+        var album = await RunAsync(ct => search.GetAlbumAsync(id, ct), cancellationToken, album: true);
+        if (album.Public)
+        {
+            var tracks = album.Tracks.Where(item => item.Public && item.Kind is TrackKinds.Music or TrackKinds.Mix);
+            musicCatalog.ObservePublic(tracks.Select(TrackFactory.Create), observedAt);
+        }
+
+        return album;
+    }
 
     private async Task<T> RunAsync<T>(
         Func<CancellationToken, Task<T>> load, CancellationToken cancellationToken, bool album = false)

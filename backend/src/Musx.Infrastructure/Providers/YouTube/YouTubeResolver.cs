@@ -8,7 +8,7 @@ public sealed class YouTubeResolver : IYouTubeResolver
 {
     private const string WatchUrl = "https://www.youtube.com/watch?v=";
     private const string AudioFormat = "bestaudio[ext=m4a][protocol=https][filesize>0]";
-    private const string MetadataTemplate = "%(.{id,title,artist,uploader,duration,filesize,url,http_headers})j";
+    private const string MetadataTemplate = "%(.{id,title,artist,uploader,availability,duration,filesize,url,http_headers})j";
 
     private static readonly string[] Arguments =
     [
@@ -21,11 +21,14 @@ public sealed class YouTubeResolver : IYouTubeResolver
 
     private readonly string executable;
     private readonly TimeProvider clock;
+    private readonly Func<string, DateTimeOffset, Task>? close;
 
-    public YouTubeResolver(string executable, TimeProvider clock)
+    public YouTubeResolver(string executable, TimeProvider clock,
+        Func<string, DateTimeOffset, Task>? close = null)
     {
         this.executable = executable;
         this.clock = clock;
+        this.close = close;
     }
 
     public static bool IsValidId(string? videoId) =>
@@ -36,8 +39,22 @@ public sealed class YouTubeResolver : IYouTubeResolver
         if (!IsValidId(videoId))
             throw new YouTubeException(YouTubeErrorCode.InvalidVideoId);
 
-        var json = await YtDlp.ReadAsync(executable, Arguments, WatchUrl + videoId, cancellationToken);
+        var observedAt = clock.GetUtcNow();
+        AudioStream audio;
+        try
+        {
+            var json = await YtDlp.ReadAsync(executable, Arguments, WatchUrl + videoId, cancellationToken);
+            audio = YouTubeAudioParser.Parse(videoId, json, clock.GetUtcNow());
+        }
+        catch (YouTubeException exception) when (exception.Closed && close != null)
+        {
+            await close(videoId, observedAt);
+            throw;
+        }
 
-        return YouTubeAudioParser.Parse(videoId, json, clock.GetUtcNow());
+        if (audio.Availability is "private" or "unlisted" && close != null)
+            await close(videoId, observedAt);
+
+        return audio;
     }
 }

@@ -8,7 +8,7 @@ namespace Musx.Infrastructure.Providers.YouTube;
 
 public sealed class YouTubeSearch : IYouTubeSearch
 {
-    private const string MetadataTemplate = "%(.{id,title,channel,duration,description,live_status})j";
+    private const string MetadataTemplate = "%(.{id,title,channel,duration,description,live_status,availability})j";
     private const int AlbumOutputLimit = 256 * 1024;
     private static readonly Regex AlbumId = new(
         @"\A(?:PL|OLAK5uy_)[a-zA-Z0-9_-]{16,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);

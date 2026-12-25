@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
+using Musx.Core.Catalog;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using NUnit.Framework;
@@ -19,6 +20,50 @@ public sealed class WaveAccountTests : AccountFixture
 {
     // Не входит в стартовую пятёрку. Без учёта истории первой эта песня не станет.
     private const string FavoriteId = "0QfZTKO-cpw";
+
+    [Test]
+    public async Task Report_UsesConfirmedLongerVideoOnlyForTheOwningAccount_WhenLikeArrivesAfterPreparation()
+    {
+        const string ClipId = "videoClip01";
+        const string AudioId = "ym:42";
+        var account = await RegisterAsync();
+        Search.Results = [new(ClipId, "Signal Bend Live Video", "Band", TimeSpan.FromSeconds(286), TrackKinds.Music)];
+        Resolver.Durations[ClipId] = TimeSpan.FromSeconds(286);
+        Catalog.Snapshot = CatalogSnapshot.Create([(ClipId, AudioId, true)]);
+        var queue = await StartAsync(Client, new Target("wave", MoodId: "focus"));
+        await using var host = CreateApplication();
+        using var scope = host.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        database.CollectionTracks.Add(new Musx.Core.Entities.CollectionTrack
+        {
+            UserId = account.Profile.UserId, TrackId = AudioId, Artist = "Band", Title = "Signal Bend",
+            DurationMs = 258_000, Kind = TrackKinds.Music
+        });
+        await database.SaveChangesAsync();
+
+        var first = await SendReportAsync(queue);
+        await RegisterAsync();
+        var another = await StartAsync(Client, new Target("wave", MoodId: "focus"));
+        var second = await SendReportAsync(another);
+
+        queue.Current!.Track.TrackId.Should().Be(ClipId);
+        queue.Current.Category.Should().Be(WaveCategories.New);
+        another.Current!.Track.TrackId.Should().Be(ClipId);
+        database.Listenings.Single(row => row.PlayId == first).Category.Should().Be(WaveCategories.Favorite);
+        database.Listenings.Single(row => row.PlayId == second).Category.Should().Be(WaveCategories.New);
+    }
+
+    private async Task<Guid> SendReportAsync(PlaybackQueue queue)
+    {
+        var id = Guid.NewGuid();
+        var current = queue.Current!;
+        var sample = new PlaySample(0, current.Track.TrackId, current.SourceId, Clock.Now, 1000, 1000,
+            queue.CurrentPreparationId);
+        using var response = await Client.PutAsJsonAsync($"/history/{id}", sample);
+        response.EnsureSuccessStatusCode();
+
+        return id;
+    }
 
     [Test]
     public async Task ChangeMode_PreservesSharedPositionAndMode_AtAnotherHost()
