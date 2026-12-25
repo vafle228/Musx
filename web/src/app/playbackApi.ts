@@ -6,8 +6,9 @@ export type Target =
   | { type: 'wave'; trackId?: string; moodId?: string }
   | { type: 'list'; listId: string }
   | { type: 'track'; trackId: string }
-  | { type: 'entry'; entryId?: string }
-  | { type: 'current' | 'previous' }
+  | { type: 'entry'; entryId?: string; trackId?: string }
+  | { type: 'previous'; trackId?: string }
+  | { type: 'current' }
 
 type PrepareRequest = {
   target: Target
@@ -45,10 +46,12 @@ export async function searchTracks(query: string, signal: AbortSignal, provider?
   }
 }
 
-export async function findAlternative(trackId: string, signal: AbortSignal, preferredProvider?: Provider) {
+export async function findAlternative(trackId: string, signal: AbortSignal,
+  preferredProvider?: Provider, failedIds: string[] = []) {
   const response = await request('/search/alternatives?trackId=' + encodeURIComponent(trackId), signal)
   const tracks: TrackData[] = await response.json()
-  const available = tracks.filter(track => track.trackId !== trackId && track.sources[0].available !== false)
+  const available = tracks.filter(track => track.trackId !== trackId && !failedIds.includes(track.trackId)
+    && track.sources[0].available !== false)
   const preferred = preferredProvider ? available.filter(track => track.sources[0].provider === preferredProvider) : []
   const options = preferred.length ? preferred : available
   const best = options.find(track => track.sources[0].official && track.sources[0].kind === 'audio') ?? options[0]
@@ -66,7 +69,7 @@ class AudioUnavailable extends Error {}
 
 export function trackUnavailable(error: unknown) {
   return error instanceof AudioUnavailable || (error instanceof ApiError &&
-    ['track_unavailable', 'invalid_source', 'provider_unavailable', 'media_unavailable'].includes(error.code ?? ''))
+    ['unavailable', 'track_unavailable', 'invalid_source', 'provider_unavailable', 'media_unavailable'].includes(error.code ?? ''))
 }
 
 function buffer(audio: HTMLAudioElement, url: string, signal: AbortSignal) {

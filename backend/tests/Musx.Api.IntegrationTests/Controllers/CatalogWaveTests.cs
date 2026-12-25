@@ -113,6 +113,120 @@ public sealed class CatalogWaveTests : PlaybackFixture
         Resolver.VideoId.Should().Be(VideoId);
     }
 
+    [Test]
+    public async Task Activate_ReplacesOnlySelectedEntry_WhenManualQueueContainsDuplicates()
+    {
+        var before = await EnqueueTwiceAsync();
+        var selected = before.Upcoming[1];
+        var target = new Target("entry", CopyId, EntryId: selected.EntryId);
+        var prepared = await PrepareTrackAsync(new PrepareRequest(target, CopySource));
+        var pending = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+
+        using var response = await ActivateAsync(prepared, before.Revision);
+        response.EnsureSuccessStatusCode();
+        var after = (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+
+        pending.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
+        prepared.Track.TrackId.Should().Be(CopyId);
+        prepared.SourceId.Should().Be(CopySource);
+        prepared.SelectionMode.Should().Be("manual");
+        after.Current!.Track.TrackId.Should().Be(CopyId);
+        after.Current.SourceId.Should().Be(CopySource);
+        after.Current.SelectionMode.Should().Be("manual");
+        after.Current.Origin.Should().Be(selected.Origin);
+        after.Current.Explicit.Should().BeTrue();
+        after.Previous.Should().BeEquivalentTo(before.Current);
+        after.Upcoming.Should().ContainSingle().Which.Should().BeEquivalentTo(before.Upcoming[0]);
+    }
+
+    [Test]
+    public async Task Activate_ReturnsCurrentToFront_WhenPreviousPublicationIsReplacedManually()
+    {
+        await PrepareAndActivateAsync();
+        var next = await PrepareTrackAsync(new PrepareRequest(new Target("track", OtherId)));
+        using var play = await ActivateAsync(next, 1);
+        var before = (await play.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+        var prepared = await PrepareTrackAsync(new PrepareRequest(new Target("previous", CopyId), CopySource));
+
+        using var response = await ActivateAsync(prepared, before.Revision);
+        response.EnsureSuccessStatusCode();
+        var after = (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+
+        after.Current!.Track.TrackId.Should().Be(CopyId);
+        after.Current.SourceId.Should().Be(CopySource);
+        after.Current.SelectionMode.Should().Be("manual");
+        after.Previous.Should().BeNull();
+        after.Upcoming.Should().BeEquivalentTo(before.Upcoming.Prepend(before.Current),
+            options => options.WithStrictOrdering());
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task ReplaceEntry_RejectsRevokedMatch_BeforePreparationOrActivation(bool prepared, bool hidden)
+    {
+        var before = await EnqueueTwiceAsync();
+        var target = new Target("entry", CopyId, EntryId: before.Upcoming[0].EntryId);
+        var request = new PrepareRequest(target, CopySource);
+        var ticket = prepared ? await PrepareTrackAsync(request) : null;
+        var requests = Resolver.RequestCount;
+        Catalog.Snapshot = hidden
+            ? CatalogSnapshot.Create([(VideoId, CopyId, true)], hidden: [CopyId])
+            : CatalogSnapshot.Create([(VideoId, CopyId, false)]);
+
+        using var response = ticket is null
+            ? await Client.PostAsJsonAsync("/preparations", request)
+            : await ActivateAsync(ticket, before.Revision);
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "queue_changed");
+        Resolver.RequestCount.Should().Be(requests);
+        var after = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
+    }
+
+    [Test]
+    public async Task Prepare_KeepsOriginalQueue_WhenExplicitlyRequestedCopyFails()
+    {
+        var before = await EnqueueTwiceAsync();
+        var target = new Target("entry", CopyId, EntryId: before.Upcoming[0].EntryId);
+        var requests = Resolver.RequestCount;
+        Resolver.Failure = new YouTubeException(YouTubeErrorCode.AudioUnavailable);
+
+        using var response = await Client.PostAsJsonAsync("/preparations", new PrepareRequest(target, CopySource));
+
+        await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "unavailable");
+        Resolver.RequestCount.Should().Be(requests + 1);
+        Resolver.VideoId.Should().Be(CopyId);
+        var after = await Client.GetFromJsonAsync<PlaybackQueue>("/queue");
+        after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
+    }
+
+    [Test]
+    public async Task Prepare_RejectsMismatchedSource_WhenReplacingAnEntry()
+    {
+        var target = new Target("entry", CopyId, EntryId: "entry");
+        var request = new PrepareRequest(target, "yt_" + VideoId);
+
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+
+        await AssertProblemAsync(response, HttpStatusCode.UnprocessableEntity, "invalid_source");
+        Resolver.RequestCount.Should().Be(0);
+    }
+
+    [TestCase(true, null)]
+    [TestCase(false, 1)]
+    public async Task Prepare_RejectsManualReplacement_WhenPreloadingOrAdvancing(bool preload, int? count)
+    {
+        var target = new Target("entry", CopyId, EntryId: "entry");
+        var request = new PrepareRequest(target, CopySource, Preload: preload, AdvanceCount: count);
+
+        using var response = await Client.PostAsJsonAsync("/preparations", request);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "invalid");
+        Resolver.RequestCount.Should().Be(0);
+    }
+
     [TestCase("suspended")]
     [TestCase("hidden")]
     [TestCase("manual")]
@@ -158,6 +272,20 @@ public sealed class CatalogWaveTests : PlaybackFixture
 
     private static Track Copy(bool official) =>
         new(CopyId, "Audio", "Artist", CopySource, [new Source(CopySource, 180_000, Official: official)], TrackKinds.Music);
+
+    private async Task<PlaybackQueue> EnqueueTwiceAsync()
+    {
+        var first = await PrepareTrackAsync(new PrepareRequest(new Target("track", OtherId)));
+        using var play = await ActivateAsync(first, 0);
+        play.EnsureSuccessStatusCode();
+        var enqueue = new EnqueueRequest(VideoId, "last");
+        using var one = await Client.PostAsJsonAsync("/queue/entries?revision=1", enqueue);
+        one.EnsureSuccessStatusCode();
+        using var two = await Client.PostAsJsonAsync("/queue/entries?revision=2", enqueue);
+        two.EnsureSuccessStatusCode();
+
+        return (await two.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+    }
 
     private async Task<Preparation> PrepareTrackAsync(PrepareRequest request)
     {

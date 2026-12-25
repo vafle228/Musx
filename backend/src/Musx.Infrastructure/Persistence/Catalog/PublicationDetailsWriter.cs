@@ -42,6 +42,12 @@ internal static class PublicationDetailsWriter
                     provider text, native text, name text, position int)
                 JOIN catalog.visible p ON p.track_id = x.track AND p.observed_at = x.observed
                 JOIN catalog.recordings r ON r.origin = x.track
+            ), removed AS (
+                -- Отсутствие списка исполнителей в неполной карточке не отменяет известные роли.
+                DELETE FROM catalog.credits old
+                USING (SELECT recording, max(position) AS last_position FROM incoming GROUP BY recording) lineup
+                WHERE old.recording_id = lineup.recording AND old.role = 'main'
+                    AND old.position > lineup.last_position
             ), identities AS MATERIALIZED (
                 SELECT DISTINCT ON (i.native) i.native, i.name, gen_random_uuid() AS id
                 FROM incoming i LEFT JOIN catalog.artist_ids known

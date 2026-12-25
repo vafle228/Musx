@@ -36,7 +36,7 @@ function usePlaybackAlternative(command: ReturnType<typeof usePlayer>['request']
     // Связь могла измениться после поиска. Предлагаем только подтверждённую сейчас замену.
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
-    void findAlternative(trackId, signal, preferredProvider).then(song => {
+    void findAlternative(trackId, signal, preferredProvider, command.failure?.failedIds).then(song => {
       if (song && !signal.aborted) setOption({ command, song })
     }).catch(() => {}) // При сбое каталога остаётся повтор исходной публикации.
     return () => controller.abort()

@@ -38,6 +38,20 @@ public sealed class CatalogSearchTests : PlaybackFixture
     }
 
     [Test]
+    public async Task Search_KeepsTheKnownArtist_WhenLiveSearchOnlyReportsTheChannel()
+    {
+        Catalog.Hits = [new(Audio, true)];
+        Search.Results = [new(AudioId, "New title", "Mira - Topic", TimeSpan.FromSeconds(258), "music")];
+
+        var page = await SearchAsync(new { query = "Mira" });
+
+        var track = page.Items.Should().ContainSingle().Which;
+        track.Title.Should().Be("New title");
+        track.Artist.Should().Be("Mira");
+        track.Sources.Single().Channel.Should().Be("Mira - Topic");
+    }
+
+    [Test]
     public async Task Search_KeepsNewMetadataOnce_WhenLiveAndCatalogResultsOverlap()
     {
         Catalog.Hits = [new(Video, true)];
@@ -93,6 +107,18 @@ public sealed class CatalogSearchTests : PlaybackFixture
         page.Items[1].Sources.Single().Available.Should().BeFalse();
         page.YandexConnected.Should().BeFalse();
         page.Partial.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task Search_HidesClosedTracks_WhenTextLookupTimesOutButRulesAreAvailable()
+    {
+        Catalog.Hits = null;
+        Catalog.Snapshot = CatalogSnapshot.Create([], hidden: [VideoId]);
+        Search.Results = [new(VideoId, "Signal Bend", "Mira", TimeSpan.FromSeconds(286), "music")];
+
+        var page = await SearchAsync(new { query = "Signal Bend" });
+
+        page.Items.Should().BeEmpty();
     }
 
     [Test]

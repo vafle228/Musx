@@ -651,8 +651,10 @@ public sealed class WaveService
                 target.ListId is "youtube" or "likes" || Guid.TryParse(target.ListId, out _)
                     || target.ListId is { } key && (CollectionFactory.IsYandexAlbum(key)
                         || key.StartsWith("yt_", StringComparison.Ordinal) && YouTubeSearch.IsAlbumId(key[3..])),
-            { Type: "entry", EntryId: { Length: > 0 }, TrackId: null, MoodId: null, ListId: null } => true,
-            { Type: "current" or "previous", TrackId: null, MoodId: null, EntryId: null, ListId: null } => true,
+            { Type: "entry", EntryId: { Length: > 0 }, MoodId: null, ListId: null } =>
+                target.TrackId is null || !request.Preload && request.AdvanceCount is null,
+            { Type: "previous", MoodId: null, EntryId: null, ListId: null } => true,
+            { Type: "current", TrackId: null, MoodId: null, EntryId: null, ListId: null } => true,
             _ => false
         };
         if (!valid || request.SourceId is not null && target.TrackId is null)

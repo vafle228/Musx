@@ -45,10 +45,10 @@ public sealed class MusicCatalog : BackgroundService, IMusicCatalog
     }
 
     public async Task<CatalogHit[]?> SearchAsync(
-        string query, int limit, string? provider, CancellationToken cancellationToken)
+        string query, int limit, string? provider, bool yandexConnected, CancellationToken cancellationToken)
     {
         var cards = await ReadAsync(
-            (store, token) => store.SearchAsync(query, limit, provider, token), cancellationToken);
+            (store, token) => store.SearchAsync(query, limit, provider, token, yandexConnected), cancellationToken);
 
         return cards?.Select(card => new CatalogHit(ToTrack(card), card.Exact)).ToArray();
     }
@@ -84,12 +84,14 @@ public sealed class MusicCatalog : BackgroundService, IMusicCatalog
         pending.Writer.TryWrite(new Observation(card, observedAt, track.Availability == "public"));
     }
 
-    public async Task CloseAsync(string id, DateTimeOffset observedAt)
+    public Task CloseAsync(string id, DateTimeOffset observedAt) => CloseManyAsync([id], observedAt);
+
+    public async Task CloseManyAsync(string[] ids, DateTimeOffset observedAt)
     {
         await using var scope = scopes.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<CatalogStore>();
         // После ответа площадки отмена предзагрузки уже не должна откатить закрытие доступа.
-        await store.CloseAsync(id, observedAt, CancellationToken.None);
+        await store.CloseManyAsync(ids, observedAt, CancellationToken.None);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

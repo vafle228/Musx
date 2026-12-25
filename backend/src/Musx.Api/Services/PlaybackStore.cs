@@ -316,14 +316,17 @@ public sealed class PlaybackStore
         var selected = next.Queue.Current!;
         var resume = selected.EntryId == session.Queue.Current?.EntryId;
         var track = item.Preparation.Track;
+        var automatic = !resume && selected is { Origin: "wave", Explicit: false, Pinned: false };
+
         // Решение могло измениться после выдачи билета, пока клиент наполнял буфер.
         if (item.Replacement is not null && snapshot.Same(selected.Track.TrackId, track.TrackId) != true
-            || !resume && selected is { Origin: "wave", Explicit: false, Pinned: false } && snapshot.Hidden(track.TrackId))
+            || (automatic || item.Replacement is not null) && snapshot.Hidden(track.TrackId))
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
         var entry = selected with
         {
-            Track = track, SourceId = item.Preparation.SourceId, EntryId = resume ? selected.EntryId : item.Id
+            Track = track, SourceId = item.Preparation.SourceId, SelectionMode = item.Preparation.SelectionMode,
+            EntryId = resume ? selected.EntryId : item.Id
         };
         var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
         var upcoming = next.Queue.Upcoming;

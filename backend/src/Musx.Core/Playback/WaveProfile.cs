@@ -172,13 +172,14 @@ public sealed class WaveProfile
     public IEnumerable<WaveCandidate> Unused(IEnumerable<WaveCandidate> candidates, IEnumerable<WaveCandidate> used)
     {
         var entries = used.ToArray();
-        var blocked = new WaveRecordings(entries, Catalog);
         var original = new HashSet<WaveTrack>();
         foreach (var track in entries)
         {
             if (recordings.Find(track) is { } known)
                 original.Add(known);
         }
+
+        var blocked = new WaveRecordings(entries, Catalog, recordings);
 
         return candidates.Where(track => blocked.Find(track) is null
             && (recordings.Find(track) is not { } known || !original.Contains(known)));
@@ -215,7 +216,7 @@ public sealed class WaveProfile
             var category = mix.Next(choices.Select(Category).ToHashSet());
             var next = choices.First(track => Category(track) == category);
             mix.Add(category);
-            ranked.RemoveAll(track => next.SameRecording(track, Catalog));
+            ranked.Remove(next);
             sequence.Add(next);
             result.Add(next.TrackId);
         }
@@ -267,11 +268,12 @@ public sealed class WaveProfile
 
         // Копии одной записи участвуют в жеребьёвке один раз. Экспоненциальные ключи
         // задают случайный порядок без возвращения с вероятностями, пропорциональными весам.
-        var pool = new WaveRecordings(tracksById.Values.Where(track => recordings.Find(track) is null), Catalog);
+        var unused = Unused(tracksById.Values, used).ToArray();
+        var pool = new WaveRecordings(unused, Catalog, recordings);
 
-        return Unused(tracksById.Values, used)
+        return unused
             .OrderByDescending(track => scores[track.TrackId])
-            .DistinctBy(track => recordings.Find(track) ?? pool.Find(track))
+            .DistinctBy(pool.Find)
             .OrderBy(track => -Math.Log(1 - random.NextDouble()) / Weight(track, scores[track.TrackId]))
             .ToList();
     }

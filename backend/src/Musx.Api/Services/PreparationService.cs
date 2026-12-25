@@ -5,6 +5,7 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Services.Interfaces;
+using Musx.Core.Exceptions;
 using Musx.Infrastructure.Providers;
 using Musx.Infrastructure.Providers.Exceptions;
 using Musx.Infrastructure.Providers.Models;
@@ -126,12 +127,13 @@ public sealed class PreparationService
 
         var automatic = selected is { Origin: "wave", Explicit: false, Pinned: false }
             && request.Target.Type is "wave" or "entry";
+        var manualReplacement = request.Target is { Type: "entry" or "previous", TrackId: not null };
         var observedAt = clock.GetUtcNow();
         (Track Track, PreparedAudio Audio) playback;
         try
         {
-            playback = automatic
-                ? await PrepareWaveAsync(selected.Track, request.PreferredProvider, yandex, cancellationToken)
+            playback = automatic || manualReplacement
+                ? await PreparePublicationAsync(selected.Track, request, yandex, cancellationToken)
                 : (selected.Track, await PrepareTrackAsync(selected.Track.TrackId, yandex, cancellationToken));
         }
         catch (Exception exception) when (request.Target is { Type: "wave", TrackId: null }
@@ -147,12 +149,19 @@ public sealed class PreparationService
             var rest = queue.Upcoming.Where(item => item != alternative).ToArray();
             next = next.Omit(selected.Track) with { Queue = queue with { Current = alternative, Upcoming = rest } };
             selected = alternative;
-            playback = await PrepareWaveAsync(selected.Track, request.PreferredProvider, yandex, cancellationToken);
+            playback = await PreparePublicationAsync(selected.Track, request, yandex, cancellationToken);
         }
 
         var replacement = playback.Track.TrackId == selected.Track.TrackId ? null : playback.Track;
-        if (automatic)
-            selected = selected with { Track = playback.Track, SourceId = playback.Track.DefaultSourceId };
+        if (automatic || manualReplacement)
+        {
+            // В плане остаётся исходная позиция для повторной проверки связи при активации.
+            selected = selected with
+            {
+                Track = playback.Track, SourceId = playback.Track.DefaultSourceId,
+                SelectionMode = manualReplacement ? "manual" : selected.SelectionMode
+            };
+        }
 
         var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
         var prepared = playback.Audio;
@@ -212,9 +221,15 @@ public sealed class PreparationService
         return await store.ActivateAsync(owner, request.PreparationId, revision, next, cancellationToken);
     }
 
-    private async Task<(Track Track, PreparedAudio Audio)> PrepareWaveAsync(
-        Track original, string? preferredProvider, YandexSession? yandex, CancellationToken cancellationToken)
+    private async Task<(Track Track, PreparedAudio Audio)> PreparePublicationAsync(
+        Track original, PrepareRequest request, YandexSession? yandex, CancellationToken cancellationToken)
     {
+        var requestedId = request.Target.TrackId;
+        if (requestedId == original.TrackId)
+            throw new ApiException(ApiErrors.InvalidRequest);
+        if (requestedId is not null && TrackFactory.IsYandex(requestedId) && yandex is null)
+            throw new ApiException(ApiErrors.YandexNotConnected);
+
         var snapshot = await catalog.SnapshotAsync(cancellationToken);
         var members = snapshot.Members(original.TrackId);
         var publications = members.Count > 1 ? await catalog.PublicationsAsync(members, cancellationToken) : [];
@@ -224,10 +239,11 @@ public sealed class PreparationService
 
         var options = publications.Append(original)
             .DistinctBy(track => track.TrackId)
-            .Where(track => !snapshot.Hidden(track.TrackId) && track.Sources[0].Available
+            .Where(track => (requestedId is null || requestedId == track.TrackId)
+                && !snapshot.Hidden(track.TrackId) && track.Sources[0].Available
                 && (yandex is not null || !TrackFactory.IsYandex(track.TrackId))
                 && snapshot.Same(original.TrackId, track.TrackId) == true)
-            .OrderByDescending(track => track.Sources[0].Provider == preferredProvider)
+            .OrderByDescending(track => track.Sources[0].Provider == request.PreferredProvider)
             .ThenByDescending(track => track.Sources[0] is { Official: true, Kind: "audio" })
             .ThenByDescending(track => track.TrackId == original.TrackId)
             .ToArray();
@@ -260,6 +276,9 @@ public sealed class PreparationService
                 // Пробуем следующую подтверждённую публикацию в пределах общего срока подготовки.
             }
         }
+
+        if (requestedId is not null)
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
         throw new ApiException(ApiErrors.TrackUnavailable);
     }

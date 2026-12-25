@@ -72,7 +72,8 @@ public sealed class PlaybackTickets
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
         // После предзагрузки слушатель мог выбрать строку явно или закрепить её в очереди.
-        if (item.Replacement is not null && selected is not { Origin: "wave", Explicit: false, Pinned: false })
+        if (item.Preload is not null && item.Replacement is not null
+            && selected is not { Origin: "wave", Explicit: false, Pinned: false })
             throw new PlaybackException(PlaybackErrorCode.QueueChanged);
 
         return item with { State = active, Next = null, Preload = null };

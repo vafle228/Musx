@@ -41,6 +41,11 @@ type Session = {
   earlySkips?: number
 }
 type AdvanceIntent = 'skip' | 'advance' | 'continue'
+type TransitionOptions = {
+  steps?: number
+  rated?: { queue: PlaybackQueue; paused: boolean }
+  failedIds?: string[]
+}
 type Transition = {
   id?: string
   local?: Entry
@@ -56,7 +61,7 @@ type Transition = {
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
 type Request = {
   song?: Song; wave?: boolean; local?: Entry
-  failure?: { message: string; retry: () => void; onAlternative?: (song: Song) => void }
+  failure?: { message: string; retry: () => void; onAlternative?: (song: Song) => void; failedIds?: string[] }
 }
 
 const initial: Session = { queue: [], past: [], position: 0, playing: false, waveMode: 'balanced' }
@@ -217,7 +222,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       } catch (error) {
         if (signal.aborted) return
         const conflict = error instanceof ApiError && error.status === 409
-        fail(message(error), conflict, trackUnavailable(error))
+        const sourceTimedOut = error instanceof ApiError && error.code === 'timeout'
+        fail(message(error), conflict, trackUnavailable(error) || sourceTimedOut)
         if (conflict) {
           revision.current = undefined
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
@@ -239,7 +245,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
     const next = snapshot.upcoming[0]
     if (next && audio && endedDuringUpdate.current === audio && !changedPlayback(session, snapshot)
       && !pending.current && !advancingAfterFeedback())
-      switchTo({ type: 'entry' }, asEntry(next).song, 'advance', 1)
+      switchTo({ type: 'entry' }, asEntry(next).song, 'advance', { steps: 1 })
   }
 
   // Подбор может ждать ответа площадок. Ни запуск, ни правки очереди его не ждут.
@@ -334,8 +340,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       const action = finishFeedback()
       if (feedback && action !== 'superseded' && !pending.current) {
         const next = queue.upcoming[0]
-        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback', 1,
-          { queue, paused: action === 'pause' })
+        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback',
+          { steps: 1, rated: { queue, paused: action === 'pause' } })
         else {
           audio?.pause()
           setSession(s => ({ ...s, playing: false }))
@@ -367,7 +373,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       if (!advance) return
       pending.current = null
       if (changedPlayback(session, latest)) return
-      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', 1)
+      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', { steps: 1 })
     }, error => {
       if (controller.signal.aborted) return
       if (advance) pending.current = null
@@ -376,7 +382,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
   }
 
   function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart' | 'feedback' | 'resume',
-    steps?: number, rated?: { queue: PlaybackQueue; paused: boolean }) {
+    { steps, rated, failedIds = [] }: TransitionOptions = {}) {
     const resumeAccount = !!token && target.type === 'current'
     const autoAdvance = !!token && intent === 'advance'
     const checkRestart = target.type === 'wave' && intent !== 'restart'
@@ -397,9 +403,11 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       audio.pause()
     }
     const onCommit = () => { command.committing = true }
-    const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
+    const chosenTrack = 'trackId' in target && target.trackId
+    const sourceId = chosenTrack ? song?.sourceId : undefined
     const version = rated?.queue.revision ?? session.version
-    const prepared = id && version !== undefined
+    // Билет исходной позиции не подтверждает ручной выбор другой публикации.
+    const prepared = id && version !== undefined && !chosenTrack
       ? preload.take(id, version, controller.signal, song?.trackId) : undefined
     if (prepared || (audio && intent === 'resume')) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
@@ -531,12 +539,16 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       }
       const manual = !command.steps && target.type !== 'list' && (target.type !== 'wave' || !!target.trackId)
       function chooseAlternative(other: Song) {
-        if (target.type === 'wave') switchTo({ type: 'wave', trackId: other.trackId }, other, intent)
-        else play(other)
+        if (!other.trackId || !song?.trackId) return
+        const options = { failedIds: [...failedIds, song.trackId] }
+        if (target.type === 'wave' || target.type === 'entry' || target.type === 'previous')
+          return switchTo({ ...target, trackId: other.trackId }, other, intent, options)
+        // У другой публикации может быть вступление. Начинаем с нуля даже при сбое продолжения.
+        switchTo({ type: 'track', trackId: other.trackId }, other, undefined, options)
       }
       setRequest({ song, failure: {
-        message, retry: () => switchTo(target, song, intent, command.steps),
-        onAlternative: manual && unavailable ? chooseAlternative : undefined,
+        message, failedIds, retry: () => switchTo(target, song, intent, { steps: command.steps, failedIds }),
+        onAlternative: manual && unavailable && !command.committing ? chooseAlternative : undefined,
       } })
     })
   }
@@ -791,7 +803,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
 
   function advance(steps: number, intent: AdvanceIntent) {
     const next = queue[steps - 1]
-    if (next) switchTo({ type: 'entry' }, next.song, intent, steps)
+    if (next) switchTo({ type: 'entry' }, next.song, intent, { steps })
   }
 
   function skip(index?: number, ended = false) {

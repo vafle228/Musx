@@ -23,7 +23,8 @@ public sealed class FakeMusicCatalog : IMusicCatalog
         return Task.FromResult(Publications.Where(track => ids.Contains(track.TrackId)).ToArray());
     }
 
-    public Task<CatalogHit[]?> SearchAsync(string query, int limit, string? provider, CancellationToken cancellationToken) =>
+    public Task<CatalogHit[]?> SearchAsync(
+        string query, int limit, string? provider, bool yandexConnected, CancellationToken cancellationToken) =>
         Task.FromResult(Hits);
 
     public void ObservePublic(IEnumerable<Track> tracks, DateTimeOffset observedAt)

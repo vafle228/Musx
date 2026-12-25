@@ -21,10 +21,14 @@ public sealed class YouTubeSearch : IYouTubeSearch
     ];
 
     private readonly string executable;
+    private readonly TimeProvider clock;
+    private readonly Func<string[], DateTimeOffset, Task>? close;
 
-    public YouTubeSearch(string executable)
+    public YouTubeSearch(string executable, TimeProvider? clock = null, Func<string[], DateTimeOffset, Task>? close = null)
     {
         this.executable = executable;
+        this.clock = clock ?? TimeProvider.System;
+        this.close = close;
     }
 
     public static bool IsAlbumId(string id) => AlbumId.IsMatch(id);
@@ -43,9 +47,9 @@ public sealed class YouTubeSearch : IYouTubeSearch
             "--print", $"playlist:{YouTubeAlbumParser.Header}%(.{{id,title,availability,playlist_count}})j"
         ];
         var target = $"https://www.youtube.com/playlist?list={playlistId}";
-        var output = await YtDlp.ReadAsync(executable, arguments, target, cancellationToken, AlbumOutputLimit);
 
-        return YouTubeAlbumParser.Parse(playlistId, output);
+        return await ReadAsync(arguments, target, (output, closed) => YouTubeAlbumParser.Parse(playlistId, output, closed),
+            cancellationToken, AlbumOutputLimit);
     }
 
     public async Task<IReadOnlyList<YouTubeSearchResult>> SearchAsync(
@@ -53,9 +57,9 @@ public sealed class YouTubeSearch : IYouTubeSearch
     {
         // Фиксированный префикс оставляет весь пользовательский ввод внутри поисковой строки.
         var target = $"ytsearch{limit}:{query}";
-        var output = await YtDlp.ReadAsync(executable, Arguments, target, cancellationToken);
 
-        return YouTubeSearchParser.Parse(query, output);
+        return await ReadAsync(Arguments, target, (output, closed) => YouTubeSearchParser.Parse(query, output, closed: closed),
+            cancellationToken);
     }
 
     public async Task<IReadOnlyList<YouTubeSearchResult>> RadioAsync(
@@ -68,8 +72,26 @@ public sealed class YouTubeSearch : IYouTubeSearch
         var target = $"https://www.youtube.com/watch?v={videoId}&list=RD{videoId}";
         string[] arguments = ["--flat-playlist", "--playlist-end", limit.ToString(CultureInfo.InvariantCulture),
             "--print", MetadataTemplate];
-        var output = await YtDlp.ReadAsync(executable, arguments, target, cancellationToken);
 
-        return YouTubeSearchParser.Parse("", output, videoId);
+        return await ReadAsync(arguments, target, (output, closed) => YouTubeSearchParser.Parse("", output, videoId, closed),
+            cancellationToken);
+    }
+
+    private async Task<T> ReadAsync<T>(string[] arguments, string target, Func<string, ISet<string>, T> parse,
+        CancellationToken cancellationToken, int? outputLimit = null)
+    {
+        var observedAt = clock.GetUtcNow();
+        var output = await YtDlp.ReadAsync(executable, arguments, target, cancellationToken, outputLimit);
+        var closed = new HashSet<string>();
+        try
+        {
+            return parse(output, closed);
+        }
+        finally
+        {
+            // Даже если весь альбом оказался недоступен, статус отдельных публикаций уже известен.
+            if (closed.Count > 0 && close != null)
+                await close(closed.ToArray(), observedAt);
+        }
     }
 }

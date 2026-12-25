@@ -1684,7 +1684,7 @@
           "Playback"
         ],
         "summary": "Подготовить звук для воспроизведения или загрузки на устройство",
-        "description": "Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.",
+        "description": "Для ручной замены публикации в entry или previous передайте target.trackId подтверждённой копии. Для entry сохраните target.entryId. Замена несовместима с preload и advanceCount. Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.",
         "operationId": "PrepareAudio",
         "requestBody": {
           "content": {

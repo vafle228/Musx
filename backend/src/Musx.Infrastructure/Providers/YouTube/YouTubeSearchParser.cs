@@ -6,7 +6,8 @@ namespace Musx.Infrastructure.Providers.YouTube;
 
 public static class YouTubeSearchParser
 {
-    public static IReadOnlyList<YouTubeSearchResult> Parse(string query, string output, string? radioSeed = null)
+    public static IReadOnlyList<YouTubeSearchResult> Parse(
+        string query, string output, string? radioSeed = null, ISet<string>? closed = null)
     {
         var results = new List<YouTubeSearchResult>();
         var seen = new HashSet<string>();
@@ -17,8 +18,8 @@ public static class YouTubeSearchParser
                 continue;
 
             var item = ReadItem(line);
-            if (item.Id is null || !YouTubeResolver.IsValidId(item.Id) || string.IsNullOrWhiteSpace(item.Title)
-                || item.Availability is not (null or "public")
+            if (item.Id is null || !YouTubeResolver.IsValidId(item.Id)
+                || !item.CanList(closed) || string.IsNullOrWhiteSpace(item.Title)
                 || item.LiveStatus is "is_live" or "is_upcoming" or "post_live")
                 continue;
 

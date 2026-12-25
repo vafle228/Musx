@@ -82,7 +82,11 @@ internal static class SearchPageFactory
             Kind = known?.Kind == "video" ? known.Kind : source.Kind
         };
 
-        return track with { Sources = [current], CoverUrl = track.CoverUrl ?? stored?.CoverUrl };
+        var artist = stored != null && track.Artist == source.Channel
+            && string.Equals(source.Channel, known?.Channel, StringComparison.OrdinalIgnoreCase)
+            ? stored.Artist : track.Artist;
+
+        return track with { Artist = artist, Sources = [current], CoverUrl = track.CoverUrl ?? stored?.CoverUrl };
     }
 
     private static int Relevance(Track track, string query, HashSet<string> exact)

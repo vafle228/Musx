@@ -7,14 +7,16 @@ internal sealed class WaveRecordings
     private const int DurationBucketMs = Recording.DurationToleranceMs + 1;
 
     private readonly CatalogSnapshot catalog;
+    private readonly WaveRecordings? profile;
     private readonly Dictionary<string, WaveTrack> tracks = [];
     private readonly Dictionary<string, string> aliases = [];
     private readonly Dictionary<string, HashSet<string>> merged = [];
     private readonly Dictionary<(string Artist, string Title, long Bucket), List<(Recording Recording, string Id)>> songs = [];
 
-    public WaveRecordings(IEnumerable<WaveCandidate> candidates, CatalogSnapshot catalog)
+    public WaveRecordings(IEnumerable<WaveCandidate> candidates, CatalogSnapshot catalog, WaveRecordings? profile = null)
     {
         this.catalog = catalog;
+        this.profile = profile;
         // Название или канал при подготовке могут отличаться от выдачи. Один ID
         // связывает обе карточки и найденные по ним копии ещё до подсчёта истории.
         var cards = candidates.DistinctBy(item => (item.TrackId, item.Recording))
@@ -54,8 +56,7 @@ internal sealed class WaveRecordings
 
         // Радио приходит после расчёта профиля. Следующие кандидаты должны учитывать
         // уже найденные в этой выдаче совпадения и запреты на их объединение.
-        if (catalog.HasRules)
-            Join(key, id);
+        Join(key, id);
 
         return tracks[id];
     }
@@ -69,7 +70,12 @@ internal sealed class WaveRecordings
         return track;
     }
 
-    private string Key(string id) => catalog.Group(id) ?? id;
+    private string Key(string id)
+    {
+        var key = catalog.Group(id) ?? id;
+
+        return profile?.Resolve(key) ?? key;
+    }
 
     private void Join(string id, string original)
     {
@@ -131,6 +137,10 @@ internal sealed class WaveRecordings
 
     private bool Allows(string id, string right) =>
         merged.TryGetValue(right, out var group)
-            ? group.All(other => catalog.Same(id, other) != false)
-            : catalog.Same(id, right) != false;
+            ? group.All(other => AllowsPair(id, other))
+            : AllowsPair(id, right);
+
+    // В очереди и в радио может остаться только один представитель уже собранной группы.
+    private bool AllowsPair(string left, string right) =>
+        profile?.CanCombine(left, right) ?? catalog.Same(left, right) != false;
 }

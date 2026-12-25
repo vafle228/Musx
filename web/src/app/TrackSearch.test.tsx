@@ -186,10 +186,10 @@ test('повтор сохраняет выбранный клип, даже ко
   expect(screen.getByRole('button', { name: /Включить Signal Bend.*YouTube, 4:46/ })).toBeTruthy()
 })
 
-test('при отказе в запуске проверяет связь заново и ждёт выбора слушателя', async () => {
+test('при отказе YouTube в подготовке проверяет связь заново и ждёт выбора слушателя', async () => {
   api.mockResolvedValueOnce(Response.json({ items: [studio] }))
     .mockResolvedValueOnce(Response.json({ revision: 0 }))
-    .mockResolvedValueOnce(Response.json({ title: 'Запись недоступна', code: 'track_unavailable' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ title: 'Запись недоступна', code: 'unavailable' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json([yandex]))
     .mockResolvedValueOnce(Response.json({ revision: 0 }))
     .mockResolvedValueOnce(Response.json({ title: 'Нет доступа' }, { status: 422 }))
@@ -219,6 +219,36 @@ test('при сбое выбранного клипа предлагает до�
   await act(async () => { enter() })
   expect(screen.getByRole('button', { name: 'Включить на YouTube · Официальное аудио' })).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(4)
+})
+
+test('если несколько публикаций недоступны, не предлагает их по кругу', async () => {
+  api.mockResolvedValueOnce(Response.json({ items: [clip] }))
+  for (const alternatives of [[studio, yandex], [clip, yandex], [studio, clip]]) {
+    api.mockResolvedValueOnce(Response.json({ revision: 0 }))
+      .mockResolvedValueOnce(Response.json({ title: 'Источник не ответил', code: 'timeout' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(alternatives))
+  }
+  click('Поиск')
+  type('Mira')
+  await wait()
+  await act(async () => { enter() })
+  await act(async () => { click('Включить на YouTube · Официальное аудио') })
+  await act(async () => { click('Включить на Яндекс Музыке') })
+  expect(api.mock.calls.at(-1)![0]).toBe('/api/search/alternatives?trackId=' + encodeURIComponent(yandex.trackId))
+  expect(screen.queryByRole('button', { name: /^Включить на / })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Повторить Яндекс Музыка' })).toBeTruthy()
+})
+
+test.each(['busy', undefined])('при общем сбое API (503 %s) не предлагает сменить публикацию', async code => {
+  api.mockResolvedValueOnce(Response.json({ items: [clip] }))
+    .mockResolvedValueOnce(Response.json({ revision: 0 }))
+    .mockResolvedValueOnce(Response.json({ code }, { status: 503 }))
+  click('Поиск')
+  type('Mira')
+  await wait()
+  await act(async () => { enter() })
+  expect(api).toHaveBeenCalledTimes(3)
+  expect(screen.getByRole('button', { name: 'Повторить YouTube' })).toBeTruthy()
 })
 
 function chooseYandex() {

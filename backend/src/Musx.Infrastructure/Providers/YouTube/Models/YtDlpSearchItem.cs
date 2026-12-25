@@ -14,4 +14,13 @@ internal sealed class YtDlpSearchItem
 
     [JsonPropertyName("live_status")]
     public string? LiveStatus { get; init; }
+
+    public bool CanList(ISet<string>? closed)
+    {
+        // Региональные ограничения, платная подписка и неизвестный статус не доказывают закрытие доступа.
+        if (Availability is "private" or "unlisted" && Id is not null && YouTubeResolver.IsValidId(Id))
+            closed?.Add(Id);
+
+        return Availability is null or "public";
+    }
 }

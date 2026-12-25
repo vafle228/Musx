@@ -11,7 +11,7 @@ public static class YouTubeAlbumParser
     internal const string Header = "ALBUM ";
     private const int MaxText = 256;
 
-    public static YouTubeAlbum Parse(string playlistId, string output)
+    public static YouTubeAlbum Parse(string playlistId, string output, ISet<string>? closed = null)
     {
         var tracks = new List<YouTubeSearchResult>();
         var seen = new HashSet<string>();
@@ -37,7 +37,7 @@ public static class YouTubeAlbumParser
 
             var item = Read<YtDlpSearchItem>(line);
             if (item.Id is null || !YouTubeResolver.IsValidId(item.Id)
-                || item.Availability is not (null or "public")
+                || !item.CanList(closed)
                 || item.LiveStatus is "is_live" or "is_upcoming" or "post_live"
                 || item.Duration is not > 0 || item.Duration >= TimeSpan.MaxValue.TotalSeconds
                 || string.IsNullOrWhiteSpace(item.Title) || !seen.Add(item.Id))

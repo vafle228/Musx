@@ -97,6 +97,10 @@ beforeEach(() => {
       else if (target.type === 'previous') ready = server.previous!
       else ready = entry(target.trackId ? youtube.findIndex(s => s.trackId === target.trackId) : 0,
         target.type === 'wave' ? 'wave' : 'manual')
+      if (target.trackId && (target.type === 'entry' || target.type === 'previous')) {
+        const { track, sourceId } = entry(youtube.findIndex(s => s.trackId === target.trackId))
+        ready = { ...ready, track, sourceId }
+      }
       const preparationId = preload ? 'buffer-' + ++serial
         : target.type === 'current' ? 'resume-' + ++serial : ready.track.trackId
       tickets.set(preparationId, { ready, target, steps: advanceCount })
@@ -651,12 +655,12 @@ async function startWithYandexNext(origin: QueueEntry['origin'] = 'wave', token?
   return hook.result
 }
 
-function failNextPreparation(code: string) {
+function failNextPreparation(code: string, status = 422) {
   const original = vi.mocked(fetch).getMockImplementation()!
   vi.mocked(fetch).mockImplementation(async (...args) => {
     if (args[0] !== '/api/preparations') return original(...args)
     vi.mocked(fetch).mockImplementation(original)
-    return Response.json({ code, title: 'Нет доступа' }, { status: 422 })
+    return Response.json({ code, title: 'Нет доступа' }, { status })
   })
 }
 
@@ -707,6 +711,61 @@ test.each(['track_unavailable', 'invalid_source', 'provider_unavailable', 'media
     expect(result.current.queue.map(item => item.id)).toEqual(['wave-3'])
     expect(result.current.history.map(play => play.song.trackId)).toEqual([youtube[2].trackId, youtube[0].trackId])
   })
+
+test('выбор замены для ручной позиции сохраняет пропуск и убирает из очереди только эту позицию', async () => {
+  const result = await startWithYandexNext('manual')
+  failNextPreparation('track_unavailable')
+  await act(async () => result.current.skip(0))
+  expect(result.current.queue[0].song.trackId).toBe('ym:123')
+  expect(players[0].paused).toBe(false)
+
+  const copy = youtube[4]
+  await act(async () => result.current.request!.failure!.onAlternative!(copy))
+  expect(lastPreparation()).toEqual({
+    target: { type: 'entry', entryId: 'manual-1', trackId: copy.trackId },
+    sourceId: copy.sourceId, skippedEntryId: 'manual-0',
+  })
+  expect(players[0].paused).toBe(false)
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  expect(result.current.current?.song.trackId).toBe(copy.trackId)
+  expect(result.current.queue.map(item => item.id)).toEqual(['manual-2', 'wave-3'])
+})
+
+test('для явной замены запрашивает новый билет, даже если волна уже подготовила эту копию', async () => {
+  const result = await startWithYandexNext()
+  failNextPreparation('track_unavailable')
+  await act(async () => result.current.skip(0))
+  preloadReplacement()
+  available(players[0])
+  players[0].currentTime = 10
+  await act(async () => { fireEvent.timeUpdate(players[0]) })
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const before = calls.length
+
+  await act(async () => result.current.request!.failure!.onAlternative!(youtube[3]))
+  expect(calls.slice(before)).toEqual(['GET /api/queue', 'POST /api/preparations'])
+  expect(lastPreparation().target).toEqual({ type: 'entry', entryId: 'wave-1', trackId: youtube[3].trackId })
+  expect(players[1].play).not.toHaveBeenCalled()
+})
+
+test.each(['previous', 'current'])('замена для %s учитывает направление перехода и начинается с нуля', async type => {
+  server = { ...server, current: entry(1), previous: entry(2), upcoming: [entry(3)], positionMs: 45_000 }
+  const { result } = renderHook(() => usePlayer('account'))
+  await act(async () => {})
+  failNextPreparation('unavailable', 503)
+  await act(async () => type === 'previous' ? result.current.controls.onPrevious!() : result.current.controls.onToggle())
+  expect(lastPreparation()).toEqual({ target: { type } })
+
+  const copy = youtube[4]
+  await act(async () => result.current.request!.failure!.onAlternative!(copy))
+  expect(lastPreparation()).toEqual({
+    target: { type: type === 'previous' ? type : 'track', trackId: copy.trackId }, sourceId: copy.sourceId,
+  })
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(result.current.current?.song.trackId).toBe(copy.trackId)
+  expect(result.current.position).toBe(0)
+  expect(result.current.queue.map(item => item.id)).toEqual(type === 'previous' ? ['wave-1', 'wave-3'] : ['wave-3'])
+})
 
 test.each(['выбор', 'добавление', 'альбом', 'сбой сервера', 'подтверждение'])(
   'недоступный трек Яндекса не подменяется (%s)', async scenario => {

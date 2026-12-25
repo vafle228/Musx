@@ -194,7 +194,8 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IYouTubeResolver>(CreateResolver);
         services.AddSingleton<IYouTubeSearch>(provider =>
-            new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable));
+            new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable,
+                provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<MusicCatalog>().CloseManyAsync));
 
         services.AddOptions<YandexSettings>().Bind(configuration.GetSection(YandexSettings.SectionName)).ValidateOnStart();
         services.AddSingleton<IYandexAuthorization>(provider =>

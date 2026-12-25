@@ -32,21 +32,30 @@ public sealed class CatalogStore
             CROSS JOIN unnest(a.aliases || ARRAY[a.name]) AS n(name)
             WHERE lower(n.name) LIKE lower(@pattern)
         ), candidates AS (
-            SELECT DISTINCT ON (p.provider, p.recording_id) p.track_id, p.provider, m.exact
+            SELECT DISTINCT ON (p.provider, p.recording_id) p.track_id, p.provider, p.recording_id, m.exact,
+                lower(p.artist) LIKE lower(@pattern) OR lower(p.title) LIKE lower(@pattern) AS current_match
             FROM (SELECT track_id, bool_or(exact) AS exact FROM matches GROUP BY track_id) m
             JOIN catalog.visible p ON p.track_id = m.track_id
             WHERE @provider = '' OR p.provider = @provider
-            ORDER BY p.provider, p.recording_id, m.exact DESC, p.track_id
+            ORDER BY p.provider, p.recording_id, m.exact DESC, current_match DESC, p.track_id
+        ), options AS (
+            -- Запись может быть доступна на YouTube под другим названием.
+            SELECT c.*, @yandexConnected OR c.provider = 'youtube' OR (@provider = '' AND EXISTS (
+                SELECT 1 FROM catalog.visible alt
+                WHERE alt.recording_id = c.recording_id AND alt.provider = 'youtube'
+            )) AS available
+            FROM candidates c
         ), ranked AS (
-            SELECT *, row_number() OVER (PARTITION BY provider ORDER BY exact DESC, track_id) AS position
-            FROM candidates
+            SELECT *, row_number() OVER (PARTITION BY provider
+                ORDER BY available DESC, exact DESC, current_match DESC, track_id) AS position
+            FROM options
         )
         SELECT
         """ + " " + Columns + """
         , m.exact AS "Exact"
         FROM ranked m JOIN catalog.publications p ON p.track_id = m.track_id
         WHERE m.position <= @count
-        ORDER BY m.exact DESC, p.track_id
+        ORDER BY m.available DESC, m.exact DESC, m.current_match DESC, p.track_id
         """;
 
     private readonly AppDbContext database;
@@ -56,13 +65,15 @@ public sealed class CatalogStore
         this.database = database;
     }
 
-    public Task<Publication[]> SearchAsync(string term, int count, string? provider, CancellationToken cancellationToken)
+    public Task<Publication[]> SearchAsync(string term, int count, string? provider, CancellationToken cancellationToken,
+        bool yandexConnected = true)
     {
         var escaped = term.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
 
         return database.Database.SqlQueryRaw<Publication>(Search,
             new NpgsqlParameter("term", term), new NpgsqlParameter("pattern", $"%{escaped}%"),
-            new NpgsqlParameter("provider", provider ?? ""), new NpgsqlParameter("count", count))
+            new NpgsqlParameter("provider", provider ?? ""), new NpgsqlParameter("count", count),
+            new NpgsqlParameter("yandexConnected", yandexConnected))
             .ToArrayAsync(cancellationToken);
     }
 
@@ -91,13 +102,27 @@ public sealed class CatalogStore
 
     public async Task ObserveAsync(IEnumerable<Observation> observations, CancellationToken cancellationToken)
     {
-        var batch = observations.GroupBy(item => item.Card.TrackId).Select(Coalesce).ToArray();
-        if (batch.Length == 0)
+        var groups = observations.GroupBy(item => item.Card.TrackId).ToArray();
+        if (groups.Length == 0)
             return;
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         await LockAsync(cancellationToken);
 
+        // В одном UPSERT каждый ID встречается один раз. Повторные карточки применяем по времени,
+        // чтобы сохранить прежние названия и заметить изменения между поиском и воспроизведением.
+        var batches = groups.SelectMany(group => group.OrderBy(item => item.ObservedAt)
+                .ThenByDescending(item => item.Public).Index())
+            .GroupBy(entry => entry.Index, entry => entry.Item);
+        foreach (var batch in batches)
+            await ApplyBatchAsync(batch.ToArray(), cancellationToken);
+
+        await RefreshGroupsAsync(groups.Select(group => group.Key).ToArray(), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task ApplyBatchAsync(Observation[] batch, CancellationToken cancellationToken)
+    {
         // При повторном открытии сверяем метаданные и с закрытой версией.
         var ids = batch.Select(item => item.Card.TrackId).ToArray();
         var previous = await database.Database.SqlQueryRaw<Publication>(
@@ -147,23 +172,27 @@ public sealed class CatalogStore
                 """, cancellationToken);
 
             await PublicationDetailsWriter.SaveAsync(database, batch, cancellationToken);
-            await RefreshGroupsAsync(ids, cancellationToken);
         }
-
-        await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task CloseAsync(string id, DateTimeOffset observedAt, CancellationToken cancellationToken)
+    public Task CloseAsync(string id, DateTimeOffset observedAt, CancellationToken cancellationToken) =>
+        CloseManyAsync([id], observedAt, cancellationToken);
+
+    public async Task CloseManyAsync(string[] ids, DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
+        if (ids.Length == 0)
+            return;
+
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         await LockAsync(cancellationToken);
         await database.Database.ExecuteSqlAsync($"""
             INSERT INTO catalog.closures AS c (track_id, closed_at)
-            SELECT {id}, {observedAt} WHERE NOT EXISTS
-                (SELECT 1 FROM catalog.publications WHERE track_id = {id} AND public_at > {observedAt})
+            SELECT DISTINCT i.id, {observedAt} FROM unnest({ids}) AS i(id)
+            WHERE NOT EXISTS
+                (SELECT 1 FROM catalog.publications WHERE track_id = i.id AND public_at > {observedAt})
             ON CONFLICT (track_id) DO UPDATE SET closed_at = greatest(c.closed_at, excluded.closed_at)
             """, cancellationToken);
-        await RefreshGroupsAsync([id], cancellationToken);
+        await RefreshGroupsAsync(ids, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -201,10 +230,10 @@ public sealed class CatalogStore
 
     private static bool SameUploader(Publication previous, Publication current) =>
         previous.Channel != null && string.Equals(previous.Channel, current.Channel, StringComparison.OrdinalIgnoreCase)
-        && (previous.Artist == previous.Channel || current.Artist == current.Channel);
+        && (IsChannelLabel(previous) || IsChannelLabel(current));
 
-    private static Observation Coalesce(IGrouping<string, Observation> items) =>
-        items.OrderByDescending(item => item.Public).ThenByDescending(item => item.ObservedAt).First();
+    private static bool IsChannelLabel(Publication card) =>
+        string.Equals(card.Artist, card.Channel, StringComparison.OrdinalIgnoreCase);
 
     private static object ToUpdate(Observation item, Publication? previous)
     {
@@ -214,7 +243,8 @@ public sealed class CatalogStore
         {
             id = card.TrackId,
             title = card.Title,
-            artist = card.Artist,
+            artist = previous != null && IsChannelLabel(card) && SameUploader(previous, card)
+                ? previous.Artist : card.Artist,
             kind = card.Kind == TrackKinds.Uncertain ? previous?.Kind : card.Kind,
             duration = card.DurationMs,
             channel = card.Channel,

@@ -85,6 +85,31 @@ public sealed class WaveRecordingTests
     }
 
     [Test]
+    public void Pick_KeepsBothGroups_WhenAnAmbiguousPublicationRanksFirst()
+    {
+        var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);
+        var middle = Publication("third", "Sun");
+        WaveCandidate[] songs = [middle, Search, Other];
+        var profile = new WaveProfile([], [], [], [], Now, songs, catalog: snapshot);
+
+        var picked = profile.Pick([new(1, songs)], [], [], 2);
+
+        picked.Should().BeEquivalentTo(middle.TrackId, Other.TrackId);
+    }
+
+    [Test]
+    public void Unused_KeepsTheSeparateVersion_WhenAnAmbiguousPublicationIsQueued()
+    {
+        var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);
+        var middle = Publication("third", "Sun");
+        var profile = new WaveProfile([], [], [], [], Now, [Search, middle, Other], catalog: snapshot);
+
+        var unused = profile.Unused([Other, Search], [middle]);
+
+        unused.Should().Equal(Other);
+    }
+
+    [Test]
     public void Pick_DoesNotMergeSeparatedVersions_WhenOnlyTheThirdPublicationWasInTheLibrary()
     {
         var snapshot = CatalogSnapshot.Create([(Search.TrackId, Other.TrackId, false)]);

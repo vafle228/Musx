@@ -6,7 +6,6 @@ using Musx.Api.Models;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Services.Interfaces;
-using Musx.Core.Catalog;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Providers.Yandex.Exceptions;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
@@ -72,8 +71,9 @@ public sealed class SearchService
     private async Task<SearchPage> SearchTextAsync(PlaybackOwner owner, SearchRequest request, string query,
         CancellationToken timeout, CancellationToken cancellationToken)
     {
-        var catalogTask = musicCatalog.SearchAsync(query, request.Limit, request.Provider, timeout);
-        var disconnected = request.Provider == "yandex" && connections.Find(owner) is null;
+        var yandexConnected = connections.Find(owner) is not null;
+        var catalogTask = musicCatalog.SearchAsync(query, request.Limit, request.Provider, yandexConnected, timeout);
+        var disconnected = request.Provider == "yandex" && !yandexConnected;
         var sourcesTask = disconnected
             ? Task.FromResult<(Track[] Tracks, bool Partial)>(([], false))
             : catalog.SearchAsync(owner, query, request.Limit, request.Provider, null, timeout);
@@ -100,8 +100,8 @@ public sealed class SearchService
         if (disconnected && hits is not { Length: > 0 })
             throw new ApiException(ApiErrors.YandexNotConnected);
 
-        // Даже если запрос к площадке исчерпал таймаут, найденные в каталоге варианты остаются доступны.
-        var snapshot = hits is null ? CatalogSnapshot.Empty : await musicCatalog.SnapshotAsync(cancellationToken);
+        // Запреты и закрытия могли измениться за время запроса к площадке даже при таймауте текстового поиска.
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
         var matches = tracks.Concat((hits ?? []).Select(hit => hit.Track)).ToArray();
         var members = matches.Select(track => track.TrackId).Where(id => snapshot.Group(id) is not null)
             .SelectMany(snapshot.Members).Distinct().ToArray();

@@ -106,6 +106,118 @@ public sealed class CatalogStoreTests
     }
 
     [Test]
+    public async Task ObserveAsync_RemovesObsoleteMainPerformer_WhenTheLineupShrinks()
+    {
+        var track = "ym:" + Random.Shared.Next(100000, int.MaxValue);
+        var first = new Performer(null, Id());
+        var second = new Performer(null, Id());
+        var details = new PublicationDetails(null, [first, second], []);
+        var original = Card(track) with { Artist = $"{first.Name}, {second.Name}", Channel = null };
+        await store.ObserveAsync([new Observation(original, now, true, details)], default);
+
+        await store.ObserveAsync([new Observation(original with { Artist = first.Name }, now.AddSeconds(1), true,
+            details with { Artists = [first] })], default);
+
+        (await store.SearchAsync(second.Name, 1, null, default)).Should().BeEmpty();
+        (await store.SearchAsync(first.Name, 1, null, default)).Should().ContainSingle().Which.TrackId.Should().Be(track);
+    }
+
+    [Test]
+    public async Task ObserveAsync_PreservesConfirmedPerformers_WhenNewCardOmitsTheLineup()
+    {
+        var track = "ym:" + Random.Shared.Next(100000, int.MaxValue);
+        var performer = new Performer(null, Id());
+        var details = new PublicationDetails(null, [performer], []);
+        var original = new Observation(Card(track), now, true, details);
+        await store.ObserveAsync([original], default);
+        var update = original with { ObservedAt = now.AddSeconds(1), Details = details with { Artists = [] } };
+
+        await store.ObserveAsync([update], default);
+
+        (await store.SearchAsync(performer.Name, 1, null, default)).Should().ContainSingle().Which.TrackId.Should().Be(track);
+    }
+
+    [Test]
+    public async Task ObserveAsync_SuspendsMatch_WhenChannelLabelSeparatesTwoDifferentArtists()
+    {
+        await SaveAsync(Card(a) with { Artist = "Alice" });
+        await SaveAsync(Card(b));
+        await ImportAsync(Pair(a, b));
+
+        await SaveAsync(Card(a), 1);
+        var afterSearch = await store.PublicationsAsync([a], default);
+        await SaveAsync(Card(a) with { Artist = "Bob" }, 2);
+
+        afterSearch.Should().ContainSingle().Which.Artist.Should().Be("Alice");
+        (await store.SnapshotAsync(default)).Same(a, b).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task ObserveAsync_KeepsPlaybackAndFormerTitle_WhenTheSameBatchAlsoConfirmsPublicAccess()
+    {
+        await SaveAsync(Card(b));
+        await ImportAsync(Pair(a, b));
+        var playback = Card(a) with { Title = Id(), DurationMs = 600_000 };
+
+        await store.ObserveAsync([
+            new Observation(playback, now.AddSeconds(1), false),
+            new Observation(Card(a), now, true)
+        ], default);
+
+        var results = await store.SearchAsync(a, 1, null, default);
+        results.Should().ContainSingle().Which.Should().Be(playback with { Exact = true });
+        (await store.SnapshotAsync(default)).Same(a, b).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task ObserveAsync_RetainsSuspension_WhenTheLastCardInTheBatchMatchesTheOriginalAgain()
+    {
+        await SaveAsync(Card(a));
+        await SaveAsync(Card(b));
+        await ImportAsync(Pair(a, b));
+        var changed = Card(a) with { Title = Id(), DurationMs = 600_000 };
+
+        await store.ObserveAsync([
+            new Observation(changed, now.AddSeconds(1), true),
+            new Observation(Card(a), now.AddSeconds(2), true)
+        ], default);
+
+        (await store.SnapshotAsync(default)).Same(a, b).Should().BeFalse();
+        (await store.SearchAsync(changed.Title, 1, null, default)).Should().ContainSingle().Which.TrackId.Should().Be(a);
+    }
+
+    [Test]
+    public async Task SearchAsync_PrefersPlayableRecording_WhenOnlyTheDisconnectedProviderMatchesTheTitle()
+    {
+        var title = Id();
+        var first = "ym:1" + Random.Shared.Next(100000, int.MaxValue);
+        var second = "ym:2" + Random.Shared.Next(100000, int.MaxValue);
+        await SaveAsync(Card(first) with { Title = title });
+        await SaveAsync(Card(second) with { Title = title });
+        await SaveAsync(Card(a));
+        await ImportAsync(Pair(a, second));
+
+        var matches = await store.SearchAsync(title, 1, null, default, yandexConnected: false);
+
+        matches.Should().ContainSingle().Which.TrackId.Should().Be(second);
+    }
+
+    [Test]
+    public async Task SearchAsync_PrefersCurrentTitle_WhenFormerTitleIsAlsoAPartialMatch()
+    {
+        var title = Id();
+        var former = Card("1" + a[1..]);
+        var current = Card("2" + b[1..]) with { Title = $"{title} (Live)" };
+        await SaveAsync(former with { Title = $"{title} (Remix)" });
+        await SaveAsync(former, 1);
+        await SaveAsync(current);
+
+        var matches = await store.SearchAsync(title, 1, null, default);
+
+        matches.Should().ContainSingle().Which.TrackId.Should().Be(current.TrackId);
+    }
+
+    [Test]
     public async Task SearchAsync_ReturnsNewCard_WhenQueryIsFormerTitle()
     {
         var original = Card(a);
@@ -127,6 +239,27 @@ public sealed class CatalogStoreTests
         var cards = await store.PublicationsAsync([a], default);
 
         cards.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task CloseManyAsync_HidesOnlyOlderCardsAndSplitsGroups_WhenPlaylistContainsDuplicateIds()
+    {
+        await SaveAsync(Card(a));
+        await SaveAsync(Card(b));
+        await SaveAsync(Card(c), 2);
+        await ImportAsync(Pair(a, c));
+
+        await store.CloseManyAsync([a, a, b, c], now.AddSeconds(1), default);
+
+        var visible = await store.PublicationsAsync([a, b, c], default);
+        visible.Should().ContainSingle().Which.TrackId.Should().Be(c);
+        var snapshot = await store.SnapshotAsync(default);
+        snapshot.Members(c).Should().Equal(c);
+        var groups = await database.Database.SqlQuery<int>($"""
+            SELECT count(DISTINCT recording_id)::int AS "Value"
+            FROM catalog.publications WHERE track_id IN ({a}, {c})
+            """).SingleAsync();
+        groups.Should().Be(2);
     }
 
     [Test]

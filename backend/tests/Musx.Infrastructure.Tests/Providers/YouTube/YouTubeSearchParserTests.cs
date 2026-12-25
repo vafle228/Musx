@@ -24,6 +24,25 @@ public class YouTubeSearchParserTests
     }
 
     [Test]
+    public void Parse_ReportsOnlyConfirmedClosures_WhenTheProviderOmitsTitles()
+    {
+        var closed = new HashSet<string>();
+        const string output = """
+            {"id":"mx34audio01","availability":"unlisted"}
+            {"id":"mx34audio02","availability":"private"}
+            {"id":"mx34audio03","availability":"needs_auth"}
+            {"id":"mx34audio04","availability":"premium_only"}
+            {"id":"bad","availability":"private"}
+            {"id":"mx34audio05","title":"Sun (Audio)","duration":180}
+            """;
+
+        var tracks = YouTubeSearchParser.Parse("", output, closed: closed);
+
+        closed.Should().BeEquivalentTo("mx34audio01", "mx34audio02");
+        tracks.Should().ContainSingle().Which.VideoId.Should().Be("mx34audio05");
+    }
+
+    [Test]
     public void Parse_KeepsOrderAndDistinctUploads_WhenTitlesMatch()
     {
         // Arrange
