@@ -74,6 +74,103 @@ test('выбранная публикация попадает в очередь
   await expect(mini).toHaveCount(0)
 })
 
+test('любимая площадка задаёт начальный вариант, вручную можно выбрать клип на другой площадке', async ({ page }) => {
+  await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
+  await page.route('**/api/connections/yandex', route => route.fulfill({ json: { enabled: true, connected: true } }))
+  const [first, second] = await mockYouTube(page)
+  const studio = { ...first.track, defaultSourceId: first.sourceId,
+    sources: [{ kind: 'audio', durationMs: 258000, official: true }] }
+  const clip = { ...second.track, title: studio.title, defaultSourceId: second.sourceId,
+    sources: [{ kind: 'video', durationMs: 286000, introMs: 28000, channel: 'Mira live' }] }
+  second.track = clip
+  const other = { ...studio, trackId: 'ym:123', defaultSourceId: 'ym_123',
+    sources: [{ kind: 'audio', provider: 'yandex', durationMs: 258000 }] }
+  await page.route('**/api/search', route => {
+    const { provider, preferredProvider } = route.request().postDataJSON()
+    const filtered = provider === 'youtube'
+    const main = preferredProvider === 'yandex' && !filtered ? other : studio
+    return route.fulfill({ json: {
+      items: [main], variants: { [main.trackId]: filtered ? [clip] : [studio, clip] }, yandexConnected: true,
+    } })
+  })
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  await button('Профиль').click()
+  await button('Настройки').click()
+  await button('Площадки').click()
+  await page.getByRole('combobox', { name: /Любимая площадка/ }).selectOption('yandex')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await button('Поиск').click()
+  await page.getByRole('searchbox').fill('Timeflies')
+  const menu = page.getByRole('group', { name: 'Публикации' })
+  await button('Яндекс Музыка +1 — выбрать площадку').click()
+  await expect(menu.getByRole('button')).toHaveCount(3)
+  await expect(menu.getByRole('button', { pressed: true })).toContainText('Яндекс Музыка')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await button(/выбрать площадку/).press('Escape')
+  await button('YouTube').click()
+  await button('YouTube — выбрать площадку').click()
+  await expect(menu.getByRole('button')).toHaveCount(2)
+  await menu.getByRole('button', { name: /Клип · вступление 0:28 · Mira live/ }).click()
+  const request = page.waitForRequest('**/api/preparations')
+  await button(/Включить Undress Rehearsal.*YouTube, 4:46/).click()
+  expect((await request).postDataJSON()).toEqual({ target: { type: 'track', trackId: clip.trackId }, sourceId: second.sourceId })
+})
+
+test('подключение Яндекса из недоступной строки повторяет поиск без автоматического запуска', async ({ page }) => {
+  await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
+  let connected = false
+  await page.route('**/api/connections/yandex', route => route.fulfill({ json: route.request().method() === 'POST'
+    ? { connectionId: 'search', verificationUrl: 'https://ya.ru/device', userCode: 'CODE', intervalSeconds: 1, expiresInSeconds: 60 }
+    : { enabled: true, connected } }))
+  await page.route('**/api/connections/yandex/confirm', route => {
+    connected = route.request().postDataJSON().connectionId === 'search'
+    return route.fulfill({ json: { enabled: true, connected } })
+  })
+  await mockYouTube(page)
+  await page.route('**/api/search', route => route.fulfill({ json: {
+    items: [{ trackId: 'ym:123', title: 'Тихое море', artist: 'Мира', defaultSourceId: 'ym_123',
+      sources: [{ provider: 'yandex', durationMs: 180000, available: connected }] }],
+    yandexConnected: connected,
+  } }))
+  const query = page.getByRole('searchbox')
+  await query.fill('Мира')
+  await page.getByRole('button', { name: 'Подключить Яндекс Музыку' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Подключение Яндекс Музыки' })
+  await dialog.getByRole('button', { name: 'Подключить Яндекс Музыку' }).click()
+  await expect(dialog.getByText('CODE')).toBeVisible()
+  await expect(dialog).not.toBeVisible()
+  await expect(query).toHaveValue('Мира')
+  await expect(page.getByRole('button', { name: /Включить Тихое море/ })).toBeEnabled()
+  await expect(page.getByRole('group', { name: 'Мини-плеер' })).toHaveCount(0)
+})
+
+test('при сбое текущий трек играет до явного выбора подтверждённой замены', async ({ page }) => {
+  await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))
+  const entries = await mockYouTube(page)
+  const next = { ...entries[1].track, defaultSourceId: entries[1].sourceId }
+  const alternative = { ...next, trackId: 'ym:123', defaultSourceId: 'ym_123',
+    sources: [{ provider: 'yandex', durationMs: 215000 }] }
+  entries[2] = { ...entries[2], track: alternative, sourceId: alternative.defaultSourceId }
+  await page.route('**/api/search', route => route.fulfill({ json: { items: [entries[0].track, next], yandexConnected: true } }))
+  await page.route('**/api/preparations', route => route.request().postDataJSON().target.trackId === next.trackId
+    ? route.fulfill({ status: 422, json: { title: 'Запись недоступна', code: 'track_unavailable' } })
+    : route.fallback())
+  await page.route('**/api/search/alternatives?trackId=' + next.trackId, route => route.fulfill({ json: [alternative] }))
+  await page.getByRole('searchbox').fill('Timeflies')
+  await page.getByRole('button', { name: /Включить Undress Rehearsal 0/ }).click()
+  const mini = page.getByRole('group', { name: 'Мини-плеер' })
+  await expect(mini).toContainText('YouTube')
+  await page.getByRole('button', { name: /Включить Undress Rehearsal 1/ }).click()
+  const replace = page.getByRole('button', { name: 'Включить на Яндекс Музыке' })
+  await expect(replace).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Повторить YouTube' })).toBeVisible()
+  await expect(mini).toContainText('Undress Rehearsal 0')
+  await expect(mini.getByRole('button', { name: 'Пауза' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await replace.click()
+  await expect(mini).toContainText('Яндекс Музыка')
+})
+
 test('код устройства, выбор площадки и переход YouTube → Яндекс Музыка → YouTube', async ({ page }) => {
   const click = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
   await page.route('**/api/collection', route => route.fulfill({ json: { likes: [], playlists: [], albums: [] } }))

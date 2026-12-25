@@ -27,7 +27,10 @@ public class YandexMusicProviderTests
 
         // Assert
         tracks.Select(track => track.Id).Should().Equal(Id, "6");
-        tracks[0].Should().Be(new YandexTrack(Id, "Север (Live)", "Первый, Второй", TimeSpan.FromMilliseconds(212345), CoverUrl));
+        (tracks[0] with { Details = null }).Should().Be(
+            new YandexTrack(Id, "Север (Live)", "Первый, Второй", TimeSpan.FromMilliseconds(212345), CoverUrl));
+        tracks[0].Details!.Version.Should().Be("Live");
+        tracks[0].Details!.Artists.Select(artist => artist.Name).Should().Equal("Первый", "Второй");
         var parameters = HttpUtility.ParseQueryString(handler.Requests.Single().RequestUri!.Query);
         parameters["text"].Should().Be(query);
         parameters["type"].Should().Be("track");

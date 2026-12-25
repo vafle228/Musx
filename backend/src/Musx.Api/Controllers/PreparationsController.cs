@@ -39,7 +39,9 @@ public sealed class PreparationsController : ControllerBase
     [HttpPost(Name = "PrepareAudio")]
     [Consumes(MediaTypeNames.Application.Json)]
     [EndpointSummary("Подготовить звук для воспроизведения или загрузки на устройство")]
-    [EndpointDescription("Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.")]
+    [EndpointDescription("Для ручной замены публикации в entry или previous передайте target.trackId подтверждённой копии. " +
+        "Для entry сохраните target.entryId. Замена несовместима с preload и advanceCount. " +
+        "Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.")]
     [ProducesResponseType<Preparation>(Status201Created, MediaTypeNames.Application.Json)]
     [ProducesProblem(Status400BadRequest)]
     [ProducesProblem(Status404NotFound)]

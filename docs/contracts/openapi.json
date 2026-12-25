@@ -1684,7 +1684,7 @@
           "Playback"
         ],
         "summary": "Подготовить звук для воспроизведения или загрузки на устройство",
-        "description": "Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.",
+        "description": "Для ручной замены публикации в entry или previous передайте target.trackId подтверждённой копии. Для entry сохраните target.entryId. Замена несовместима с preload и advanceCount. Для загрузки передайте target.type=download и target.trackId. Скачайте media.url целиком без подтверждения перехода по очереди.",
         "operationId": "PrepareAudio",
         "requestBody": {
           "content": {
@@ -2706,6 +2706,84 @@
           },
           "422": {
             "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "playerSession": [ ]
+          }
+        ]
+      }
+    },
+    "/search/alternatives": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Найти доступные подтверждённые замены выбранной публикации",
+        "operationId": "GetPlaybackAlternatives",
+        "parameters": [
+          {
+            "name": "trackId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Track"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4272,6 +4350,12 @@
               "string"
             ],
             "format": "int32"
+          },
+          "preferredProvider": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -4471,6 +4555,31 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Track"
             }
+          },
+          "variants": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Track"
+              }
+            }
+          },
+          "confirmed": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "partial": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -4485,6 +4594,13 @@
             "type": "string"
           },
           "provider": {
+            "pattern": "youtube|yandex",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "preferredProvider": {
             "pattern": "youtube|yandex",
             "type": [
               "null",
@@ -4584,6 +4700,16 @@
           "available": {
             "type": "boolean",
             "default": true
+          },
+          "channel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "official": {
+            "type": "boolean",
+            "default": false
           },
           "downloadable": {
             "type": "boolean"

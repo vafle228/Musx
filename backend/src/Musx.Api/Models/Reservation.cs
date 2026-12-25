@@ -12,5 +12,6 @@ internal sealed record Reservation : MediaTicket
     public Preparation Preparation { get; }
     public PlaybackSession? Next { get; init; }
     public PreloadedEntry? Preload { get; init; }
+    public Track? Replacement { get; init; }
     public TaskCompletionSource<bool> Activation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

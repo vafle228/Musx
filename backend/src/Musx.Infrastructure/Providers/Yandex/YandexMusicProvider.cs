@@ -66,7 +66,8 @@ public sealed class YandexMusicProvider : IYandexMusic
     }
 
     private static YandexTrack[] SelectMusic(IEnumerable<Track>? tracks, int limit) =>
-        (tracks ?? []).Select(YandexTrackMapper.Map)
+        (tracks ?? []).Where(track => track is not null && string.IsNullOrEmpty(track.UgcArtistName))
+            .Select(YandexTrackMapper.Map)
             .OfType<YandexTrack>()
             .DistinctBy(track => track.Id)
             .Take(limit)

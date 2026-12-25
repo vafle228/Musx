@@ -10,6 +10,7 @@ using Musx.Api.IntegrationTests.Fakes;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Services;
+using Musx.Api.Services.Interfaces;
 using Musx.Infrastructure.Providers;
 using Musx.Infrastructure.Providers.YouTube.Interfaces;
 using NUnit.Framework;
@@ -36,6 +37,7 @@ public abstract class PlaybackFixture
     protected FakeCdnHandler Cdn { get; private set; } = null!;
     protected FakeYouTubeResolver Resolver { get; private set; } = null!;
     protected FakeYouTubeSearch Search { get; private set; } = null!;
+    protected FakeMusicCatalog Catalog { get; private set; } = null!;
 
     [SetUp]
     public void Start()
@@ -44,6 +46,7 @@ public abstract class PlaybackFixture
         Cdn = new FakeCdnHandler();
         Resolver = new FakeYouTubeResolver(Clock, Cdn);
         Search = new FakeYouTubeSearch();
+        Catalog = new FakeMusicCatalog();
 
         application = CreateApplication();
         Client = application.CreateClient();
@@ -126,6 +129,7 @@ public abstract class PlaybackFixture
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IYouTubeResolver>(Resolver);
         services.AddSingleton<IYouTubeSearch>(Search);
+        services.AddSingleton<IMusicCatalog>(Catalog);
         services.AddHttpClient(AudioStreamClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Cdn);
     }
 }

@@ -1,3 +1,4 @@
+using Musx.Core.Catalog;
 using Musx.Core.Entities;
 
 namespace Musx.Core.Playback;
@@ -27,6 +28,7 @@ public sealed class WaveProfile
 
     public DateTimeOffset? LastSoundAt => session.LastSoundAt;
     public double CurrentWeight => session.Weight;
+    public CatalogSnapshot Catalog { get; }
 
     public WaveProfile(
         IEnumerable<Listening> history,
@@ -41,11 +43,13 @@ public sealed class WaveProfile
         DateTimeOffset? moodSince = null,
         Random? random = null,
         IEnumerable<WaveImport>? imports = null,
-        IReadOnlyList<WaveCandidate>? hints = null)
+        IReadOnlyList<WaveCandidate>? hints = null,
+        CatalogSnapshot? catalog = null)
     {
         this.mode = mode;
         this.now = now;
         this.random = random ?? Random.Shared;
+        Catalog = catalog ?? CatalogSnapshot.Empty;
         var local = WavePlay.Read(history, now);
         session = new WaveSession(local, now, moodSince);
         categories = local.Where(play => WaveCategories.IsValid(play.Category) && (modeSince is null || play.StartedAt >= modeSince))
@@ -56,10 +60,10 @@ public sealed class WaveProfile
             .DistinctBy(row => row.EventId).Select(WavePlay.FromImport);
         var plays = imports is null ? local : local.Concat(external).OrderBy(play => play.StartedAt).ToArray();
         var skipped = skips.ToArray();
-        var catalog = plays.Where(play => play.CatalogRecording is not null)
+        var originals = plays.Where(play => play.CatalogRecording is not null)
             .Select(play => play.Track with { Recording = play.CatalogRecording });
         recordings = new WaveRecordings((known ?? []).Concat(plays.Select(play => play.Track))
-            .Concat(catalog).Concat(skipped).Concat(hints ?? []));
+            .Concat(originals).Concat(skipped).Concat(hints ?? []), Catalog);
         var heard = new HashSet<WaveTrack>();
         var listens = 0;
         foreach (var (position, play) in plays.Index())
@@ -115,7 +119,7 @@ public sealed class WaveProfile
             tasteArtists[track.ArtistKey] = tasteArtists.GetValueOrDefault(track.ArtistKey)
                 + (signal.Positive ? 0.75 : -1);
             if (!signal.ArtistOnly)
-                tasteTracks[track.TrackId] = signal;
+                tasteTracks[Catalog.Group(track.TrackId) ?? track.TrackId] = signal;
         }
 
         // Один слабый ориентир на исполнителя, независимо от размера альбома и числа плейлистов.
@@ -132,7 +136,7 @@ public sealed class WaveProfile
             .ToLookup(signal => (signal.Track.Recording!.Artist, signal.Track.Recording.Title));
     }
 
-    public bool Allows(WaveCandidate track) => recordings.Find(track)?.Excluded != true;
+    public bool Allows(WaveCandidate track) => !Catalog.Hidden(track.TrackId) && recordings.Find(track)?.Excluded != true;
 
     public bool HasPlayed(WaveCandidate candidate) => recordings.Find(candidate)?.LastPlay >= 0;
 
@@ -149,9 +153,10 @@ public sealed class WaveProfile
 
     public bool? TrackTaste(WaveCandidate track)
     {
-        if (!tasteTracks.TryGetValue(track.TrackId, out var song) && track.Recording is { } recording)
+        if (!tasteTracks.TryGetValue(Catalog.Group(track.TrackId) ?? track.TrackId, out var song)
+            && track.Recording is { } recording)
             song = tasteRecordings[(recording.Artist, recording.Title)]
-                .FirstOrDefault(signal => recording.Matches(signal.Track.Recording));
+                .FirstOrDefault(signal => track.SameRecording(signal.Track, Catalog));
 
         return song?.Positive;
     }
@@ -167,13 +172,14 @@ public sealed class WaveProfile
     public IEnumerable<WaveCandidate> Unused(IEnumerable<WaveCandidate> candidates, IEnumerable<WaveCandidate> used)
     {
         var entries = used.ToArray();
-        var blocked = new WaveRecordings(entries);
         var original = new HashSet<WaveTrack>();
         foreach (var track in entries)
         {
             if (recordings.Find(track) is { } known)
                 original.Add(known);
         }
+
+        var blocked = new WaveRecordings(entries, Catalog, recordings);
 
         return candidates.Where(track => blocked.Find(track) is null
             && (recordings.Find(track) is not { } known || !original.Contains(known)));
@@ -210,7 +216,7 @@ public sealed class WaveProfile
             var category = mix.Next(choices.Select(Category).ToHashSet());
             var next = choices.First(track => Category(track) == category);
             mix.Add(category);
-            ranked.RemoveAll(next.SameRecording);
+            ranked.Remove(next);
             sequence.Add(next);
             result.Add(next.TrackId);
         }
@@ -262,11 +268,12 @@ public sealed class WaveProfile
 
         // Копии одной записи участвуют в жеребьёвке один раз. Экспоненциальные ключи
         // задают случайный порядок без возвращения с вероятностями, пропорциональными весам.
-        var pool = new WaveRecordings(tracksById.Values.Where(track => recordings.Find(track) is null));
+        var unused = Unused(tracksById.Values, used).ToArray();
+        var pool = new WaveRecordings(unused, Catalog, recordings);
 
-        return Unused(tracksById.Values, used)
+        return unused
             .OrderByDescending(track => scores[track.TrackId])
-            .DistinctBy(track => recordings.Find(track) ?? pool.Find(track))
+            .DistinctBy(pool.Find)
             .OrderBy(track => -Math.Log(1 - random.NextDouble()) / Weight(track, scores[track.TrackId]))
             .ToList();
     }

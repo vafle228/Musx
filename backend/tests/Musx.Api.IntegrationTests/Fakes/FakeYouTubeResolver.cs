@@ -17,6 +17,8 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
     public int RequestCount { get; private set; }
     public string? VideoId { get; private set; }
     public Dictionary<string, string> Titles { get; } = [];
+    public Dictionary<string, TimeSpan> Durations { get; } = [];
+    public string? Channel { get; set; }
     public Exception? Failure { get; set; }
     public Exception? FirstFailure { get; set; }
     public TaskCompletionSource<CancellationToken>? Pending { get; set; }
@@ -40,10 +42,10 @@ public sealed class FakeYouTubeResolver : IYouTubeResolver
         return new AudioStream(
             Titles.GetValueOrDefault(videoId, "Song"),
             "Artist",
-            TimeSpan.FromMinutes(cdn.LongMix ? 90 : 3),
+            Durations.GetValueOrDefault(videoId, TimeSpan.FromMinutes(cdn.LongMix ? 90 : 3)),
             new Uri("https://example.googlevideo.com/audio"),
             cdn.SizeBytes,
             "Test",
-            clock.GetUtcNow().AddHours(2));
+            clock.GetUtcNow().AddHours(2), Channel: Channel);
     }
 }

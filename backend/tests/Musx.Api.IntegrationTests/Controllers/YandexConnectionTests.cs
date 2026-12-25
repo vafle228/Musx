@@ -9,6 +9,7 @@ using Musx.Api.IntegrationTests.Fixtures;
 using Musx.Api.Models.Requests;
 using Musx.Api.Models.Responses;
 using Musx.Api.Settings;
+using Musx.Core.Catalog;
 using Musx.Infrastructure.Providers.Yandex.Interfaces;
 using Musx.Infrastructure.Providers.Yandex.Models;
 using Musx.Infrastructure.Providers.YouTube.Exceptions;
@@ -278,6 +279,30 @@ public sealed class YandexConnectionTests : AccountFixture
         page.Alternatives.Should().BeNull();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task StartWave_SelectsPreferredAvailablePublication_WhenTheCatalogConfirmsAPair(bool previewOnly)
+    {
+        await ConnectAsync();
+        Search.Results = [new(VideoId, "Film", "Artist", TimeSpan.FromSeconds(286), "music")];
+        login.Music.SearchResults = [new("42", "Audio", "Artist", TimeSpan.FromSeconds(258), null)];
+        login.Music.Preview = previewOnly;
+        Catalog.Snapshot = CatalogSnapshot.Create([(VideoId, TrackId, true)]);
+        Catalog.Publications = [new(TrackId, "Audio", "Artist", SourceId, [new Source(SourceId, 258_000, "yandex")], "music")];
+        var request = new PrepareRequest(new Target("wave", MoodId: "focus"), PreferredProvider: "yandex");
+
+        var prepared = await PrepareAsync(request);
+        using var response = await ActivateAsync(prepared, 0);
+        response.EnsureSuccessStatusCode();
+        var queue = (await response.Content.ReadFromJsonAsync<PlaybackQueue>())!;
+
+        var expected = previewOnly ? VideoId : TrackId;
+        prepared.Track.TrackId.Should().Be(expected);
+        queue.Current!.Track.TrackId.Should().Be(expected);
+        queue.Current.SourceId.Should().Be(previewOnly ? "yt_" + VideoId : SourceId);
+        queue.Upcoming.Should().NotContain(item => item.Track.TrackId == TrackId || item.Track.TrackId == VideoId);
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task Wave_DropsMatchingPublicationFromUpcoming_ButKeepsTheLiveVersion(bool skipped)
@@ -366,7 +391,50 @@ public sealed class YandexConnectionTests : AccountFixture
 
         using var response = await Client.PostAsJsonAsync("/search", new { query = "mix" });
 
-        (await response.Content.ReadFromJsonAsync<SearchPage>())!.Items.Select(t => t.TrackId).Should().Equal(TrackId, "ym:57");
+        var page = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+        page.Items.Select(t => t.TrackId).Should().Equal(TrackId, "ym:57");
+        page.Partial.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task Search_PreservesRowOrder_WhenPreferredProviderChanges()
+    {
+        await ConnectAsync();
+        Catalog.Hits = [];
+        Catalog.Snapshot = CatalogSnapshot.Create([(VideoId, TrackId, true)]);
+        Search.Results =
+        [
+            new(VideoId, "Sun", "Mira", TimeSpan.FromSeconds(208), "music"),
+            new("anotherid01", "Moon", "Mira", TimeSpan.FromSeconds(196), "music")
+        ];
+        login.Music.SearchResults = [new("42", "Sun", "Mira", TimeSpan.FromMinutes(3), null)];
+
+        using var first = await Client.PostAsJsonAsync("/search", new { query = "Mira", preferredProvider = "youtube" });
+        using var second = await Client.PostAsJsonAsync("/search", new { query = "Mira", preferredProvider = "yandex" });
+        var youtube = (await first.Content.ReadFromJsonAsync<SearchPage>())!;
+        var yandex = (await second.Content.ReadFromJsonAsync<SearchPage>())!;
+
+        youtube.Items.Select(track => track.TrackId).Should().Equal(VideoId, "anotherid01");
+        yandex.Items.Select(track => track.TrackId).Should().Equal(TrackId, "anotherid01");
+        yandex.Confirmed.Should().Equal(TrackId);
+        yandex.Variants![TrackId].Should().ContainSingle().Which.TrackId.Should().Be(VideoId);
+        Catalog.Observed.Should().Contain(track => track.TrackId == TrackId);
+    }
+
+    [Test]
+    public async Task Search_ShowsCatalogResultsWithWarning_WhenBothProvidersFail()
+    {
+        await ConnectAsync();
+        Catalog.Hits = [new(new Track(TrackId, "Sun", "Mira", SourceId, [new Source(SourceId, 180_000, "yandex")]), true)];
+        Search.Failure = new YouTubeException(YouTubeErrorCode.ProviderUnavailable);
+        login.Music.Offline = true;
+
+        using var response = await Client.PostAsJsonAsync("/search", new { query = "Sun" });
+        var page = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+
+        page.Items.Should().ContainSingle().Which.TrackId.Should().Be(TrackId);
+        page.Partial.Should().BeTrue();
+        page.YandexConnected.Should().BeTrue();
     }
 
     [Test]

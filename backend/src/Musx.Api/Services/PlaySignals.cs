@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
 using Musx.Core.Playback;
 using Musx.Infrastructure.Persistence;
 using Listening = Musx.Core.Entities.Listening;
@@ -17,13 +18,16 @@ public sealed class PlaySignals
     private readonly AppDbContext database;
     private readonly IMemoryCache cache;
     private readonly WaveCatalog catalog;
+    private readonly IMusicCatalog musicCatalog;
     private readonly TimeProvider clock;
 
-    public PlaySignals(AppDbContext database, IMemoryCache cache, WaveCatalog catalog, TimeProvider clock)
+    public PlaySignals(AppDbContext database, IMemoryCache cache, WaveCatalog catalog, TimeProvider clock,
+        IMusicCatalog musicCatalog)
     {
         this.database = database;
         this.cache = cache;
         this.catalog = catalog;
+        this.musicCatalog = musicCatalog;
         this.clock = clock;
     }
 
@@ -43,6 +47,7 @@ public sealed class PlaySignals
         if (found is not null)
             known.Add(TrackFactory.Candidate(found));
 
+        var snapshot = await musicCatalog.SnapshotAsync(cancellationToken);
         if (owner.Guest)
         {
             // Старый гостевой клиент передаёт лайки только при подготовке.
@@ -51,43 +56,46 @@ public sealed class PlaySignals
 
             var likes = likedIds.Where(id => !TrackFactory.IsYandex(id)).Select(id => catalog.Find(owner, id))
                 .OfType<Track>().Select(TrackFactory.Candidate);
-            var profile = new WaveProfile(GuestRows(owner), [], likedIds, [], clock.GetUtcNow(), known.Concat(likes));
+            var profile = new WaveProfile(GuestRows(owner), [], likedIds, [], clock.GetUtcNow(), known.Concat(likes),
+                catalog: snapshot);
 
             return profile.Category(playing);
         }
 
-        // Для первого отчёта достаточно публикаций с тем же ID или близкой длительностью.
+        // Подтверждённый клип со вступлением может быть длиннее студийной версии на десятки секунд.
+        var ids = snapshot.Members(track.TrackId).ToArray();
         var durations = known.Select(item => item.Recording?.DurationMs).OfType<long>().DefaultIfEmpty().ToArray();
         var min = durations.Min() - Recording.DurationToleranceMs;
         var max = durations.Max() + Recording.DurationToleranceMs;
         var saved = await database.CollectionTracks.AsNoTracking()
             .Where(row => row.UserId == owner.Id && row.PlaylistId == null
-                && (row.TrackId == track.TrackId || row.DurationMs >= min && row.DurationMs <= max))
+                && (ids.Contains(row.TrackId) || row.DurationMs >= min && row.DurationMs <= max))
             .ToArrayAsync(cancellationToken);
         if (saved.Select(row => TrackFactory.Candidate(CollectionFactory.ToTrack(row)))
-            .Any(like => known.Any(like.SameRecording)))
+            .Any(like => known.Any(item => like.SameRecording(item, snapshot))))
             return WaveCategories.Favorite;
 
         var history = await database.Listenings.AsNoTracking()
             .Where(row => row.UserId == owner.Id && row.ListenedMs > 0
-                && (row.TrackId == track.TrackId || row.DurationMs >= min && row.DurationMs <= max))
+                && (ids.Contains(row.TrackId) || row.DurationMs >= min && row.DurationMs <= max))
             .ToArrayAsync(cancellationToken);
 
         // Между планированием очереди и первым звуком слушатель мог перенести или удалить историю.
-        var imports = await MatchingImportsAsync(owner.Id, track.TrackId, min, max, cancellationToken);
+        var imports = await MatchingImportsAsync(owner.Id, ids, min, max, cancellationToken);
         return history.Length == 0 && imports.Length == 0 ? WaveCategories.New
-            : new WaveProfile(history, [], [], [], clock.GetUtcNow(), known, imports: imports).Category(playing);
+            : new WaveProfile(history, [], [], [], clock.GetUtcNow(), known, imports: imports, catalog: snapshot)
+                .Category(playing);
     }
 
     private async Task<WaveImport[]> MatchingImportsAsync(
-        Guid userId, string trackId, long min, long max, CancellationToken cancellationToken)
+        Guid userId, string[] ids, long min, long max, CancellationToken cancellationToken)
     {
         // Не передаём всю историю из PostgreSQL при каждом новом треке.
         var history = await database.Database.SqlQuery<string?>($"""
             SELECT jsonb_object_agg(event.key, event.value)::text AS "Value"
             FROM "TasteImports" i CROSS JOIN LATERAL jsonb_each(i."History") AS event
             WHERE i."UserId" = {userId} AND i."Source" = {TasteImportService.Provider}
-              AND (event.value->'Track'->>'TrackId' = {trackId}
+              AND (event.value->'Track'->>'TrackId' = ANY({ids})
                 OR (event.value->'Track'->'Sources'->0->>'DurationMs')::bigint BETWEEN {min} AND {max})
             """).SingleAsync(cancellationToken);
 

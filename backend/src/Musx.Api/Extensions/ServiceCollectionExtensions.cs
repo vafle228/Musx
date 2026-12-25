@@ -9,11 +9,13 @@ using Musx.Api.Mappers;
 using Musx.Api.Models.Requests;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
+using Musx.Api.Services.Interfaces;
 using Musx.Api.Settings;
 using Musx.Core.Entities;
 using Musx.Infrastructure.Mail;
 using Musx.Infrastructure.Mail.Interfaces;
 using Musx.Infrastructure.Persistence;
+using Musx.Infrastructure.Persistence.Catalog;
 using Musx.Infrastructure.Providers;
 using Musx.Infrastructure.Providers.Yandex;
 using Musx.Infrastructure.Providers.Yandex.Interfaces;
@@ -171,6 +173,11 @@ public static class ServiceCollectionExtensions
 
     private static IServiceCollection AddSearch(this IServiceCollection services) =>
         services
+            .AddScoped<CatalogStore>()
+            .AddScoped<DecisionImporter>()
+            .AddSingleton<MusicCatalog>()
+            .AddSingleton<IMusicCatalog>(provider => provider.GetRequiredService<MusicCatalog>())
+            .AddHostedService(provider => provider.GetRequiredService<MusicCatalog>())
             .AddKeyedSingleton(SearchService.LimiterKey, (_, _) => new ConcurrencyLimiter(new ConcurrencyLimiterOptions
             {
                 PermitLimit = 2,
@@ -187,7 +194,8 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<IYouTubeResolver>(CreateResolver);
         services.AddSingleton<IYouTubeSearch>(provider =>
-            new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable));
+            new YouTubeSearch(provider.GetRequiredService<IOptions<YouTubeSettings>>().Value.Executable,
+                provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<MusicCatalog>().CloseManyAsync));
 
         services.AddOptions<YandexSettings>().Bind(configuration.GetSection(YandexSettings.SectionName)).ValidateOnStart();
         services.AddSingleton<IYandexAuthorization>(provider =>
@@ -219,6 +227,6 @@ public static class ServiceCollectionExtensions
         var settings = provider.GetRequiredService<IOptions<YouTubeSettings>>().Value;
         var clock = provider.GetRequiredService<TimeProvider>();
 
-        return new YouTubeResolver(settings.Executable, clock);
+        return new YouTubeResolver(settings.Executable, clock, provider.GetRequiredService<MusicCatalog>().CloseAsync);
     }
 }

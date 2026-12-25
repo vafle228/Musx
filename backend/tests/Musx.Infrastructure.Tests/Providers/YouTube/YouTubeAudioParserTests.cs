@@ -29,6 +29,16 @@ public class YouTubeAudioParserTests
         unavailable.Should().Be(expected);
     }
 
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Private video. Sign in", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: This video has been removed by the uploader", true)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Video unavailable", false)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: Requested format is not available.", false)]
+    [TestCase("ERROR: [youtube] AAAAAAAAAAA: This video is unavailable in your country", false)]
+    public void IsClosed_RequiresExplicitRemovalOrPrivacy_WhenVideoIsUnavailable(string line, bool closed)
+    {
+        YouTubeAudioParser.IsClosed(line).Should().Be(closed);
+    }
+
     [Test]
     public void Parse_UsesUploaderAsArtist_WhenArtistIsMissing()
     {
@@ -41,7 +51,8 @@ public class YouTubeAudioParserTests
             Url: new Uri(AudioUrl),
             SizeBytes: 975326,
             UserAgent: "MusX test",
-            ExpiresAt: Now.AddHours(2));
+            ExpiresAt: Now.AddHours(2),
+            Channel: "Музыкант");
 
         // Act
         var audio = YouTubeAudioParser.Parse(VideoId, json, Now);

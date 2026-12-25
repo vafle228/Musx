@@ -37,7 +37,9 @@ function Copy({ value, label }: { value: string; label: string }) {
   }}>{message || label}</Button>
 }
 
-export function YandexConnection({ onChange, importer }: { onChange: () => void; importer?: TasteImport }) {
+export function YandexConnection({ onChange, importer, fromSearch }: {
+  onChange: (connected: boolean) => void; importer?: TasteImport; fromSearch?: boolean
+}) {
   const desktop = 'isTauri' in window && window.isTauri === true
   const [status, setStatus] = useState<Status>()
   const [pairing, setPairing] = useState<Pairing>()
@@ -73,7 +75,7 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
       setStatus(state)
       if (afterAction !== undefined && state.connected && !status?.connected) importer?.show(true)
       setError(state.connected === status?.connected ? afterAction ?? '' : '')
-      if (afterAction !== undefined) onChange()
+      if (afterAction !== undefined || (fromSearch && state.connected)) onChange(state.connected)
     } catch {
       if (signal.aborted) return
       setStatus(undefined)
@@ -110,7 +112,7 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
         }
         setStatus(state)
         if (state.connected) importer?.show(true)
-        onChange()
+        onChange(state.connected)
       } catch (error) {
         if (signal.aborted) return
         void checkStatus(lifetime.current!.signal,
@@ -141,7 +143,7 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
         await request(path, timeout(signal), 'DELETE')
         if (signal.aborted) return
         setStatus({ enabled: true, connected: false })
-        onChange()
+        onChange(false)
       } else {
         const response = await request(path, timeout(signal), 'POST')
         const data: Pairing = await response.json()
@@ -155,7 +157,8 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
     }
   }
 
-  if (!status && !error) return null
+  if (!status && !error) return fromSearch ? <p role="status">Проверяем подключение…</p> : null
+  if (fromSearch && status && !status.enabled) return <p role="status">Яндекс Музыка отключена на сервере MusX.</p>
   if (status && !status.enabled && !importer?.hasData && !importer?.deleted && !importer?.failed && !importer?.error) return null
   return <section className="yandex-connection" aria-label="Яндекс Музыка">
     <h2 ref={connect} tabIndex={-1}><SourceMark name="Яндекс Музыка" size={28} />Яндекс Музыка</h2>
@@ -163,7 +166,7 @@ export function YandexConnection({ onChange, importer }: { onChange: () => void;
     : !status.enabled ? null : pairing ? <>
       <p>Открой {desktop ? <strong>{pairing.verificationUrl}</strong> :
         <a target="_blank" rel="noreferrer" href={pairing.verificationUrl}>{pairing.verificationUrl}</a>} и введи код.
-        Оставь профиль открытым до подтверждения.</p>
+        {fromSearch ? 'Оставь окно открытым до подтверждения.' : 'Оставь профиль открытым до подтверждения.'}</p>
       <div className="account-actions">
         <code>{pairing.userCode}</code>
         <Copy value={pairing.userCode} label="Скопировать код" />

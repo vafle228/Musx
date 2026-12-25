@@ -26,7 +26,12 @@ public sealed record Recording(string Artist, string Title, long DurationMs)
         if (suffix is not null)
             song = song[..^suffix.Length];
 
-        return song.Length == 0 ? null : new Recording(name, song, durationMs);
+        // Две одинаковые пометки о ремастере не определяют издание. Их связывает только проверенная пара.
+        if (song.Length == 0 || song.Contains("REMASTER", StringComparison.Ordinal)
+            || song.Contains("РЕМАСТЕР", StringComparison.Ordinal))
+            return null;
+
+        return new Recording(name, song, durationMs);
     }
 
     public bool Matches(Recording? other) => other is not null && Artist == other.Artist && Title == other.Title

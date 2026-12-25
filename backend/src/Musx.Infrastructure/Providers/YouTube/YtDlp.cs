@@ -27,19 +27,25 @@ internal static class YtDlp
 
         // stderr может содержать запрос и подписанные ссылки. Сохраняем только признак отказа.
         var unavailable = false;
+        var closed = false;
         var output = new StringBuilder();
         var command = Cli.Wrap(executable)
             .WithArguments(CommonArguments.Concat(arguments).Append("--").Append(target))
             .WithStandardOutputPipe(outputLimit is int limit
                 ? PipeTarget.Create((stream, token) => ReadLimitedAsync(stream, output, limit, token))
                 : PipeTarget.ToStringBuilder(output, Encoding.UTF8))
-            .WithStandardErrorPipe(PipeTarget.ToDelegate(
-                line => unavailable |= YouTubeAudioParser.IsAudioUnavailable(line), Encoding.UTF8))
+            .WithStandardErrorPipe(PipeTarget.ToDelegate(line =>
+            {
+                unavailable |= YouTubeAudioParser.IsAudioUnavailable(line);
+                closed |= YouTubeAudioParser.IsClosed(line);
+            }, Encoding.UTF8))
             .WithValidation(CommandResultValidation.None);
 
         try
         {
             var result = await command.ExecuteAsync(cancellationToken);
+            if (result.ExitCode != 0 && closed)
+                throw new YouTubeException(YouTubeErrorCode.AudioUnavailable) { Closed = true };
             if (result.ExitCode != 0)
                 throw new YouTubeException(unavailable ? YouTubeErrorCode.AudioUnavailable : YouTubeErrorCode.ProviderUnavailable);
 

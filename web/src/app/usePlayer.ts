@@ -7,6 +7,7 @@ import { useMediaSession } from './useMediaSession'
 import { useTastePreview } from './useTastePreview'
 import { useCollection } from './useCollection'
 import { usePreload } from './usePreload'
+import { usePreferredProvider } from './usePreferredProvider'
 import {
   editQueue, readQueue, refreshWave, saveWaveMode, type Edit, type Feedback, type PlaybackQueue,
   type QueueEntry, type WaveMode,
@@ -40,6 +41,11 @@ type Session = {
   earlySkips?: number
 }
 type AdvanceIntent = 'skip' | 'advance' | 'continue'
+type TransitionOptions = {
+  steps?: number
+  rated?: { queue: PlaybackQueue; paused: boolean }
+  failedIds?: string[]
+}
 type Transition = {
   id?: string
   local?: Entry
@@ -53,7 +59,10 @@ type Transition = {
   pause?: boolean
 }
 type Arrange = (state: Session) => Pick<Session, 'queue' | 'past'>
-type Request = { song?: Song; wave?: boolean; local?: Entry; failure?: { message: string; retry: () => void } }
+type Request = {
+  song?: Song; wave?: boolean; local?: Entry
+  failure?: { message: string; retry: () => void; onAlternative?: (song: Song) => void; failedIds?: string[] }
+}
 
 const initial: Session = { queue: [], past: [], position: 0, playing: false, waveMode: 'balanced' }
 const sessionBreakMs = 2 * 60 * 60 * 1000
@@ -103,6 +112,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
   // Пока восстанавливаем профиль, явный запуск и отчёт о звуке уже принадлежат одному сеансу.
   // Фоновый обмен и запись загрузок ждут подтверждения владельца.
   const profileToken = profileReady ? token : undefined
+  const provider = usePreferredProvider(owner)
   const history = useHistory({ token, owner, profileToken }, notify)
   const downloads = useDownloads(owner, profileToken, notify)
   const [session, setSession] = useState<Session>(initial)
@@ -130,7 +140,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
   const guestLikes = useEffectEvent(() => token ? undefined : likedTrackIds)
   const duration = audio && Number.isFinite(audio.duration) ? audio.duration : current?.song.seconds
   const preload = usePreload(session.local ? undefined : audio, playing, position, duration ?? 0, queue, likedTrackIds,
-    !!pending.current, (session.earlySkips ?? 0) >= 2)
+    !!pending.current, (session.earlySkips ?? 0) >= 2, provider.preferredProvider)
 
   useEffect(() => {
     const opening = pending.current?.local ?? request?.local
@@ -201,7 +211,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
 
   // Сохраняем порядок быстрых правок. Даже при смене аккаунта отложенная команда принадлежит
   // старому сеансу. После конфликта перечитываем очередь, не прерывая текущий звук.
-  function run(action: (token: string, signal: AbortSignal) => Promise<void>, fail: (error: string, conflict: boolean) => void) {
+  function run(action: (token: string, signal: AbortSignal) => Promise<void>,
+    fail: (error: string, conflict: boolean, unavailable: boolean) => void) {
     const { signal } = lifetime.current
     const sessionToken = token ?? getToken()
     operations.current = operations.current.then(async () => {
@@ -211,7 +222,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       } catch (error) {
         if (signal.aborted) return
         const conflict = error instanceof ApiError && error.status === 409
-        fail(message(error), conflict)
+        const sourceTimedOut = error instanceof ApiError && error.code === 'timeout'
+        fail(message(error), conflict, trackUnavailable(error) || sourceTimedOut)
         if (conflict) {
           revision.current = undefined
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
@@ -233,7 +245,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
     const next = snapshot.upcoming[0]
     if (next && audio && endedDuringUpdate.current === audio && !changedPlayback(session, snapshot)
       && !pending.current && !advancingAfterFeedback())
-      switchTo({ type: 'entry' }, asEntry(next).song, 'advance', 1)
+      switchTo({ type: 'entry' }, asEntry(next).song, 'advance', { steps: 1 })
   }
 
   // Подбор может ждать ответа площадок. Ни запуск, ни правки очереди его не ждут.
@@ -328,8 +340,8 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       const action = finishFeedback()
       if (feedback && action !== 'superseded' && !pending.current) {
         const next = queue.upcoming[0]
-        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback', 1,
-          { queue, paused: action === 'pause' })
+        if (next) switchTo({ type: 'entry', entryId: next.entryId }, asEntry(next).song, 'feedback',
+          { steps: 1, rated: { queue, paused: action === 'pause' } })
         else {
           audio?.pause()
           setSession(s => ({ ...s, playing: false }))
@@ -361,7 +373,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       if (!advance) return
       pending.current = null
       if (changedPlayback(session, latest)) return
-      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', 1)
+      if (latest.upcoming.length) switchTo({ type: 'entry' }, asEntry(latest.upcoming[0]).song, 'advance', { steps: 1 })
     }, error => {
       if (controller.signal.aborted) return
       if (advance) pending.current = null
@@ -370,7 +382,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
   }
 
   function switchTo(target: Target, song?: Song, intent?: AdvanceIntent | 'restart' | 'feedback' | 'resume',
-    steps?: number, rated?: { queue: PlaybackQueue; paused: boolean }) {
+    { steps, rated, failedIds = [] }: TransitionOptions = {}) {
     const resumeAccount = !!token && target.type === 'current'
     const autoAdvance = !!token && intent === 'advance'
     const checkRestart = target.type === 'wave' && intent !== 'restart'
@@ -391,9 +403,12 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
       audio.pause()
     }
     const onCommit = () => { command.committing = true }
-    const sourceId = target.type === 'track' || target.type === 'wave' ? song?.sourceId : undefined
+    const chosenTrack = 'trackId' in target && target.trackId
+    const sourceId = chosenTrack ? song?.sourceId : undefined
     const version = rated?.queue.revision ?? session.version
-    const prepared = id && version !== undefined ? preload.take(id, version, controller.signal) : undefined
+    // Билет исходной позиции не подтверждает ручной выбор другой публикации.
+    const prepared = id && version !== undefined && !chosenTrack
+      ? preload.take(id, version, controller.signal, song?.trackId) : undefined
     if (prepared || (audio && intent === 'resume')) {
       // На готовом переходе не показываем вспышку индикатора загрузки.
       window.setTimeout(() => {
@@ -467,6 +482,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
           try {
             result = await prepareAudio({
               target, sourceId, skippedEntryId, advanceCount: command.steps,
+              preferredProvider: target.type === 'wave' || command.steps ? provider.preferredProvider : undefined,
               likedTrackIds: likedTrackIds.length ? likedTrackIds : undefined,
             }, signal, token, snapshot, current, onCommit)
           } catch (error) {
@@ -514,14 +530,26 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
         feedback: s.feedback,
       }))
       library.updateMetadata(next.song)
-    }, (message, conflict) => {
+    }, (message, conflict, unavailable) => {
       if (controller.signal.aborted) return
       pending.current = null
       if ((resumeAccount || autoAdvance) && conflict) {
         setRequest(undefined)
         return notify?.(message)
       }
-      setRequest({ song, failure: { message, retry: () => switchTo(target, song, intent, command.steps) } })
+      const manual = !command.steps && target.type !== 'list' && (target.type !== 'wave' || !!target.trackId)
+      function chooseAlternative(other: Song) {
+        if (!other.trackId || !song?.trackId) return
+        const options = { failedIds: [...failedIds, song.trackId] }
+        if (target.type === 'wave' || target.type === 'entry' || target.type === 'previous')
+          return switchTo({ ...target, trackId: other.trackId }, other, intent, options)
+        // У другой публикации может быть вступление. Начинаем с нуля даже при сбое продолжения.
+        switchTo({ type: 'track', trackId: other.trackId }, other, undefined, options)
+      }
+      setRequest({ song, failure: {
+        message, failedIds, retry: () => switchTo(target, song, intent, { steps: command.steps, failedIds }),
+        onAlternative: manual && unavailable && !command.committing ? chooseAlternative : undefined,
+      } })
     })
   }
 
@@ -775,7 +803,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
 
   function advance(steps: number, intent: AdvanceIntent) {
     const next = queue[steps - 1]
-    if (next) switchTo({ type: 'entry' }, next.song, intent, steps)
+    if (next) switchTo({ type: 'entry' }, next.song, intent, { steps })
   }
 
   function skip(index?: number, ended = false) {
@@ -942,7 +970,7 @@ export function usePlayer(token?: string, notify?: (text: string) => void, { own
     next: controls.onNext, previous: controls.onPrevious, seek,
   })
 
-  return { ...session, preview, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
+  return { ...session, provider, preview, controls, library, likes, like, liked, select, isCurrent, setSource, volume, setVolume,
     waveMode: pendingMode ?? session.waveMode, changeWaveMode: (mode: WaveMode) => { void updateWave(mode) },
     seek, shuffle, toggleMute: () => setVolume(volume ? 0 : lastVolume.current),
     repeat: !!session.repeat, toggleRepeat: () => setSession(s => ({ ...s, repeat: !s.repeat })),

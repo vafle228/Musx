@@ -9,4 +9,6 @@ public sealed record AudioStream(
     string UserAgent,
     DateTimeOffset ExpiresAt,
     string ContentType = "audio/mp4",
-    string? CoverUrl = null);
+    string? CoverUrl = null,
+    string? Availability = null,
+    string? Channel = null);

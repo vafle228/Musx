@@ -1,3 +1,5 @@
+using Musx.Core.Catalog;
+
 namespace Musx.Core.Playback;
 
 public sealed record WaveCandidate(string TrackId, string Artist, string Kind, bool Manual = false, Recording? Recording = null)
@@ -6,6 +8,9 @@ public sealed record WaveCandidate(string TrackId, string Artist, string Kind, b
 
     public bool SameRecording(WaveCandidate other) =>
         TrackId == other.TrackId || Recording?.Matches(other.Recording) == true;
+
+    public bool SameRecording(WaveCandidate other, CatalogSnapshot catalog) =>
+        catalog.Same(TrackId, other.TrackId) ?? SameRecording(other);
 
     public static string NormalizeArtist(string artist)
     {

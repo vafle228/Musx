@@ -35,4 +35,14 @@ public sealed class SearchController : ControllerBase
     [ProducesProblem(Status503ServiceUnavailable)]
     public Task<SearchPage> SearchAsync([FromBody] SearchRequest request, CancellationToken cancellationToken) =>
         search.SearchAsync(session.Owner, request, cancellationToken);
+
+    [HttpGet("alternatives", Name = "GetPlaybackAlternatives")]
+    [EndpointSummary("Найти доступные подтверждённые замены выбранной публикации")]
+    [ProducesResponseType<Track[]>(Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesProblem(Status400BadRequest)]
+    [ProducesProblem(Status401Unauthorized)]
+    [ProducesProblem(Status429TooManyRequests)]
+    [ProducesProblem(Status503ServiceUnavailable)]
+    public Task<Track[]> GetAlternativesAsync([FromQuery] string trackId, CancellationToken cancellationToken) =>
+        search.GetAlternativesAsync(session.Owner, trackId, cancellationToken);
 }

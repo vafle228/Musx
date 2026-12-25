@@ -26,6 +26,22 @@ public sealed class YouTubeAlbumParserTests
     }
 
     [Test]
+    public void Parse_ReportsClosedVideos_WhenTheAlbumHasNoPlayableTracks()
+    {
+        var closed = new HashSet<string>();
+        const string output = """
+            {"id":"mx34audio01","availability":"unlisted"}
+            {"id":"mx34audio02","availability":"private"}
+            ALBUM {"id":"PLabcdefghijklmnop","title":"Концерт","availability":"public"}
+            """;
+
+        var parse = () => YouTubeAlbumParser.Parse(PlaylistId, output, closed);
+
+        parse.Should().Throw<YouTubeException>().Which.Code.Should().Be(YouTubeErrorCode.AudioUnavailable);
+        closed.Should().BeEquivalentTo("mx34audio01", "mx34audio02");
+    }
+
+    [Test]
     public void Parse_PreservesOrderAndArtist_WhenSomeEntriesCannotPlay()
     {
         const string output = """

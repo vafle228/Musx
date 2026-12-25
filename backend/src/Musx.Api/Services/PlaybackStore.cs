@@ -5,6 +5,8 @@ using Musx.Api.Exceptions;
 using Musx.Api.Factories;
 using Musx.Api.Models;
 using Musx.Api.Models.Responses;
+using Musx.Api.Services.Interfaces;
+using Musx.Core.Catalog;
 using Musx.Core.Exceptions;
 using Musx.Infrastructure.Persistence;
 using Musx.Infrastructure.Persistence.Configurations;
@@ -20,16 +22,18 @@ public sealed class PlaybackStore
     private readonly IMemoryCache cache;
     private readonly YandexConnections connections;
     private readonly PlaySignals signals;
+    private readonly IMusicCatalog catalog;
     private readonly TimeProvider clock;
 
     public PlaybackStore(AppDbContext database, PlaybackTickets tickets, IMemoryCache cache, YandexConnections connections,
-        PlaySignals signals, TimeProvider clock)
+        PlaySignals signals, TimeProvider clock, IMusicCatalog catalog)
     {
         this.database = database;
         this.tickets = tickets;
         this.cache = cache;
         this.connections = connections;
         this.signals = signals;
+        this.catalog = catalog;
         this.clock = clock;
     }
 
@@ -205,8 +209,9 @@ public sealed class PlaybackStore
             if (preparationId is not null)
             {
                 activation = tickets.PrepareActivation(owner, preparationId, next, session.Queue.Revision);
-                var selected = TrackFactory.Candidate(next.Queue.Current!.Track).Recording;
-                next = Activate(activation, session, next);
+                var snapshot = await catalog.SnapshotAsync(cancellationToken);
+                var selected = TrackFactory.Candidate(activation.Replacement ?? next.Queue.Current!.Track).Recording;
+                next = Activate(activation, session, next, snapshot);
                 var current = next.Queue.Current!;
                 // Радио может не вернуть исходную карточку в следующей выдаче.
                 var audio = TrackFactory.Candidate(current.Track).Recording;
@@ -305,11 +310,24 @@ public sealed class PlaybackStore
         }
     }
 
-    private static PlaybackSession Activate(Reservation item, PlaybackSession session, PlaybackSession next)
+    private static PlaybackSession Activate(
+        Reservation item, PlaybackSession session, PlaybackSession next, CatalogSnapshot snapshot)
     {
         var selected = next.Queue.Current!;
         var resume = selected.EntryId == session.Queue.Current?.EntryId;
-        var entry = selected with { Track = item.Preparation.Track, EntryId = resume ? selected.EntryId : item.Id };
+        var track = item.Preparation.Track;
+        var automatic = !resume && selected is { Origin: "wave", Explicit: false, Pinned: false };
+
+        // Решение могло измениться после выдачи билета, пока клиент наполнял буфер.
+        if (item.Replacement is not null && snapshot.Same(selected.Track.TrackId, track.TrackId) != true
+            || (automatic || item.Replacement is not null) && snapshot.Hidden(track.TrackId))
+            throw new PlaybackException(PlaybackErrorCode.QueueChanged);
+
+        var entry = selected with
+        {
+            Track = track, SourceId = item.Preparation.SourceId, SelectionMode = item.Preparation.SelectionMode,
+            EntryId = resume ? selected.EntryId : item.Id
+        };
         var recent = resume ? session.Recent : session.Recent.Append(entry.Track).TakeLast(PlaybackSession.RecentLimit).ToArray();
         var upcoming = next.Queue.Upcoming;
         if (!resume && entry.Explicit && next.Queue.WaveActive)
@@ -317,7 +335,7 @@ public sealed class PlaybackStore
             // При открытии старой ссылки название и длительность могли стать известны только после подготовки.
             var playing = TrackFactory.Candidate(entry.Track);
             upcoming = upcoming.Where(other => other.Origin != "wave" || other.Pinned
-                || !playing.SameRecording(TrackFactory.Candidate(other.Track))).ToArray();
+                || !playing.SameRecording(TrackFactory.Candidate(other.Track), snapshot)).ToArray();
         }
 
         return next with
