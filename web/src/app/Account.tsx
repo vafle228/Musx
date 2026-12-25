@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, IconButton, MusXLogo, type AppearanceValue } from '@musx/design'
 import { ApiError, request } from './api'
 import { useMusic } from './music'
-import { AppearancePanel, Settings, Summary } from './Settings'
+import { AppearancePanel, ProvidersPanel, Settings, Summary } from './Settings'
 import { TasteProfile } from './Taste'
 import type { Taste } from './useTaste'
 import type { Session, useAccount } from './useAccount'
@@ -48,6 +48,7 @@ export function AccountPanel({ account, open, preferences, taste }: {
       <Button onClick={() => open('login')}>Войти</Button>
       <Button variant="secondary" onClick={() => open('register')}>Создать аккаунт</Button>
     </div>
+    <ProvidersPanel />
     <AppearancePanel preferences={preferences} />
   </>
 

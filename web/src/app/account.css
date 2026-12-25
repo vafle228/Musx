@@ -58,6 +58,39 @@
   font-size: var(--mx-type-body);
 }
 .settings-nav [aria-pressed="true"] { background: var(--mx-selected); }
+.provider-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mx-space-3);
+  flex-wrap: wrap;
+  font-weight: var(--mx-weight-medium);
+}
+.provider-choice {
+  position: relative;
+  width: min(100%, 280px);
+  background: var(--mx-hover);
+  border-radius: var(--mx-radius-field);
+}
+.provider-choice > svg { pointer-events: none; position: absolute; top: 50%; transform: translateY(-50%); }
+.provider-choice > svg:first-child { left: var(--mx-space-4); }
+.provider-choice > svg:last-child { right: var(--mx-space-4); }
+.provider-choice select {
+  appearance: none;
+  min-height: var(--mx-target);
+  padding: 0 44px 0 var(--mx-space-4);
+  width: 100%;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.provider-choice svg + select { padding-left: 44px; }
+.provider-choice option { background: var(--mx-surface); }
+.provider-settings .yandex-connection { border-top: 1px solid var(--mx-line); padding-top: var(--mx-space-4); }
+@media (max-width: 540px) { .provider-choice { width: 100%; } }
 .profile .account-settings h2 { margin-block: var(--mx-space-1) var(--mx-space-4); }
 .profile-editor {
   display: grid;

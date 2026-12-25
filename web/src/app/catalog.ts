@@ -15,12 +15,23 @@ function song(title: string, artist: string, album: string, cover: string, secon
     source: { name: source }, sources: [source, ...alternatives] }
 }
 
-export type Song = ReturnType<typeof song> & { trackId?: string; sourceId?: string; largeCover?: string; kind?: string }
 export type Provider = 'youtube' | 'yandex'
+type SourceData = {
+  durationMs: number
+  provider?: Provider
+  channel?: string | null
+  kind?: string
+  official?: boolean
+  introMs?: number
+  available?: boolean
+}
+export type Song = ReturnType<typeof song> & {
+  trackId?: string; sourceId?: string; largeCover?: string; kind?: string; publication?: SourceData
+}
 export type TrackData = {
   title: string
   artist: string
-  sources: { durationMs: number; provider?: Provider }[]
+  sources: SourceData[]
   trackId: string
   defaultSourceId: string
   coverUrl?: string | null

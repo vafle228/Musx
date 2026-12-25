@@ -11,6 +11,7 @@ export type Target =
 
 type PrepareRequest = {
   target: Target
+  preferredProvider?: Provider
   sourceId?: string
   likedTrackIds?: string[]
   skippedEntryId?: string
@@ -18,15 +19,40 @@ type PrepareRequest = {
   preload?: boolean
 }
 
-export async function searchTracks(query: string, signal: AbortSignal, provider?: Provider) {
-  const response = await request('/search', signal, 'POST', { query, provider })
-  const { items, yandexConnected, alternatives }: {
-    items: TrackData[]; yandexConnected?: boolean; alternatives?: Record<string, TrackData> | null
-  } = await response.json()
-  return {
-    songs: items.map(trackSong), yandexConnected: yandexConnected === true,
-    alternatives: new Map(Object.entries(alternatives ?? {}).map(([id, track]) => [id, trackSong(track)])),
+type SearchPage = {
+  items: TrackData[]
+  yandexConnected?: boolean
+  partial?: boolean
+  variants?: Record<string, TrackData[]> | null
+  alternatives?: Record<string, TrackData> | null
+}
+
+function searchSong(track: TrackData): Song {
+  return { ...trackSong(track), publication: track.sources[0] }
+}
+
+export async function searchTracks(query: string, signal: AbortSignal, provider?: Provider, preferredProvider?: Provider) {
+  const response = await request('/search', signal, 'POST', { query, provider, preferredProvider })
+  const { items, yandexConnected, alternatives, variants, partial }: SearchPage = await response.json()
+  const options = new Map<string, Song[]>()
+  for (const { trackId } of items) {
+    const other = alternatives?.[trackId]
+    const cards = variants?.[trackId] ?? (other ? [other] : [])
+    if (cards.length) options.set(trackId, cards.map(searchSong))
   }
+  return {
+    songs: items.map(searchSong), yandexConnected: yandexConnected === true, partial, options,
+  }
+}
+
+export async function findAlternative(trackId: string, signal: AbortSignal, preferredProvider?: Provider) {
+  const response = await request('/search/alternatives?trackId=' + encodeURIComponent(trackId), signal)
+  const tracks: TrackData[] = await response.json()
+  const available = tracks.filter(track => track.trackId !== trackId && track.sources[0].available !== false)
+  const preferred = preferredProvider ? available.filter(track => track.sources[0].provider === preferredProvider) : []
+  const options = preferred.length ? preferred : available
+  const best = options.find(track => track.sources[0].official && track.sources[0].kind === 'audio') ?? options[0]
+  return best && searchSong(best)
 }
 
 export function release(audio: HTMLAudioElement) {

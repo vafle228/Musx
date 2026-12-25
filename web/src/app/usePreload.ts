@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getToken } from './api'
+import type { Provider } from './catalog'
 import { PreloadWindow } from './preload'
 import type { Entry } from './usePlayer'
 
@@ -18,7 +19,7 @@ function bufferedSeconds(audio: HTMLAudioElement) {
 
 export function usePreload(
   audio: HTMLAudioElement | undefined, playing: boolean, position: number, duration: number,
-  queue: Entry[], likedTrackIds: string[], busy: boolean, rapid: boolean,
+  queue: Entry[], likedTrackIds: string[], busy: boolean, rapid: boolean, preferredProvider?: Provider,
 ) {
   const [pool] = useState(() => new PreloadWindow())
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
@@ -28,7 +29,7 @@ export function usePreload(
   const likes = likedTrackIds.join(',')
   const token = getToken()
 
-  useEffect(() => () => pool.clear(), [pool, token, likes, economy])
+  useEffect(() => () => pool.clear(), [pool, token, likes, economy, preferredProvider])
 
   useEffect(() => {
     if (!audio || !ids) return pool.clear()
@@ -40,7 +41,7 @@ export function usePreload(
     }
     const buffered = bufferedSeconds(audio)
     if (busy || buffered < 4) return pool.pause()
-    pool.sync({ ids: ids.split(','), token, likes, economy, rapid: rapid && !single, buffered })
-  }, [pool, audio, playing, position, busy, ids, token, likes, economy, rapid, single])
+    pool.sync({ ids: ids.split(','), token, likes, economy, rapid: rapid && !single, buffered, preferredProvider })
+  }, [pool, audio, playing, position, busy, ids, token, likes, economy, rapid, single, preferredProvider])
   return pool
 }

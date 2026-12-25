@@ -1,4 +1,5 @@
 import { ApiError, request } from './api'
+import type { Provider } from './catalog'
 import { activate, reserveAudio, stageAudio, type Prepared, type Ticket } from './playbackApi'
 
 const renewalMs = 12_000
@@ -17,6 +18,7 @@ type Slot = {
 
 type Plan = {
   ids: string[]
+  preferredProvider?: Provider
   token: string
   likes: string
   economy: boolean
@@ -95,7 +97,7 @@ export class PreloadWindow {
         const controller = new AbortController()
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)])
         const reserved = reserveAudio({
-          target: { type: 'entry', entryId: id }, preload: true,
+          target: { type: 'entry', entryId: id }, preload: true, preferredProvider: this.plan.preferredProvider,
           likedTrackIds: likes ? likes.split(',') : undefined,
         }, signal, token).catch(() => undefined)
         const created: Slot = { controller, reserved, loading: true }
@@ -134,7 +136,7 @@ export class PreloadWindow {
   }
 
   // С момента выбора за отмену отвечает команда плеера. Уже начатый запрос к источнику продолжается.
-  take(id: string, revision: number, cancel: AbortSignal) {
+  take(id: string, revision: number, cancel: AbortSignal, trackId?: string) {
     this.pause()
     const slot = this.slots.get(id)
     if (!slot) return
@@ -145,6 +147,13 @@ export class PreloadWindow {
       const ticket = await slot.reserved
       if (!ticket || cancel.aborted) {
         cancel.removeEventListener('abort', abort)
+        return
+      }
+      // Волна могла подготовить замену. При выборе строки нужен именно указанный трек.
+      const replacement = trackId && ticket.track?.trackId !== trackId
+      if (replacement && !step.advanceCount) {
+        cancel.removeEventListener('abort', abort)
+        discard(slot)
         return
       }
       const deadline = window.setTimeout(() => slot.controller.abort(), bufferGraceMs)
@@ -160,6 +169,9 @@ export class PreloadWindow {
         onCommit()
         return await activate(ready, revision, signal, step)
       } catch (error) {
+        // 409 для замены может означать отзыв подтверждения. Сохраняем текущий звук
+        // и перечитываем очередь без повторной попытки переключиться.
+        if (replacement && error instanceof ApiError && error.status === 409) throw error
         // Повторяем только при явном отказе. После потери ответа PUT мог уже сменить трек.
         if (!(error instanceof ApiError && [404, 409, 410].includes(error.status))) throw error
       }

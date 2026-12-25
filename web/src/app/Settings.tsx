@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { Appearance, Button, Icon } from '@musx/design'
+import { Appearance, Button, Icon, SourceMark } from '@musx/design'
+import { useMusic } from './music'
+import { YandexConnection } from './YandexConnection'
 import { ApiError } from './api'
 import type { Profile, useAccount } from './useAccount'
 import type { useAppearance } from './useAppearance'
@@ -133,10 +135,36 @@ function EditProfile({ profile, save }: { profile: Profile; save: SaveProfile })
   </form>
 }
 
+export function ProvidersPanel() {
+  const { player } = useMusic()
+  const { preferredProvider, changeProvider, saveFailed } = player.provider
+  return <section className="provider-settings">
+    <h2>Площадки</h2>
+    <label>
+      Любимая площадка
+      <span className="provider-choice">
+        {preferredProvider && <SourceMark name={preferredProvider === 'youtube' ? 'YouTube' : 'Яндекс Музыка'} />}
+        <select value={preferredProvider ?? ''} onChange={event => {
+          const value = event.target.value
+          changeProvider(value === 'youtube' || value === 'yandex' ? value : undefined)
+        }}>
+          <option value="">Автоматически</option>
+          <option value="youtube">YouTube</option>
+          <option value="yandex">Яндекс Музыка</option>
+        </select>
+        <Icon name="down" />
+      </span>
+    </label>
+    <p>Если трек есть на нескольких площадках, сначала выбираем эту. Настройка действует на этом устройстве.</p>
+    {saveFailed && <p role="alert">Не удалось сохранить выбор. Он действует до перезагрузки.</p>}
+    {player.library.signedIn && <YandexConnection onChange={player.connectionChanged} importer={player.library.importer} />}
+  </section>
+}
+
 export function Settings({ profile, save, preferences, back }: {
   profile: Profile; save: SaveProfile; preferences: Preferences; back: () => void
 }) {
-  const [editing, setEditing] = useState(true)
+  const [panel, setPanel] = useState('Профиль')
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -154,13 +182,14 @@ export function Settings({ profile, save, preferences, back }: {
         <h1 tabIndex={-1} ref={heading}>Настройки</h1>
         <Summary profile={profile} />
         <div className="settings-nav" role="group" aria-label="Разделы настроек">
-          <Button variant="quiet" aria-pressed={editing} onClick={() => setEditing(true)}>Профиль</Button>
-          <Button variant="quiet" aria-pressed={!editing} onClick={() => setEditing(false)}>Оформление</Button>
+          {['Профиль', 'Площадки', 'Оформление'].map(name =>
+            <Button key={name} variant="quiet" aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</Button>)}
         </div>
       </div>
       <div>
-        <section hidden={!editing}><EditProfile profile={profile} save={save} /></section>
-        <section hidden={editing}><AppearancePanel preferences={preferences} /></section>
+        <section hidden={panel !== 'Профиль'}><EditProfile profile={profile} save={save} /></section>
+        {panel === 'Площадки' && <ProvidersPanel />}
+        <section hidden={panel !== 'Оформление'}><AppearancePanel preferences={preferences} /></section>
       </div>
     </div>
   </div>

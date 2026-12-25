@@ -563,6 +563,63 @@ async function startBuffered(index = 0) {
   return hook
 }
 
+test('любимая площадка сохраняется для слушателя и передаётся волне и предзагрузке', async () => {
+  const first = renderHook(() => usePlayer(undefined, undefined, { owner: 'first' }))
+  act(() => first.result.current.provider.changeProvider('yandex'))
+  first.unmount()
+  const second = renderHook(() => usePlayer(undefined, undefined, { owner: 'second' }))
+  expect(second.result.current.provider.preferredProvider).toBeUndefined()
+  second.unmount()
+  const { result } = renderHook(() => usePlayer(undefined, undefined, { owner: 'first' }))
+  await act(async () => result.current.startWave())
+  expect(lastPreparation()).toMatchObject({ target: { type: 'wave' }, preferredProvider: 'yandex' })
+  available(players[0])
+  await act(async () => { fireEvent.canPlay(players[0]) })
+  expect(lastPreparation()).toMatchObject({ preload: true, preferredProvider: 'yandex' })
+  await act(async () => result.current.provider.changeProvider('youtube'))
+  expect(calls).toContain('DELETE /api/preparations/buffer-1')
+  expect(lastPreparation()).toMatchObject({ preload: true, preferredProvider: 'youtube' })
+  await act(async () => result.current.play(youtube[2]))
+  expect(lastPreparation()).not.toHaveProperty('preferredProvider')
+})
+
+function preloadReplacement() {
+  const original = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, options) => {
+    const response = await original(url, options)
+    if (url !== '/api/preparations' || !JSON.parse(String(options?.body)).preload) return response
+    return Response.json({ ...await response.json(), track: entry(3).track })
+  })
+}
+
+test('при явном выборе строки очереди отбрасывает подготовленную волной замену', async () => {
+  preloadReplacement()
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  await act(async () => result.current.skip(0))
+  expect(calls).toContain('DELETE /api/preparations/buffer-1')
+  expect(players[1].play).not.toHaveBeenCalled()
+  expect(lastPreparation()).toMatchObject({ target: { type: 'entry', entryId: 'wave-1' } })
+  expect(lastPreparation()).not.toHaveProperty('preload')
+  expect(lastPreparation()).not.toHaveProperty('advanceCount')
+})
+
+test('при отзыве предзагруженной замены не пытается перейти повторно и сохраняет текущий звук', async () => {
+  preloadReplacement()
+  const { result } = await startBuffered()
+  await act(async () => { fireEvent.canPlay(players[1]) })
+  const before = calls.length
+  conflict = true
+  await act(async () => result.current.skip())
+  const after = calls.slice(before)
+  expect(after.filter(call => call.startsWith('PUT /api/queue/current'))).toHaveLength(1)
+  expect(after).toContain('GET /api/queue')
+  expect(after).not.toContain('POST /api/preparations')
+  expect(result.current.current?.song.trackId).toBe(youtube[0].trackId)
+  expect(players[0].paused).toBe(false)
+  expect(players[1].play).not.toHaveBeenCalled()
+})
+
 test('заранее выбирает пять ссылок и три аудиобуфера, подтверждает один по ended', async () => {
   const { result } = await startBuffered()
   expect(players).toHaveLength(4)

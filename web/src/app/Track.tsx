@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Icon, TrackRow, type SourceName } from '@musx/design'
 import { songKey, type Song } from './catalog'
 import { useMusic } from './music'
+import { PublicationRow, type PublicationPicker } from './PublicationRow'
 
 export function Actions({ label, children, close }: {
   label: string; children: ReactNode; close: () => void
@@ -35,8 +36,9 @@ export function Actions({ label, children, close }: {
 
 type TrackProps = { song: Song; source?: SourceName; active?: boolean; playlistId?: string }
 type SearchProps = {
-  picker?: { alternatives: SourceName[]; onSourceChange: (source: SourceName) => void }
+  picker?: PublicationPicker
   onPick?: (song: Song) => void
+  disabled?: boolean
 }
 
 export function SongActions({ song, source, active = true, playlistId, close }: TrackProps & { close: () => void }) {
@@ -79,20 +81,22 @@ export function SongActions({ song, source, active = true, playlistId, close }: 
   </Actions>
 }
 
-export function Track({ song, source, active, playlistId, picker, onPick }: TrackProps & SearchProps) {
+export function Track({ song, source, active, playlistId, picker, onPick, disabled }: TrackProps & SearchProps) {
   const { player, openPlayer } = useMusic()
   const [more, setMore] = useState(false)
   const isCurrent = !onPick && (active ?? player.isCurrent(song))
   const play = onPick ?? player.play
-  const alternatives = picker?.alternatives ?? (onPick || source ? [] : song.sources)
+  const onClick = isCurrent ? openPlayer : () => play(song, source)
+  const onMore = onPick || disabled ? undefined : () => setMore(true)
   return <div className={onPick ? undefined : 'track'} onClickCapture={event => {
     const row = event.currentTarget
     row.toggleAttribute('data-menu-below', row.getBoundingClientRect().top < 200)
   }}>
-    <TrackRow track={player.select(song, source)} state={isCurrent ? 'playing' : 'idle'}
-      onClick={isCurrent ? openPlayer : () => play(song, source)}
-      onMore={onPick ? undefined : () => setMore(true)} alternatives={alternatives}
-      onSourceChange={picker?.onSourceChange ?? (source => player.setSource(song, source))} />
+    {picker ? <PublicationRow song={song} picker={picker} current={isCurrent}
+      onClick={onClick} onMore={onMore} disabled={disabled} /> :
+      <TrackRow track={player.select(song, source)} state={isCurrent ? 'playing' : 'idle'}
+        onClick={onClick} onMore={onMore} disabled={disabled} alternatives={onPick || source ? [] : song.sources}
+        onSourceChange={source => player.setSource(song, source)} />}
     {more && <SongActions song={song} source={source} active={isCurrent} playlistId={playlistId} close={() => setMore(false)} />}
   </div>
 }

@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Button, Icon, MusXLogo, PlaybackNotice } from '@musx/design'
 import waveCover from '@musx/design/assets/wave-sleeve.webp'
 import { AccountForm, AccountPanel, RestoreAccount, type AccessMode } from './Account'
+import type { Provider, Song } from './catalog'
+import { findAlternative } from './playbackApi'
+import { publicationLabel } from './PublicationRow'
 import { ChooseFirst, Home } from './Home'
 import { Collection, History, Search } from './Library'
 import { DeviceLibrary } from './DeviceLibrary'
@@ -22,6 +25,29 @@ const tabs = Object.keys(sections) as (keyof typeof sections)[]
 const platform = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'ios'
   : /Macintosh/.test(navigator.userAgent) ? 'macos' : 'desktop'
 type View = 'catalog' | 'player' | 'queue'
+
+function usePlaybackAlternative(command: ReturnType<typeof usePlayer>['request'], preferredProvider?: Provider) {
+  const [option, setOption] = useState<{ command: typeof command; song: Song }>()
+  const trackId = command?.song?.trackId
+  const onPlay = command?.failure?.onAlternative
+  useEffect(() => {
+    setOption(undefined)
+    if (!trackId || !onPlay) return
+    // Связь могла измениться после поиска. Предлагаем только подтверждённую сейчас замену.
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
+    void findAlternative(trackId, signal, preferredProvider).then(song => {
+      if (song && !signal.aborted) setOption({ command, song })
+    }).catch(() => {}) // При сбое каталога остаётся повтор исходной публикации.
+    return () => controller.abort()
+  }, [command, trackId, onPlay, preferredProvider])
+  if (!option || option.command !== command || !onPlay) return
+  const { song } = option
+  const provider = song.source.name === 'Яндекс Музыка' ? 'Яндекс Музыке' : song.source.name
+  const name = song.source.name === command?.song?.source.name
+    ? provider + ' · ' + publicationLabel(song) : provider
+  return { name, onPlay: () => onPlay(song) }
+}
 
 export function App() {
   const account = useAccount()
@@ -135,6 +161,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
   const queueOpen = view === 'queue'
   const cover = player.current?.song.cover
   const { request } = player
+  const alternative = usePlaybackAlternative(request, player.provider.preferredProvider)
   const requested = request?.song ?? { title: 'Своя волна', artist: 'MusX', cover: waveCover, duration: '—' }
 
   if (access && !token) return <AccountForm mode={access} appearance={appearance}
@@ -206,7 +233,7 @@ function PlayerApp({ account }: { account: ReturnType<typeof useAccount> }) {
       </div>}
       {request ? <div className="preparation">
         {request.failure ? <PlaybackNotice state="error" track={{ ...requested, kind: request.failure.message }}
-          onRetry={request.failure.retry} onDismiss={player.cancel} /> :
+          onRetry={request.failure.retry} onDismiss={player.cancel} alternative={alternative} /> :
           <PlaybackNotice state="loading" track={requested} onDismiss={player.cancel} />}
       </div> : downloads.progress && !player.needsTap ? <div className="notice download-progress">
         <span role="status">{downloads.progress}</span>
