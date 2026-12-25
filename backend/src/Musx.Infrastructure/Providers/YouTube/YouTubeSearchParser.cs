@@ -6,7 +6,7 @@ namespace Musx.Infrastructure.Providers.YouTube;
 
 public static class YouTubeSearchParser
 {
-    public static IReadOnlyList<YouTubeSearchResult> Parse(string query, string output)
+    public static IReadOnlyList<YouTubeSearchResult> Parse(string query, string output, string? radioSeed = null)
     {
         var results = new List<YouTubeSearchResult>();
         var seen = new HashSet<string>();
@@ -23,6 +23,10 @@ public static class YouTubeSearchParser
                 continue;
 
             if (item.Duration is not > 0 || item.Duration >= TimeSpan.MaxValue.TotalSeconds)
+                continue;
+
+            // Радио может вернуть исходную ссылку слушателя. Это не независимое подтверждение публичности.
+            if (item.Id == radioSeed && item.Availability != "public")
                 continue;
 
             var duration = TimeSpan.FromSeconds(item.Duration.Value);

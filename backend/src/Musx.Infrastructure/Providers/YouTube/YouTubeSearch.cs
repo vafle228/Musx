@@ -70,6 +70,6 @@ public sealed class YouTubeSearch : IYouTubeSearch
             "--print", MetadataTemplate];
         var output = await YtDlp.ReadAsync(executable, arguments, target, cancellationToken);
 
-        return YouTubeSearchParser.Parse("", output);
+        return YouTubeSearchParser.Parse("", output, videoId);
     }
 }

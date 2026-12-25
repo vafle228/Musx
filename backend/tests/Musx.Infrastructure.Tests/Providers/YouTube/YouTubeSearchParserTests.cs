@@ -10,6 +10,20 @@ namespace Musx.Infrastructure.Tests.Providers.YouTube;
 public class YouTubeSearchParserTests
 {
     [Test]
+    public void Parse_ExcludesUnverifiedSeedAndUnlistedVideos_WhenRadioEchoesTheListenersLink()
+    {
+        const string output = """
+            {"id":"mx34audio01","title":"Seed (Audio)","duration":180}
+            {"id":"mx34audio02","title":"Private (Audio)","duration":180,"availability":"unlisted"}
+            {"id":"mx34audio03","title":"Public (Audio)","duration":180,"availability":"public"}
+            """;
+
+        var tracks = YouTubeSearchParser.Parse("", output, "mx34audio01");
+
+        tracks.Select(item => item.VideoId).Should().Equal("mx34audio03");
+    }
+
+    [Test]
     public void Parse_KeepsOrderAndDistinctUploads_WhenTitlesMatch()
     {
         // Arrange
