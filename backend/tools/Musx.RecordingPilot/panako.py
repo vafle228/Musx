@@ -54,7 +54,7 @@ def compare(directory, jar):
     pairs = {}
     for row in rows:
         pair = row["Pair"]
-        if pair["B"] != "-":
+        if pair["HasAudioB"]:
             pairs[pair["Id"]] = tuple(f'{pair["Seed"]}-{pair[side]}.wav' for side in ("A", "B"))
 
     references = {a for a, b in pairs.values()}

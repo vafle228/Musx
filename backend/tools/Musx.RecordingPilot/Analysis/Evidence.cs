@@ -38,6 +38,7 @@ internal sealed record Evidence(bool Baseline, bool Metadata, FingerprintMatch? 
             : null;
         var best = extended ?? match;
         var spectrum = best is null ? null : left.Spectrum.Compare(right.Spectrum, best.OffsetSeconds);
+
         return new Evidence(baseline, metadata, match, spectrum, extended);
     }
 }

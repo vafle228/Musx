@@ -33,16 +33,30 @@ public sealed class StatisticsTests
 
         var stats = Statistics.Count([score], _ => true, _ => true);
 
-        stats.Unknown.Should().Be(1);
+        stats.UnlabeledPairs.Should().Be(1);
+        stats.UnverifiedProposals.Should().Be(1);
         stats.Errors.Should().Be(0);
         stats.Precision.Should().BeNull();
         stats.Recall.Should().BeNull();
+    }
+
+    [Test]
+    public void Count_ReportsUnlabeledPairs_EvenWhenNoCopyIsProposed()
+    {
+        var examples = Example.Load().Where(pair => !pair.HasAudioB).Select(pair => Prediction(pair, 0)).ToArray();
+
+        var stats = Statistics.Count(examples, _ => true, _ => false);
+
+        stats.UnlabeledPairs.Should().Be(5);
+        stats.UnverifiedProposals.Should().Be(0);
+        stats.SelectedWithoutCopy.Should().Be(10);
     }
 
     private static Result Prediction(Example example, double similarity)
     {
         var (a, b) = Card.Create(example, 20000, 20000);
         var scores = new Evidence(false, false, new FingerprintMatch(similarity, 0), null);
+
         return new Result(example, a, b, scores, 20000, 20000);
     }
 }

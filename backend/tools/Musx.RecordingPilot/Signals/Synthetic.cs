@@ -49,7 +49,7 @@ internal static class Synthetic
             "short-mute" => Mute(source, Rate / 2),
             "remaster" => Array.ConvertAll(source, x => 0.6f * MathF.Tanh(3 * x)),
             "partial" => [.. source.AsSpan(0, length / 2), .. Other(seed, length).AsSpan(length / 2)],
-            _ => throw new ArgumentException("Неизвестный вариант сигнала.", nameof(variant))
+            _ => throw new InvalidDataException($"Неизвестный вариант сигнала «{variant}».")
         });
     }
 

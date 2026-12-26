@@ -24,7 +24,7 @@ internal sealed class Experiment
         {
             cancellationToken.ThrowIfCancellationRequested();
             var left = await AnalyzeAsync(example, example.A, cancellationToken);
-            var right = example.B == "-" ? null : await AnalyzeAsync(example, example.B, cancellationToken);
+            var right = example.HasAudioB ? await AnalyzeAsync(example, example.B, cancellationToken) : null;
             var (a, b) = Card.Create(example, left.DurationMs, right?.DurationMs ?? left.DurationMs);
 
             comparisonTime.Start();
@@ -67,6 +67,7 @@ internal sealed class Experiment
 
         var profile = new Profile((long)Math.Round(1000 * signal.Seconds), fingerprint, spectrum);
         profiles.Add(key, profile);
+
         return profile;
     }
 }

@@ -5,7 +5,10 @@ namespace Musx.RecordingPilot;
 internal sealed record Example(string Scenario, string Kind, int Seed, int Seconds, string Sources,
     string A, string B, string Metadata, Answer Expected, bool Eligible, string Reason)
 {
+    private const string MissingSignal = "-";
+
     public string Id => $"{Seed}-{Scenario}";
+    public bool HasAudioB => B != MissingSignal;
 
     public static Example[] Load()
     {
@@ -20,14 +23,14 @@ internal sealed record Example(string Scenario, string Kind, int Seed, int Secon
     private static IEnumerable<Example> Expand(string row)
     {
         var fields = row.Split('\t');
-        if (fields.Length != 8 || fields.Any(string.IsNullOrWhiteSpace) || fields[2] == "-"
+        if (fields.Length != 8 || fields.Any(string.IsNullOrWhiteSpace) || fields[2] == MissingSignal
             || fields[1] is not (TrackKinds.Music or TrackKinds.Mix)
             || !Enum.GetNames<Answer>().Contains(fields[5]) || fields[6] is not ("yes" or "no"))
             throw new InvalidDataException($"Некорректная разметка «{row}».");
 
         var expected = Enum.Parse<Answer>(fields[5]);
         var eligible = fields[6] == "yes";
-        if (eligible && (expected != Answer.Copy || fields[3] == "-"))
+        if (eligible && (expected != Answer.Copy || fields[3] == MissingSignal))
             throw new InvalidDataException($"Неверная разметка полноты для {fields[0]}.");
 
         var mix = fields[1] == TrackKinds.Mix;

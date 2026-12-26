@@ -5,8 +5,9 @@ namespace Musx.RecordingPilot;
 internal sealed record Card(string Artist, string Title, long DurationMs, string Kind = TrackKinds.Music,
     string? Alias = null, string? PreviousTitle = null, string? ExternalId = null)
 {
-    public bool Matches(Card other) => Recording.Identify(Artist, Title, DurationMs, Kind)
-        ?.Matches(Recording.Identify(other.Artist, other.Title, other.DurationMs, other.Kind)) == true;
+    public bool Matches(Card other) => Identify()?.Matches(other.Identify()) == true;
+
+    private Recording? Identify() => Recording.Identify(Artist, Title, DurationMs, Kind);
 
     public bool IsCandidate(Card other)
     {

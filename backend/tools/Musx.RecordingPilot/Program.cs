@@ -26,17 +26,17 @@ try
     Console.WriteLine($"TotalMs={timer.ElapsedMilliseconds}");
     return 0;
 }
-catch (OperationCanceledException)
+catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
 {
-    Console.Error.WriteLine("Прогон прерван или истекло время ожидания аудиоутилиты.");
-    return 1;
+    Console.Error.WriteLine("Прогон отменён пользователем.");
+    return 130;
 }
 catch (System.ComponentModel.Win32Exception)
 {
     Console.Error.WriteLine("Проверьте пути к fpcalc и FFmpeg в MUSX_PILOT_FPCALC и MUSX_PILOT_FFMPEG.");
     return 1;
 }
-catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or TimeoutException)
 {
     Console.Error.WriteLine($"Не удалось завершить пилот. {ex.Message}");
     return 1;
