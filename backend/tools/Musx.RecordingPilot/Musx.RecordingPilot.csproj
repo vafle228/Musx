@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Musx.Core/Musx.Core.csproj" />
+    <InternalsVisibleTo Include="Musx.RecordingPilot.Tests" />
+    <None Update="cases.tsv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
