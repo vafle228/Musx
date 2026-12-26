@@ -1,0 +1,35 @@
+scenario	kind	a	b	metadata	answer	enough	reason
+gain	music	original	gain	same	Copy	yes	Изменена только громкость
+intro	music	silence	original	video	Copy	yes	Добавлена секунда тишины
+quality	music	original	quantized	alias	Copy	yes	Округление до 8 бит
+codec	music	original	mp3	same	Copy	yes	Перекодирование MP3
+video	music	original	clip	video	Copy	yes	Вступление и короткий эффект без пропуска музыки
+reupload	music	quantized	mp3	anonymous	Copy	yes	Перезалив без исходных метаданных
+retitled	music	gain	quantized	previous	Copy	yes	Разные названия одной записи
+external	music	gain	silence	id	Copy	yes	То же содержание под другим именем
+remix-copies	music	remix	remix-copy	remix	Copy	yes	Две публикации одного ремикса
+remix	music	original	remix	same	DerivedB	no	Добавлена независимая дорожка
+slowed-remix	music	slowed-remix	remix	remix	DerivedA	no	Замедлен непосредственно ремикс
+wrong-parent	music	original	slowed-remix	same	Different	no	Между версиями есть промежуточный ремикс
+speed	music	original	speed	same	DerivedB	no	Ускорение с изменением частот
+tempo	music	tempo	original	same	DerivedA	no	Растяжение без изменения частот
+pitch	music	original	pitch	same	DerivedB	no	Сдвиг высоты без изменения длительности
+echo	music	original	reverb	same	DerivedB	no	Шесть затухающих отражений
+bass	music	bass	original	same	DerivedA	no	Подъём низких частот
+stereo	music	original	spatial	same	DerivedB	no	Меняющийся баланс стереоканалов
+mashup-primary	music	original	mashup	same	DerivedB	no	Первая из двух исходных дорожек
+mashup-secondary	music	mashup	other	anonymous	DerivedA	no	Вторая исходная дорожка тише
+radio	music	original	cut	same	DerivedB	no	Вырезана часть середины
+clean	music	censored	original	same	DerivedA	no	Заглушена часть середины
+master	music	original	remaster	id	DerivedB	no	Динамика изменена при том же внешнем ID
+timbre	music	original	cover	same	Work	no	Модель другого исполнения с изменённым тембром
+stage	music	original	live	same	Work	no	Модель концерта со сдвигами атак, шумом и эхом
+collision	music	original	other	same	Different	no	Независимые сигналы с одинаковой карточкой
+missing-copy	music	original	-	same	Copy	no	У известной копии недоступен звук
+unverified	music	original	-	id	Unknown	no	Только внешний ID, версия неизвестна
+long-intro	music	original	long-intro	anonymous	Copy	yes	Четыре секунды вступления, исходная дорожка полная
+short-mute	music	original	short-mute	same	DerivedB	no	Цензурная пауза на полсекунды
+quiet-layer	music	quiet-layer	original	same	DerivedA	no	Дополнительная дорожка с коэффициентом 0,07
+set-upload	mix	original	gain	anonymous	Copy	yes	Перезалив всего сета
+set-shift	mix	original	silence	same	Copy	yes	Тот же сет с паузой перед началом
+set-overlap	mix	original	partial	same	Different	no	Только первая половина двух сетов совпадает
