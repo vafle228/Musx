@@ -3,6 +3,7 @@ namespace Musx.Core.Catalog;
 public sealed class CatalogSnapshot
 {
     public static CatalogSnapshot Empty { get; } = Create([]);
+    public static CatalogSnapshot Unavailable { get; } = new([], [], [], false);
 
     private readonly (string Left, string Right, bool Same)[] pairs;
     private readonly HashSet<string> hidden;
@@ -11,8 +12,10 @@ public sealed class CatalogSnapshot
     private readonly HashSet<(string, string)> separate = new();
 
     private CatalogSnapshot(
-        (string Left, string Right, bool Same)[] pairs, HashSet<string> hidden, HashSet<string> suspended)
+        (string Left, string Right, bool Same)[] pairs, HashSet<string> hidden, HashSet<string> suspended,
+        bool available = true)
     {
+        Available = available;
         this.pairs = pairs;
         this.hidden = hidden;
         this.suspended = suspended;
@@ -53,7 +56,9 @@ public sealed class CatalogSnapshot
         }
     }
 
-    public bool HasRules => pairs.Length != 0 || hidden.Count != 0 || suspended.Count != 0;
+    public bool Available { get; }
+
+    public bool HasRules => !Available || pairs.Length != 0 || hidden.Count != 0 || suspended.Count != 0;
 
     public static CatalogSnapshot Create(
         IEnumerable<(string Left, string Right, bool Same)> pairs,
@@ -65,7 +70,7 @@ public sealed class CatalogSnapshot
     {
         var updated = suspended.Union(ids).ToHashSet();
 
-        return updated.Count == suspended.Count ? this : new CatalogSnapshot(pairs, hidden, updated);
+        return updated.Count == suspended.Count ? this : new CatalogSnapshot(pairs, hidden, updated, Available);
     }
 
     public bool Hidden(string trackId) => hidden.Contains(trackId);
@@ -78,7 +83,7 @@ public sealed class CatalogSnapshot
     {
         if (left == right)
             return true;
-        if (suspended.Contains(left) || suspended.Contains(right))
+        if (!Available || suspended.Contains(left) || suspended.Contains(right))
             return false;
 
         var first = Group(left) ?? left;

@@ -14,6 +14,7 @@ public sealed class FakeCdnHandler : HttpMessageHandler
     public bool IgnoreRange { get; set; }
     public int? TruncateOnRequest { get; set; }
     public Action? OnRequest { get; set; }
+    public TaskCompletionSource<CancellationToken>? PendingDownload { get; set; }
     public int RequestCount { get; private set; }
     public bool ReceivedAuthorization { get; private set; }
 
@@ -23,6 +24,12 @@ public sealed class FakeCdnHandler : HttpMessageHandler
     {
         RequestCount++;
         OnRequest?.Invoke();
+        if (PendingDownload != null)
+        {
+            PendingDownload.TrySetResult(cancellationToken);
+            return WaitForCancellationAsync(cancellationToken);
+        }
+
         ReceivedAuthorization |= request.Headers.Authorization is not null;
 
         if (IgnoreRange)
@@ -36,6 +43,12 @@ public sealed class FakeCdnHandler : HttpMessageHandler
         content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, SizeBytes);
 
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+    }
+
+    private static async Task<HttpResponseMessage> WaitForCancellationAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        throw new InvalidOperationException();
     }
 
     private byte[] CreateBytes(int start, int end)

@@ -3,6 +3,7 @@
     <Project Path="src/Musx.Api/Musx.Api.csproj" />
     <Project Path="src/Musx.Core/Musx.Core.csproj" />
     <Project Path="src/Musx.Infrastructure/Musx.Infrastructure.csproj" />
+    <Project Path="src/Musx.Worker/Musx.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Musx.Api.IntegrationTests/Musx.Api.IntegrationTests.csproj" />
@@ -11,6 +12,7 @@
     <Project Path="tests/Musx.RecordingPilot.Tests/Musx.RecordingPilot.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/Musx.RecordingBenchmark/Musx.RecordingBenchmark.csproj" />
     <Project Path="tools/Musx.RecordingPilot/Musx.RecordingPilot.csproj" />
   </Folder>
 </Solution>

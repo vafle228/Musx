@@ -30,6 +30,7 @@ async function fixture(page: Page, responses: object[], theme: 'dark' | 'light')
   await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/admin/access' && request.method() === 'GET') return route.fulfill({ json: { grantId: null } })
     if (path === '/api/me') return route.fulfill({ json: { userId: 'test', name: 'Мира',
       email: 'mira@example.test', appearance: { theme, material: 'solid', accent: 'wave' } } })
     if (path === '/api/history' && request.method() === 'GET') return route.fulfill({ json: { items: [] } })

@@ -101,6 +101,9 @@ internal static class SearchPageFactory
 
     private static Dictionary<string, string> TemporaryPairs(Track[] tracks, CatalogSnapshot snapshot)
     {
+        if (!snapshot.Available)
+            return [];
+
         // Временные пары не расширяют подтверждённую группу и не связывают две публикации через третью.
         var candidates = tracks.Where(track => snapshot.Group(track.TrackId) is null).Select(TrackFactory.Candidate).ToArray();
         var matches = candidates.ToDictionary(track => track.TrackId, track => candidates

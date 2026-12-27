@@ -28,6 +28,23 @@ public sealed class WaveRecordingTests
     }
 
     [Test]
+    public void Allows_LeavesFeedbackAndLikesAtTheirPublication_WhenCatalogIsUnavailable()
+    {
+        var feedback = new WaveFeedback { TrackId = Other.TrackId, Artist = Other.Artist };
+        var unavailable = CatalogSnapshot.Unavailable.WithSuspended(["unrelated"]);
+
+        var profile = new WaveProfile([], [feedback], [Search.TrackId], [], Now, [Search, Other], catalog: unavailable);
+
+        Search.SameRecording(Other, CatalogSnapshot.Empty).Should().BeTrue();
+        Search.SameRecording(Other, unavailable).Should().BeFalse();
+        Search.SameRecording(Audio, unavailable).Should().BeTrue();
+        profile.Allows(Audio).Should().BeTrue();
+        profile.Allows(Other).Should().BeFalse();
+        profile.Category(Search).Should().Be(WaveCategories.Favorite);
+        profile.Category(Other).Should().Be(WaveCategories.New);
+    }
+
+    [Test]
     public void Pick_ProtectsBothLikedPublications_WhenVideoHasAnIntro()
     {
         var clip = Publication("clip", "Sun (Music Video)", 208_000);

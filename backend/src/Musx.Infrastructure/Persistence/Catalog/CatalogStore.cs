@@ -11,7 +11,7 @@ public sealed class CatalogStore
     private const string Columns = """
         p.track_id AS "TrackId", p.title AS "Title", p.artist AS "Artist", p.kind AS "Kind",
         p.duration_ms AS "DurationMs", p.cover AS "Cover", p.channel AS "Channel",
-        p.format AS "Format", p.intro_ms AS "IntroMs", p.official AS "Official"
+        p.format AS "Format", p.intro_ms AS "IntroMs", p.official AS "Official", p.version AS "Version"
         """;
 
     private const string Search = """
@@ -87,7 +87,7 @@ public sealed class CatalogStore
         // Один снимок PostgreSQL. Читаем решения и исключения, не весь каталог.
         var rows = await database.Database.SqlQueryRaw<CatalogRule>("""
             SELECT d.first_id AS "Left", d.second_id AS "Right", d.decision AS "Decision"
-            FROM catalog.latest d
+            FROM catalog.effective_decisions d
             JOIN catalog.visible a ON a.track_id = d.first_id
             JOIN catalog.visible b ON b.track_id = d.second_id
             UNION ALL SELECT track_id, NULL, 'hidden' FROM catalog.closures
@@ -200,19 +200,32 @@ public sealed class CatalogStore
     internal Task LockAsync(CancellationToken cancellationToken) =>
         database.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(34001, 1)", cancellationToken);
 
-    internal async Task RefreshGroupsAsync(string[] ids, CancellationToken cancellationToken)
+    internal Task ReleaseReviewAsync(string[] ids, CancellationToken cancellationToken) =>
+        database.Database.ExecuteSqlAsync($"""
+            UPDATE catalog.publications p SET review_at=NULL
+            WHERE p.track_id=ANY({ids}) AND p.review_at IS NOT NULL AND NOT EXISTS (
+                SELECT FROM catalog.latest d WHERE (d.first_id=p.track_id OR d.second_id=p.track_id)
+                AND d.decided_at <= p.review_at)
+            """, cancellationToken);
+
+    public async Task RefreshGroupsAsync(string[] ids, CancellationToken cancellationToken)
     {
         var any = await database.Database.SqlQuery<bool>($"""
-            SELECT EXISTS(SELECT 1 FROM catalog.decisions
-                WHERE first_id = ANY({ids}) OR second_id = ANY({ids})) AS "Value"
+            SELECT EXISTS(SELECT FROM catalog.decisions WHERE first_id = ANY({ids}) OR second_id = ANY({ids})
+                UNION ALL SELECT FROM catalog.recognition_decisions
+                WHERE status <> 'superseded' AND (first_id = ANY({ids}) OR second_id = ANY({ids}))) AS "Value"
             """).SingleAsync(cancellationToken);
         if (!any)
             return;
+
+        await RecordingProjection.ResolveAsync(database, cancellationToken);
 
         // При разделении восстанавливаем исходные ID и связанные с ними сведения о версии.
         var snapshot = await SnapshotAsync(cancellationToken);
         var affected = await database.Database.SqlQueryRaw<string>("""
             SELECT first_id FROM catalog.latest UNION SELECT second_id FROM catalog.latest
+            UNION SELECT first_id FROM catalog.recognition_decisions WHERE status <> 'superseded' AND NOT relation
+            UNION SELECT second_id FROM catalog.recognition_decisions WHERE status <> 'superseded' AND NOT relation
             """).ToArrayAsync(cancellationToken);
         var origins = affected.Select(id => snapshot.Group(id) ?? id).ToArray();
         await database.Database.ExecuteSqlAsync($"""
@@ -221,12 +234,14 @@ public sealed class CatalogStore
             JOIN catalog.recordings r ON r.origin = g.origin
             WHERE p.track_id = g.id AND p.recording_id <> r.id
             """, cancellationToken);
+        await RecordingProjection.UpdateRelationsAsync(database, cancellationToken);
     }
 
     public static bool Changed(Publication previous, Publication current) =>
         !string.Equals(WaveCandidate.NormalizeArtist(previous.Artist), WaveCandidate.NormalizeArtist(current.Artist),
             StringComparison.OrdinalIgnoreCase) && !SameUploader(previous, current)
-        || Math.Abs(previous.DurationMs - current.DurationMs) > Math.Max(10_000, previous.DurationMs / 10);
+        || Math.Abs(previous.DurationMs - current.DurationMs) > Math.Max(10_000, previous.DurationMs / 10)
+        || RecordingVersion.Changed(previous.Title, current.Title, previous.Version, current.Version);
 
     private static bool SameUploader(Publication previous, Publication current) =>
         previous.Channel != null && string.Equals(previous.Channel, current.Channel, StringComparison.OrdinalIgnoreCase)
@@ -237,7 +252,7 @@ public sealed class CatalogStore
 
     private static object ToUpdate(Observation item, Publication? previous)
     {
-        var card = item.Card;
+        var card = item.Card with { Version = item.Details?.Version ?? item.Card.Version };
 
         return new
         {
@@ -252,7 +267,7 @@ public sealed class CatalogStore
             format = card.Format,
             intro = card.IntroMs,
             official = card.Official,
-            version = item.Details?.Version,
+            version = card.Version,
             observed = item.ObservedAt,
             confirmed = item.Public,
             review = previous != null && Changed(previous, card) ? item.ObservedAt : (DateTimeOffset?)null

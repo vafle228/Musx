@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Musx.Core/Musx.Core.csproj" />
     <InternalsVisibleTo Include="Musx.RecordingPilot.Tests" />
+    <InternalsVisibleTo Include="Musx.RecordingBenchmark" />
     <None Update="cases.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

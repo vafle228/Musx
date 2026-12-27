@@ -8,6 +8,12 @@ internal static class ApiErrors
     public static readonly ApiError Unauthorized =
         new(Status401Unauthorized, ApiErrorCodes.Unauthorized, "Сеанс недействителен. Войдите снова.");
 
+    public static readonly ApiError AdministratorRequired =
+        new(Status403Forbidden, ApiErrorCodes.AdministratorRequired, "Нужны права администратора MusX.");
+
+    public static readonly ApiError RecognitionConflict =
+        new(Status409Conflict, ApiErrorCodes.RecognitionConflict, "Проверьте допуск, текущую версию пары и ручные решения.");
+
     public static readonly ApiError InvalidCredentials =
         new(Status401Unauthorized, ApiErrorCodes.InvalidCredentials, "Неверная почта или пароль.");
 

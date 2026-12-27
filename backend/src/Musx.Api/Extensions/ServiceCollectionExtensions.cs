@@ -57,6 +57,8 @@ public static class ServiceCollectionExtensions
             .AddSingleton(Random.Shared)
             .AddDesktopCors()
             .AddAccounts()
+            .AddRecordingAdministration()
+            .AddRecognition(configuration)
             .AddPasswordReset(configuration)
             .AddPlayback(configuration)
             .AddScoped<HistoryService>()

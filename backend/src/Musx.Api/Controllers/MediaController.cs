@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Musx.Api.Exceptions;
+using Musx.Api.Extensions;
 using Musx.Api.Models;
 using Musx.Api.OpenApi;
 using Musx.Api.Services;
@@ -24,13 +25,16 @@ public sealed class MediaController : ControllerBase
     private readonly AudioStreamClient audioClient;
     private readonly PrefixCache prefixes;
     private readonly TimeProvider clock;
+    private readonly FragmentRelay relay;
 
-    public MediaController(PlaybackTickets tickets, AudioStreamClient audioClient, PrefixCache prefixes, TimeProvider clock)
+    public MediaController(PlaybackTickets tickets, AudioStreamClient audioClient, PrefixCache prefixes,
+        TimeProvider clock, FragmentRelay relay)
     {
         this.tickets = tickets;
         this.audioClient = audioClient;
         this.prefixes = prefixes;
         this.clock = clock;
+        this.relay = relay;
     }
 
     [HttpGet("{mediaId}", Name = "GetMedia")]
@@ -51,7 +55,7 @@ public sealed class MediaController : ControllerBase
         var access = tickets.Open(mediaId, ticket);
         using var registration = access.Disconnected.Register(HttpContext.Abort);
         var media = access.Prepared;
-        var bytes = SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
+        var bytes = Response.SetMediaHeaders(range, media.SizeBytes, media.Audio.ContentType);
         var start = bytes.Start;
         var limit = (prefixKiB is EconomyPrefixKiB or SecondaryPrefixKiB ? prefixKiB.Value : DefaultPrefixKiB) * 1024;
 
@@ -75,15 +79,17 @@ public sealed class MediaController : ControllerBase
 
     private async Task CopyRangeAsync(MediaTicket access, long start, long end, CancellationToken cancellationToken)
     {
+        var observe = relay.Observe(access);
         var prefix = prefixes.Get(access.Id, start, end);
         if (!prefix.IsEmpty)
         {
             await Response.Body.WriteAsync(prefix, cancellationToken);
+            observe?.Invoke(start, prefix);
             start += prefix.Length;
         }
 
         if (start <= end)
-            await audioClient.CopyToAsync(access.Prepared, start, end, Response.Body, cancellationToken);
+            await audioClient.CopyToAsync(access.Prepared, start, end, Response.Body, cancellationToken, observe);
     }
 
     private async Task WaitForActivationAsync(Reservation reservation, CancellationToken cancellationToken)
@@ -112,29 +118,6 @@ public sealed class MediaController : ControllerBase
         [FromHeader(Name = "Range")] string? range)
     {
         var media = tickets.Open(mediaId, ticket).Prepared;
-        SetResponseHeaders(range, media.SizeBytes, media.Audio.ContentType);
-    }
-
-    private AudioRange SetResponseHeaders(string? range, long size, string contentType)
-    {
-        Response.Headers.AcceptRanges = "bytes";
-        Response.Headers.CacheControl = "private, no-store";
-
-        if (AudioRange.Parse(range, size) is not { } bytes)
-        {
-            Response.Headers.ContentRange = $"bytes */{size}";
-            throw new ApiException(ApiErrors.InvalidRange);
-        }
-
-        Response.ContentType = contentType;
-        Response.ContentLength = bytes.Length;
-
-        if (range is not null)
-        {
-            Response.StatusCode = Status206PartialContent;
-            Response.Headers.ContentRange = $"bytes {bytes.Start}-{bytes.End}/{size}";
-        }
-
-        return bytes;
+        Response.SetMediaHeaders(range, media.SizeBytes, media.Audio.ContentType);
     }
 }

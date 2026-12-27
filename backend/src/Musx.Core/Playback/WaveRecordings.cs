@@ -24,7 +24,7 @@ internal sealed class WaveRecordings
         foreach (var card in cards)
         {
             GetOrAdd(card.TrackId, card.ArtistKey);
-            if (card.Recording is not { } recording)
+            if (!catalog.Available || card.Recording is not { } recording)
                 continue;
 
             // Сравниваем с самой короткой версией в группе. Промежуточная

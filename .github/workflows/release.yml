@@ -27,6 +27,9 @@ jobs:
           - service: api
             context: backend
             file: backend/src/Musx.Api/Dockerfile
+          - service: worker
+            context: backend
+            file: backend/src/Musx.Worker/Dockerfile
           - service: web
             context: .
             file: web/Dockerfile

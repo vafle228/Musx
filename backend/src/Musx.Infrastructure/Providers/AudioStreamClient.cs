@@ -51,13 +51,14 @@ public sealed class AudioStreamClient
         long start,
         long end,
         Stream destination,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long, ReadOnlyMemory<byte>>? observe = null)
     {
         try
         {
             var audioSize = media.Audio.SizeBytes;
             if (start < audioSize)
-                await CopyAudioAsync(media.Audio, start, Math.Min(end, audioSize - 1), destination, cancellationToken);
+                await CopyAudioAsync(media.Audio, start, Math.Min(end, audioSize - 1), destination, cancellationToken, observe);
 
             if (end >= audioSize)
             {
@@ -79,7 +80,8 @@ public sealed class AudioStreamClient
         long start,
         long end,
         Stream destination,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long, ReadOnlyMemory<byte>>? observe)
     {
         var buffer = new byte[BufferSize];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -91,7 +93,7 @@ public sealed class AudioStreamClient
             using var response = await FetchAsync(audio, offset, last, cancellationToken);
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
 
-            await CopyChunkAsync(stream, destination, last - offset + 1, buffer, timeout, cancellationToken);
+            await CopyChunkAsync(stream, destination, offset, last - offset + 1, buffer, timeout, cancellationToken, observe);
             offset = last + 1;
         }
     }
@@ -99,10 +101,12 @@ public sealed class AudioStreamClient
     private static async Task CopyChunkAsync(
         Stream source,
         Stream destination,
+        long offset,
         long remaining,
         byte[] buffer,
         CancellationTokenSource timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<long, ReadOnlyMemory<byte>>? observe)
     {
         while (remaining > 0)
         {
@@ -115,6 +119,8 @@ public sealed class AudioStreamClient
                 throw new EndOfStreamException(MediaErrorMessages.TruncatedRange);
 
             await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+            observe?.Invoke(offset, buffer.AsMemory(0, count));
+            offset += count;
             remaining -= count;
         }
     }
