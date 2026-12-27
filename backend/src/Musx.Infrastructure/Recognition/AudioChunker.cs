@@ -10,6 +10,7 @@ public sealed class AudioChunker
     private readonly long sizeBytes;
     private readonly bool mp4;
     private readonly Mp3Frames? mp3;
+    private readonly List<(long End, DateTimeOffset At)> arrivals = [];
     private Mp4Segments? segments;
     private byte[] buffer = [];
     private long position;
@@ -25,8 +26,9 @@ public sealed class AudioChunker
     }
 
     public int BufferedBytes => count + (segments?.Init.Length ?? 0);
+    public DateTimeOffset? BufferedSince => arrivals.Count == 0 ? null : arrivals[0].At;
 
-    public IReadOnlyList<AudioChunk> Append(long offset, ReadOnlySpan<byte> bytes)
+    public IReadOnlyList<AudioChunk> Append(long offset, ReadOnlySpan<byte> bytes, DateTimeOffset received = default)
     {
         if (offset < 0 || offset >= sizeBytes || bytes.IsEmpty || !mp4 && mp3 is null)
             return [];
@@ -36,6 +38,7 @@ public sealed class AudioChunker
         if (offset == 0 && (position > 0 || stopped))
         {
             position = 0;
+            arrivals.Clear();
             buffer.AsSpan(0, count).Clear();
             count = 0;
             stopped = false;
@@ -51,6 +54,7 @@ public sealed class AudioChunker
 
             Drain(chunks, true);
             position = offset;
+            arrivals.Clear();
             buffer.AsSpan(0, count).Clear();
             count = 0;
             stopped = false;
@@ -75,6 +79,7 @@ public sealed class AudioChunker
 
             bytes[..take].CopyTo(buffer.AsSpan(count));
             count += take;
+            RecordArrival(received);
             bytes = bytes[take..];
             Drain(chunks, position + count == sizeBytes);
         }
@@ -89,6 +94,17 @@ public sealed class AudioChunker
         return chunks;
     }
 
+    private void RecordArrival(DateTimeOffset received)
+    {
+        // После выдачи 25 с в буфере остаётся часть прежнего блока. Храним конец каждого
+        // диапазона с точностью заголовка Expires, а не отдельную отметку на каждое чтение.
+        var end = position + count;
+        if (arrivals.Count > 0 && arrivals[^1].At.ToUnixTimeSeconds() == received.ToUnixTimeSeconds())
+            arrivals[^1] = (end, arrivals[^1].At);
+        else
+            arrivals.Add((end, received));
+    }
+
     private void Drain(List<AudioChunk> chunks, bool flush)
     {
         while (count > 0)
@@ -101,7 +117,7 @@ public sealed class AudioChunker
                 {
                     if (count == sizeBytes && Mp4Segments.HasAudio(data))
                     {
-                        chunks.Add(new AudioChunk(data.ToArray(), 0));
+                        chunks.Add(new AudioChunk(data.ToArray(), 0, arrivals[0].At));
                         Consume(count);
                     }
                     return;
@@ -111,6 +127,7 @@ public sealed class AudioChunker
                 continue;
             }
 
+            var before = chunks.Count;
             var consumed = mp3 is not null
                 ? mp3.Extract(data, flush, chunks)
                 : segments!.Extract(data, position, flush, chunks);
@@ -123,6 +140,9 @@ public sealed class AudioChunker
             if (consumed == 0)
                 return;
 
+            if (chunks.Count > before)
+                chunks[^1] = chunks[^1] with { Received = arrivals[0].At };
+
             Consume(consumed);
         }
     }
@@ -130,6 +150,8 @@ public sealed class AudioChunker
     private void Consume(int length)
     {
         position += length;
+        while (arrivals.Count > 0 && arrivals[0].End <= position)
+            arrivals.RemoveAt(0);
         count -= length;
         buffer.AsSpan(length, count).CopyTo(buffer);
         buffer.AsSpan(count, length).Clear();
@@ -138,6 +160,7 @@ public sealed class AudioChunker
     private void Stop()
     {
         stopped = true;
+        arrivals.Clear();
         count = 0;
         buffer = [];
     }

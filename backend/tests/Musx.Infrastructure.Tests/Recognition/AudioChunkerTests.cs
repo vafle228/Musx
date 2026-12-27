@@ -92,6 +92,42 @@ public class AudioChunkerTests
     }
 
     [Test]
+    public void Flush_KeepsOriginalDeadline_WhenPreviousWriteContributesToTail()
+    {
+        const int FrameSize = 384;
+        var frames = AudioFrames.Mp3(5000, FrameSize, 0xfffb9400);
+        var reader = new AudioChunker("audio/mpeg", frames.Length);
+        var first = DateTimeOffset.UnixEpoch;
+        var split = 1208 * FrameSize;
+        reader.Append(0, frames.AsSpan(..split), first);
+
+        var head = reader.Append(split, frames.AsSpan(split, FrameSize), first.AddSeconds(2));
+        var pending = reader.BufferedSince;
+        var tail = reader.Flush();
+
+        head.Single().Received.Should().Be(first);
+        pending.Should().Be(first);
+        tail.Single().Audio.Should().HaveCount(167 * FrameSize);
+        tail.Single().Received.Should().Be(first);
+        reader.BufferedSince.Should().BeNull();
+    }
+
+    [Test]
+    public void Append_AdvancesDeadline_WhenOnlyNewBytesRemain()
+    {
+        var frames = AudioFrames.Mp3(5000, 384, 0xfffb9400);
+        var reader = new AudioChunker("audio/mpeg", frames.Length);
+        var first = DateTimeOffset.UnixEpoch;
+        var second = first.AddSeconds(30);
+        reader.Append(0, frames.AsSpan(..180_000), first);
+
+        var chunks = reader.Append(180_000, frames.AsSpan(180_000, 720_000), second);
+
+        chunks.Select(chunk => chunk.Received).Should().Equal(first, second);
+        reader.BufferedSince.Should().Be(second);
+    }
+
+    [Test]
     public void Append_NeverBridgesGap_InVariableBitrateMp3()
     {
         var frames = AudioFrames.Mp3(500);
@@ -109,12 +145,14 @@ public class AudioChunkerTests
     {
         var file = AudioFrames.IndexedMp4();
         var reader = new AudioChunker("audio/mp4", file.Length);
-        reader.Append(0, file.AsSpan(..1024));
+        var first = DateTimeOffset.UnixEpoch;
+        reader.Append(0, file.AsSpan(..1024), first);
         var offset = AudioFrames.SecondOffset - 87;
 
-        var chunks = reader.Append(offset, file.AsSpan(offset));
+        var chunks = reader.Append(offset, file.AsSpan(offset), first.AddSeconds(10));
 
         chunks.Should().ContainSingle();
+        chunks[0].Received.Should().Be(first.AddSeconds(10));
         chunks[0].StartMs.Should().Be(10_000);
         chunks[0].Audio[..Mp4Fixture.Index].Should().Equal(file[..Mp4Fixture.Index]);
         chunks[0].Audio[Mp4Fixture.Index..].Should().Equal(file[AudioFrames.SecondOffset..]);

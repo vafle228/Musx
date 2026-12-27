@@ -139,12 +139,12 @@ public sealed class FragmentRelay : BackgroundService
                     Interlocked.Increment(ref lost);
             }
 
-            state = new FragmentReader(new AudioChunker(item.Format, item.Size), revision, item.Format, item.Created, item.Created);
+            state = new FragmentReader(new AudioChunker(item.Format, item.Size), revision, item.Format, item.Created);
         }
 
         // Запрос конца файла после префикса не завершает поток. Браузер может вернуться к середине.
-        var chunks = state.Reader.Append(item.Offset, item.Bytes);
-        readers[key] = state with { LastWrite = item.Created, Created = chunks.Count > 0 ? item.Created : state.Created };
+        var chunks = state.Reader.Append(item.Offset, item.Bytes, item.Created);
+        readers[key] = state with { LastWrite = item.Created };
 
         foreach (var chunk in chunks)
             await SendAsync(key.TrackId, key.ObservedAt, item.Format, state, chunk, token);
@@ -211,7 +211,8 @@ public sealed class FragmentRelay : BackgroundService
     {
         foreach (var (key, state) in readers.ToArray())
         {
-            if (Expired(state.Created) || await ResolveAsync(key.Id, key.At, token) != state.Revision)
+            if (Expired(state.Reader.BufferedSince ?? state.LastWrite) ||
+                await ResolveAsync(key.Id, key.At, token) != state.Revision)
             {
                 readers.Remove(key);
                 if (state.Reader.BufferedBytes > 0)
@@ -222,10 +223,7 @@ public sealed class FragmentRelay : BackgroundService
             if (clock.GetUtcNow() - state.LastWrite >= TimeSpan.FromSeconds(3))
             {
                 foreach (var chunk in state.Reader.Flush())
-                {
-                    readers[key] = state with { Created = state.LastWrite };
                     await SendAsync(key.Id, key.At, state.Format, state, chunk, token);
-                }
             }
         }
     }
@@ -243,7 +241,7 @@ public sealed class FragmentRelay : BackgroundService
     private async Task SendAsync(string id, DateTimeOffset observed, string format, FragmentReader state,
         AudioChunk chunk, CancellationToken token)
     {
-        if (Expired(state.Created) || await ResolveAsync(id, observed, token) != state.Revision)
+        if (Expired(chunk.Received) || await ResolveAsync(id, observed, token) != state.Revision)
         {
             Interlocked.Increment(ref lost);
             return;
@@ -256,7 +254,7 @@ public sealed class FragmentRelay : BackgroundService
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Secret);
         request.Content = new ByteArrayContent(chunk.Audio);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(format);
-        request.Content.Headers.Expires = state.Created + RecognitionSettings.Lifetime;
+        request.Content.Headers.Expires = chunk.Received + RecognitionSettings.Lifetime;
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode)
             Interlocked.Increment(ref lost);
