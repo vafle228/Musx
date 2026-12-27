@@ -11,17 +11,22 @@ public sealed class FragmentRelay : BackgroundService
 {
     public const string ClientName = "Recognition";
 
-    // Из 64 МиБ 32 оставляем очереди, ещё 32 — четырём сборщикам по 5 МиБ и текущей отправке.
+    // Из 64 МиБ 32 оставляем очереди (включая ожидание карточек), остальные — сборщикам и отправке.
     private const int MaxQueued = RecognitionSettings.BufferBytes / 2;
+    private const int MaxDeferred = MaxQueued / 2;
+    private const int MaxItems = 4096;
     private const int MaxReaders = 4;
-    private readonly Channel<PlaybackFragment> fragments = Channel.CreateBounded<PlaybackFragment>(4096);
+    private readonly Channel<PlaybackFragment> fragments = Channel.CreateBounded<PlaybackFragment>(MaxItems);
     private readonly Dictionary<(string Id, DateTimeOffset At), FragmentReader> readers = [];
+    private readonly Dictionary<(string Id, DateTimeOffset At), List<PlaybackFragment>> deferred = [];
     private readonly IServiceScopeFactory scopes;
     private readonly IHttpClientFactory clients;
     private readonly RecognitionSettings settings;
     private readonly TimeProvider clock;
     private readonly ILogger<FragmentRelay> logger;
     private long queued;
+    private int deferredBytes;
+    private int deferredCount;
     private long lost;
 
     public FragmentRelay(IServiceScopeFactory scopes, IHttpClientFactory clients, IOptions<RecognitionSettings> options,
@@ -78,6 +83,7 @@ public sealed class FragmentRelay : BackgroundService
                 {
                     nextCheck = clock.GetUtcNow().AddSeconds(1);
                     await CleanAsync(stoppingToken);
+                    await RetryDeferredAsync(stoppingToken);
                 }
 
                 if (!fragments.Reader.TryRead(out var item))
@@ -86,8 +92,16 @@ public sealed class FragmentRelay : BackgroundService
                     continue;
                 }
 
-                Interlocked.Add(ref queued, -item.Bytes.Length);
-                await ForwardAsync(item, stoppingToken);
+                var retained = false;
+                try
+                {
+                    retained = await ForwardAsync(item, stoppingToken);
+                }
+                finally
+                {
+                    if (!retained)
+                        Interlocked.Add(ref queued, -item.Bytes.Length);
+                }
             }
             catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
             {
@@ -97,18 +111,26 @@ public sealed class FragmentRelay : BackgroundService
         }
     }
 
-    private async Task ForwardAsync(PlaybackFragment item, CancellationToken token)
+    private async Task<bool> ForwardAsync(PlaybackFragment item, CancellationToken token, Guid? verified = null)
     {
         var key = (item.TrackId, item.ObservedAt);
         if (Expired(item.Created))
         {
             readers.Remove(key);
             Interlocked.Increment(ref lost);
-            return;
+            return false;
         }
 
         if (!readers.TryGetValue(key, out var state))
         {
+            // Карточка попадает в каталог асинхронно. До подтверждения её ревизии удерживаем
+            // префикс и следующие байты в исходном порядке, не задерживая другие публикации.
+            if (deferred.ContainsKey(key))
+                return Defer(item);
+
+            if ((verified ?? await ResolveAsync(item.TrackId, item.ObservedAt, token)) is not { } revision)
+                return Defer(item);
+
             if (readers.Count == MaxReaders)
             {
                 var oldest = readers.MinBy(pair => pair.Value.LastWrite);
@@ -116,9 +138,6 @@ public sealed class FragmentRelay : BackgroundService
                 if (oldest.Value.Reader.BufferedBytes > 0)
                     Interlocked.Increment(ref lost);
             }
-
-            if (await ResolveAsync(item.TrackId, item.ObservedAt, token) is not { } revision)
-                return;
 
             state = new FragmentReader(new AudioChunker(item.Format, item.Size), revision, item.Format, item.Created, item.Created);
         }
@@ -129,6 +148,63 @@ public sealed class FragmentRelay : BackgroundService
 
         foreach (var chunk in chunks)
             await SendAsync(key.TrackId, key.ObservedAt, item.Format, state, chunk, token);
+
+        return false;
+    }
+
+    private bool Defer(PlaybackFragment item)
+    {
+        var key = (item.TrackId, item.ObservedAt);
+        deferred.TryGetValue(key, out var items);
+        if (deferredBytes + item.Bytes.Length > MaxDeferred || deferredCount == MaxItems
+            || items == null && (item.Offset != 0 || deferred.Count == MaxReaders))
+        {
+            Interlocked.Increment(ref lost);
+            return false;
+        }
+
+        if (items == null)
+        {
+            items = [];
+            deferred.Add(key, items);
+        }
+
+        items.Add(item);
+        deferredBytes += item.Bytes.Length;
+        deferredCount++;
+        return true;
+    }
+
+    private async Task RetryDeferredAsync(CancellationToken token)
+    {
+        foreach (var key in deferred.Keys.ToArray())
+        {
+            var items = deferred[key];
+            var expired = Expired(items[0].Created);
+            var revision = expired ? null : await ResolveAsync(key.Id, key.At, token);
+            if (!expired && revision == null)
+                continue;
+
+            deferred.Remove(key);
+            try
+            {
+                if (expired)
+                {
+                    Interlocked.Add(ref lost, items.Count);
+                    continue;
+                }
+
+                foreach (var item in items)
+                    await ForwardAsync(item, token, revision);
+            }
+            finally
+            {
+                var bytes = items.Sum(item => item.Bytes.Length);
+                deferredBytes -= bytes;
+                deferredCount -= items.Count;
+                Interlocked.Add(ref queued, -bytes);
+            }
+        }
     }
 
     private async Task CleanAsync(CancellationToken token)
@@ -180,6 +256,7 @@ public sealed class FragmentRelay : BackgroundService
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Secret);
         request.Content = new ByteArrayContent(chunk.Audio);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(format);
+        request.Content.Headers.Expires = state.Created + RecognitionSettings.Lifetime;
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode)
             Interlocked.Increment(ref lost);

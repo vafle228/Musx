@@ -28,6 +28,42 @@ public class AudioChunkerTests
         reader.BufferedBytes.Should().Be(0);
     }
 
+    [TestCase(0xfffb9000u, 417, 36, 44_100, 1152)]
+    [TestCase(0xfffb90c0u, 417, 21, 44_100, 1152)]
+    [TestCase(0xfff38000u, 208, 21, 22_050, 576)]
+    [TestCase(0xfff380c0u, 208, 13, 22_050, 576)]
+    [TestCase(0xffe380c0u, 417, 13, 11_025, 576)]
+    public void Append_SkipsIndexInTimeline_WhenFirstFrameArrivesInParts(uint header, int frameSize,
+        int indexOffset, int rate, int samples)
+    {
+        const int Count = 1250;
+        var frames = AudioFrames.Mp3(Count, frameSize, header);
+        AudioFrames.WriteXingCount(frames.AsSpan(indexOffset), Count - 1);
+        var reader = new AudioChunker("mp3", frames.Length);
+        var split = indexOffset + 2;
+        reader.Append(0, frames.AsSpan(..split));
+
+        var chunks = reader.Append(split, frames.AsSpan(split));
+
+        var audioFrames = chunks[0].Audio.Length / frameSize - 1;
+        chunks[1].StartMs.Should().Be(audioFrames * samples * 1000 / rate);
+    }
+
+    [TestCase(21, 1249)]
+    [TestCase(AudioFrames.Mp3FrameSize + 36, 1249)]
+    [TestCase(36, 0)]
+    public void Append_CountsEveryFrame_WhenXingIsMisplacedOrEmpty(int offset, int count)
+    {
+        var frames = AudioFrames.Mp3(1250);
+        AudioFrames.WriteXingCount(frames.AsSpan(offset), count);
+        var reader = new AudioChunker("mp3", frames.Length);
+
+        var chunks = reader.Append(0, frames);
+
+        var frameCount = chunks[0].Audio.Length / AudioFrames.Mp3FrameSize;
+        chunks[1].StartMs.Should().Be(frameCount * 1152 * 1000 / 44_100);
+    }
+
     [Test]
     public void Flush_EmitsOnlyCompleteMp3Frames_WhenRequestStopsMidFrame()
     {

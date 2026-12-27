@@ -97,7 +97,8 @@ public sealed class RecordingAdministration
 
         await using var transaction = await database.Database.BeginTransactionAsync(token);
         await AuthorizeAsync(token);
-        var pair = await reviews.FindAsync(request.Id, token) ?? throw new ApiException(ApiErrors.RecognitionConflict);
+        var pair = await reviews.FindAsync(request.Id, token, allowPinned: !request.Manual)
+            ?? throw new ApiException(ApiErrors.RecognitionConflict);
         if (request.Manual)
         {
             await reviews.ExposeAsync(pair, session.Id, token);

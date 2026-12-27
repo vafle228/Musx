@@ -25,6 +25,16 @@ public sealed class DecisionQualityTests
     }
 
     [Test]
+    public void Evaluate_ShowsConservativeLimit_WhenAnAnswerIsMissing()
+    {
+        var result = DecisionQuality.Evaluate("same", 599, 598, 0, 1, true);
+
+        result.Lower.Should().Be(DecisionQuality.LowerBound(599, 1));
+        result.Lower.Should().BeLessThan(0.995);
+        result.Eligible.Should().BeFalse();
+    }
+
+    [Test]
     public void LowerBound_HandlesErrors_WithoutRoundingTheThreshold()
     {
         // Для двух наблюдений и одного успеха P(X≥1)=1-(1-p)^2.

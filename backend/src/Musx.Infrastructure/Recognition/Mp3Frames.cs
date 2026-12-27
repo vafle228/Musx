@@ -4,7 +4,7 @@ namespace Musx.Infrastructure.Recognition;
 
 internal sealed class Mp3Frames
 {
-    private const int HeaderSize = 4;
+    internal const int HeaderSize = 4;
     private const int Id3HeaderSize = 10;
     private static readonly int[] SampleRates = [44_100, 48_000, 32_000];
     private static readonly int[] Mpeg1Rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -42,6 +42,10 @@ internal sealed class Mp3Frames
                 return -1;
             if (length > frame.Length)
                 break;
+
+            // Оставляем индекс для декодера. FFmpeg пропускает этот кадр и задержку кодека.
+            if (firstSample == 0 && scanned == 0 && Mp3Index.TryRead(frame[..length], out var delay))
+                frameSamples = -delay;
 
             scanned += length;
             samples += frameSamples;

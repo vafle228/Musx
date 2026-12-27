@@ -111,6 +111,22 @@ public sealed class RecognitionWorkflowTests
     }
 
     [Test]
+    public async Task SaveAsync_ExcludesEncoderPadding_WhenTheTrackHasAnInternalGap()
+    {
+        // Три отрезка по 4 с. Последняя секунда за пределами трека не закрывает разрыв между 8 и 9 с.
+        foreach (var ms in new[] { 0, 4000, 9000 })
+            (await fingerprints.SaveAsync(job, Fragment(ms), default)).Should().BeTrue();
+
+        var profile = await fingerprints.ProfileAsync(first, default);
+        var coverage = await db.Database.SqlQuery<long>($"""
+            SELECT covered_ms AS "Value" FROM recognition.coverage WHERE revision={job.Revision}
+            """).SingleAsync();
+
+        profile!.CoveredMs.Should().Be(11000);
+        coverage.Should().Be(profile.CoveredMs);
+    }
+
+    [Test]
     public async Task CloseAsync_RejectsOldDeliveryAndRemovesCoverage_AfterReopening()
     {
         await fingerprints.SaveAsync(job, Fragment(0), default);

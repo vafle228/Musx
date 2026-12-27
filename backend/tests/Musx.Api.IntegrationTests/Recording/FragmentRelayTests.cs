@@ -99,7 +99,7 @@ public sealed class FragmentRelayTests : TasteImportFixture
         packet.Address.Should().Be(new Uri(Endpoint, $"fragments/{revision}/0?trackId={first}"));
         packet.Authorization.Should().Be("Bearer " + Secret);
         packet.Headers.Should().Equal("Authorization");
-        packet.ContentHeaders.Should().OnlyContain(key => key == "Content-Type" || key == "Content-Length");
+        packet.ContentHeaders.Should().OnlyContain(key => key == "Content-Type" || key == "Content-Length" || key == "Expires");
         packet.ContentType.Should().Be("audio/mp4");
         packet.Body.AsSpan(0, Mp4Fixture.Index).SequenceEqual(media.Mix.AsSpan(0, Mp4Fixture.Index)).Should().BeTrue();
         packet.Body.AsSpan(Mp4Fixture.Index).SequenceEqual(media.Mix.AsSpan(Mp4Fixture.FirstFragment)).Should().BeTrue();
@@ -107,6 +107,87 @@ public sealed class FragmentRelayTests : TasteImportFixture
         (await mp3.Content.ReadAsByteArrayAsync()).Should().HaveCount(499_200);
         (await CoveredAsync(yandex)).Should().Be(0);
         media.Requests.Should().Be(3);
+    }
+
+    [Test]
+    public async Task Media_RetainsPrefixWithoutBlockingOtherTracks_WhenPublicCardArrivesAfterPlayback()
+    {
+        var id = Guid.NewGuid().ToString("N")[..11];
+        var observed = Clock.Now;
+        var delayed = await GetPreparationAsync(Client, id);
+        var known = await GetPreparationAsync(Client, second);
+        var store = new CatalogStore(database);
+        try
+        {
+            await Client.GetByteArrayAsync(delayed.Media.Url);
+            await Client.GetByteArrayAsync(known.Media.Url);
+            await WaitAsync(() => worker.Packets.Count > 0);
+            worker.Packets.Should().ContainSingle().Which.Address.Query.Should().Be($"?trackId={second}");
+
+            await store.ObserveAsync([new Observation(Card(id), observed, true)], default);
+            Clock.Now += TimeSpan.FromSeconds(2);
+            await WaitAsync(() => worker.Packets.Count > 1);
+
+            var revision = await RevisionAsync(id);
+            var packet = worker.Packets.Last();
+            packet.Address.Should().Be(new Uri(Endpoint, $"fragments/{revision}/0?trackId={id}"));
+            packet.Expires.Should().Be(observed + RecognitionSettings.Lifetime);
+            packet.Body.AsSpan(0, Mp4Fixture.Index).SequenceEqual(media.Mix.AsSpan(0, Mp4Fixture.Index)).Should().BeTrue();
+            packet.Body.AsSpan(Mp4Fixture.Index).SequenceEqual(media.Mix.AsSpan(Mp4Fixture.FirstFragment)).Should().BeTrue();
+            media.Requests.Should().Be(4);
+        }
+        finally
+        {
+            await store.CloseAsync(id, Clock.Now.AddMinutes(1), default);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Media_DropsDeferredPrefix_WhenExpiredOrOnlyLaterRevisionIsPublic(bool expired)
+    {
+        var id = Guid.NewGuid().ToString("N")[..11];
+        var observed = Clock.Now;
+        var delayed = await GetPreparationAsync(Client, id);
+        var known = await GetPreparationAsync(Client, second);
+        var store = new CatalogStore(database);
+        try
+        {
+            await Client.GetByteArrayAsync(delayed.Media.Url);
+            await Client.GetByteArrayAsync(known.Media.Url);
+            await WaitAsync(() => worker.Packets.Count > 0);
+
+            var published = expired ? observed : observed.AddSeconds(1);
+            await store.ObserveAsync([new Observation(Card(id), published, true)], default);
+            Clock.Now += expired ? RecognitionSettings.Lifetime : TimeSpan.FromSeconds(2);
+            await Client.GetByteArrayAsync(known.Media.Url);
+            await WaitAsync(() => worker.Packets.Count > 1);
+
+            worker.Packets.Should().OnlyContain(packet => packet.Address.Query == $"?trackId={second}");
+            media.Requests.Should().Be(5);
+        }
+        finally
+        {
+            await store.CloseAsync(id, Clock.Now.AddMinutes(1), default);
+        }
+    }
+
+    [Test]
+    public async Task Media_ReservesSpaceForPublicTracks_WhenUnverifiedPlaybackFillsDeferredBuffer()
+    {
+        const int Reads = 10;
+        Cdn.LongMix = false;
+        var unknown = await GetPreparationAsync(Client, Guid.NewGuid().ToString("N")[..11]);
+        var known = await GetPreparationAsync(Client, first);
+
+        for (var index = 0; index < Reads; index++)
+            await Client.GetByteArrayAsync(unknown.Media.Url);
+        await Client.GetByteArrayAsync(known.Media.Url);
+        await WaitAsync(() => worker.Packets.Count > 0);
+
+        relay.Lost.Should().BePositive();
+        worker.Packets.Should().ContainSingle().Which.Address.Query.Should().Be($"?trackId={first}");
+        media.Requests.Should().Be(2 * (Reads + 1));
     }
 
     [Test]

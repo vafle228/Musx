@@ -7,6 +7,7 @@ PostgreSQL volume and removes that project's containers and volume on exit.
 """
 
 import argparse
+from email.utils import formatdate
 import json
 import os
 from pathlib import Path
@@ -77,11 +78,13 @@ def health():
         return False
 
 
-def post(track, start, content, expected=202):
+def post(track, start, content, expected=202, ttl=60):
     revision = sql(f"SELECT revision FROM recognition.contents WHERE track_id='{track}'")
+    now = int(sql("SELECT extract(epoch FROM clock_timestamp())::bigint"))
     request = urllib.request.Request(
         f"{worker_url()}/fragments/{revision}/{start}?trackId={track}",
-        data=content, headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "audio/mpeg"},
+        data=content, headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "audio/mpeg",
+                               "Expires": formatdate(now + ttl, usegmt=True)},
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
@@ -127,6 +130,8 @@ def run():
     wait_for(idle, "Initial metadata jobs did not finish")
     first = probe(300)
     post("ym:123", 0, first, expected=401)
+    post("smoke-a", 0, first, expected=429, ttl=-1)
+    check(coverage()["smoke-a"] == 0, "Expired fragment acquired coverage")
     for track in ("smoke-a", "smoke-b"):
         post(track, 0, first)
     wait_for(idle, "First fragment jobs did not finish")
@@ -156,7 +161,7 @@ def run():
 
     final = coverage()
     check(final["ym:123"] == 0, "Disabled source acquired coverage after restart")
-    check(16000 <= final["smoke-a"] <= 16200, "Final duration is wrong")
+    check(final["smoke-a"] == 16000, "Final duration is wrong")
     check(final["smoke-a"] == final["smoke-b"], "Copies did not resume from the same point")
     check(sql("SELECT count(*) FROM recognition.fingerprints") == "4", "Unexpected fingerprint count")
     prediction = sql("""

@@ -25,14 +25,15 @@ public sealed class FragmentsController : ControllerBase
     [HttpPost("fragments/{revision:guid}/{startMs:int}")]
     [RequestSizeLimit(MaxBufferedBytes)]
     public async Task<IActionResult> ReceiveAsync(Guid revision, int startMs, [FromQuery] string trackId,
-        CancellationToken token)
+        [FromHeader(Name = "Expires")] DateTimeOffset? expires, CancellationToken token)
     {
         if (!settings.Allows(trackId) || !CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(Request.Headers.Authorization.ToString()),
             Encoding.UTF8.GetBytes("Bearer " + settings.Secret)))
             return Unauthorized();
 
-        if (Request.ContentLength is not (> 0 and <= MaxBufferedBytes) || startMs is < 0 or > int.MaxValue - AudioFingerprint.MaximumSeconds * 1000 ||
+        if (Request.ContentLength is not (> 0 and <= MaxBufferedBytes) || expires == null ||
+            startMs is < 0 or > int.MaxValue - AudioFingerprint.MaximumSeconds * 1000 ||
             Request.ContentType is not ("audio/mpeg" or "audio/mp4"))
             return BadRequest();
 
@@ -40,7 +41,7 @@ public sealed class FragmentsController : ControllerBase
             return Conflict();
 
         if (!await inbox.AcceptAsync(revision, Request.ContentType, startMs, (int)Request.ContentLength.Value,
-                Request.Body, token))
+                Request.Body, expires.Value, token))
             return StatusCode(StatusCodes.Status429TooManyRequests);
 
         if (await queue.ScheduleAsync(revision, trackId, token))

@@ -51,10 +51,19 @@ public class AudioAnalyzerTests
 
     [TestCase("mp3", 38, 2)]
     [TestCase("mp4", 12, 1)]
-    public async Task AnalyzeAsync_DecodesSyntheticSignal_AcrossCompleteChunks(string format, int seconds, int expectedCount)
+    [TestCase("mp3", 38, 2, "Info")]
+    [TestCase("mp3", 38, 2, "Xing")]
+    [TestCase("mp3", 38, 2, "VBRI")]
+    [TestCase("mp3", 38, 2, "Info", "LAME3.100")]
+    [TestCase("mp3", 38, 2, "Xing", "Lavc63.10")]
+    public async Task AnalyzeAsync_DecodesSyntheticSignal_AcrossCompleteChunks(string format, int seconds,
+        int expectedCount, string? index = null, string? encoder = null)
     {
         var analyzer = new AudioAnalyzer(EncodedProbe.Ffmpeg, EncodedProbe.Fpcalc);
         var audio = await EncodedProbe.CreateAsync(format, seconds);
+        if (index != null)
+            audio = AudioFrames.Mp3WithIndex(audio, index, seconds, encoder);
+
         var chunker = new AudioChunker(format, audio.Length);
         var chunks = chunker.Append(0, audio);
         var fragments = new List<AudioFingerprint>();
@@ -64,6 +73,9 @@ public class AudioAnalyzerTests
 
         fragments.Should().HaveCount(expectedCount);
         fragments[0].StartMs.Should().Be(0);
+        for (var i = 1; i < fragments.Count; i++)
+            fragments[i].StartMs.Should().BeInRange(fragments[i - 1].EndMs - 1, fragments[i - 1].EndMs);
+
         fragments[^1].EndMs.Should().BeInRange(seconds * 1000 - 100, seconds * 1000 + 100);
         var profile = new RecordingProfile("A", "B", seconds * 1000, fragments);
         profile.CoveredMs.Should().Be(seconds * 1000);

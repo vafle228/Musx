@@ -7,10 +7,9 @@ public sealed record DecisionQuality(string Kind, int Checked, int Errors, int U
     {
         var minimum = kind == "same" ? 598 : 299;
         var target = kind == "same" ? 0.995 : 0.99;
-        var bound = count == 0 ? (double?)null : LowerBound(count, errors);
-        // Неподтверждённая пара не может помочь пройти порог. Контроль закрывается в назначенный срок.
-        var eligible = finished && planned >= minimum && count + unknown == planned &&
-            LowerBound(planned, errors + unknown) >= target;
+        // В отчёте показываем ту же консервативную границу, что и при проверке допуска.
+        var bound = count == 0 || count + unknown != planned ? (double?)null : LowerBound(planned, errors + unknown);
+        var eligible = finished && planned >= minimum && bound >= target;
 
         return new DecisionQuality(kind, count, errors, unknown, minimum, bound, eligible);
     }

@@ -19,7 +19,7 @@ public sealed class RecognitionReport
         database.Database.SqlQuery<AnalysisStatistics>($"""
             WITH totals AS (
                 SELECT count(*) AS n,count(DISTINCT recording_id) AS recordings,
-                    coalesce(sum(least(coalesce(c.covered_ms,0),p.duration_ms))::float8/nullif(sum(p.duration_ms),0),0) AS coverage
+                    coalesce(sum(c.covered_ms)::float8/nullif(sum(p.duration_ms),0),0) AS coverage
                 FROM catalog.visible p JOIN recognition.contents USING(track_id)
                 LEFT JOIN recognition.coverage c ON c.revision=contents.revision AND c.algorithm={Algorithm}
             )
@@ -40,7 +40,10 @@ public sealed class RecognitionReport
     public Task<RecordingHistory[]> HistoryAsync(bool history, int offset, CancellationToken token) =>
         database.Database.SqlQuery<RecordingHistory>($"""
             SELECT id AS "Id",at AS "At",actor AS "Actor",action AS "Action",algorithm AS "Algorithm",
-                scenario AS "Scenario",reason AS "Reason",false AS "Reversible" FROM recognition.events
+                scenario AS "Scenario",reason AS "Reason",false AS "Reversible" FROM recognition.events e
+            WHERE e.action NOT IN ('plan','regression') OR NOT EXISTS (
+                SELECT FROM recognition.trials t WHERE t.algorithm=e.algorithm AND t.scenario=e.scenario
+                    AND t.current AND t.evaluate_at>now())
             UNION ALL
             SELECT d.id,h.at,h.actor,d.decision||' · '||h.status||' · '||d.first_id||' / '||d.second_id,
                 d.algorithm,d.scenario,h.reason,d.algorithm IS NOT NULL AND d.status=h.status
@@ -63,7 +66,7 @@ public sealed class RecognitionReport
                 UNION SELECT algorithm,scenario,second_revision FROM recognition.live
             ), sound AS (
                 SELECT v.algorithm,v.scenario,
-                    sum(least(coalesce(c.covered_ms,0),p.duration_ms))::float8/nullif(sum(p.duration_ms),0) AS ratio
+                    coalesce(sum(c.covered_ms),0)::float8/nullif(sum(p.duration_ms),0) AS ratio
                 FROM participants v JOIN recognition.contents i USING(revision)
                 JOIN catalog.publications p USING(track_id)
                 LEFT JOIN recognition.coverage c USING(algorithm,revision)

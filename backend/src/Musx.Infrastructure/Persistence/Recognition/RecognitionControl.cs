@@ -31,7 +31,7 @@ public sealed class RecognitionControl
                 JOIN recognition.predictions p ON p.id=s.prediction
                 LEFT JOIN recognition.labels l ON l.prediction=p.id AND l.independent AND l.answer<>'unknown'
                     AND l.saved_at BETWEEN t.created_at AND t.evaluate_at
-                WHERE t.current AND ({algorithm}::text IS NULL OR t.algorithm={algorithm})
+                WHERE t.current AND t.evaluate_at<=now() AND ({algorithm}::text IS NULL OR t.algorithm={algorithm})
                     AND ({scenario}::text IS NULL OR t.scenario={scenario})
                 GROUP BY t.id,s.prediction,p.id
             )

@@ -28,39 +28,40 @@ public sealed class ReviewStore
         database.Database.SqlQuery<ReviewCounts>($"""
             SELECT count(*)::int AS "Total",count(*) FILTER(WHERE l.answer<>'unknown')::int AS "Completed",
                 count(*) FILTER(WHERE l.answer='unknown')::int AS "Skipped"
-            FROM recognition.live p LEFT JOIN recognition.labels l ON l.prediction=p.id AND l.reviewer={user}
+            FROM recognition.review_queue p LEFT JOIN recognition.labels l ON l.prediction=p.id AND l.reviewer={user}
+            WHERE p.blind
             """).SingleAsync(token);
 
     public async Task<Prediction?> NextAsync(Guid user, bool review, bool skipped, CancellationToken token)
     {
         var id = await database.Database.SqlQuery<Guid?>($"""
-            SELECT p.id AS "Value" FROM recognition.live p
+            SELECT p.id AS "Value" FROM recognition.review_queue p
             LEFT JOIN recognition.labels l ON l.prediction=p.id AND l.reviewer={user}
             LEFT JOIN recognition.exposures e ON e.first_id=p.first_id AND e.second_id=p.second_id AND e.reviewer={user}
-            WHERE {review} OR CASE WHEN {skipped} THEN l.answer='unknown' ELSE l.answer IS NULL END
+            WHERE CASE WHEN {review} THEN p.current
+                ELSE p.blind AND CASE WHEN {skipped} THEN l.answer='unknown' ELSE l.answer IS NULL END END
             ORDER BY CASE WHEN {review} THEN e.seen_at END NULLS FIRST,
                 CASE WHEN {review} AND p.outcome='conflict' THEN 0 ELSE 1 END,
                 CASE WHEN {skipped} THEN l.saved_at END,
-                CASE WHEN NOT {review} AND EXISTS(SELECT FROM recognition.sample s JOIN recognition.trials t
-                    ON t.id=s.trial WHERE s.prediction=p.id AND t.current AND t.evaluate_at>now()) THEN 0 ELSE 1 END,
-                p.id
+                CASE WHEN NOT {review} THEN p.pinned END DESC,p.id
             LIMIT 1
             """).SingleOrDefaultAsync(token);
         if (!id.HasValue)
             return null;
 
-        var pair = await FindAsync(id.Value, token);
+        var pair = await FindAsync(id.Value, token, allowPinned: !review);
         if (review && pair != null)
             await ExposeAsync(pair, user, token);
 
         return pair;
     }
 
-    public Task<Prediction?> FindAsync(Guid id, CancellationToken token) =>
+    public Task<Prediction?> FindAsync(Guid id, CancellationToken token, bool allowPinned = false) =>
         database.Database.SqlQuery<Prediction>($"""
             SELECT id AS "Id",first_id AS "First",first_revision AS "A",second_id AS "Second",
                 second_revision AS "B",algorithm AS "Algorithm",scenario AS "Scenario",outcome AS "Outcome",
-                confidence AS "Confidence",reason AS "Reason" FROM recognition.live WHERE id={id}
+                confidence AS "Confidence",reason AS "Reason" FROM recognition.review_queue
+            WHERE id={id} AND (current OR {allowPinned} AND pinned)
             """).SingleOrDefaultAsync(token);
 
     public Task ExposeHistoryAsync(Guid[] ids, Guid user, CancellationToken token) =>

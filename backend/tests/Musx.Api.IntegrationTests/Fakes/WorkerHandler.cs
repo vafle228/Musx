@@ -14,7 +14,7 @@ internal sealed class WorkerHandler : HttpMessageHandler
         var body = await request.Content!.ReadAsByteArrayAsync(token);
         Packets.Enqueue(new RelayPacket(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(),
             request.Headers.Select(h => h.Key).ToArray(), request.Content.Headers.ContentType?.MediaType,
-            request.Content.Headers.Select(h => h.Key).ToArray(), body));
+            request.Content.Headers.Select(h => h.Key).ToArray(), request.Content.Headers.Expires, body));
 
         // Задержка чтения на стороне Worker не должна задерживать ответ браузеру.
         if (Gate != null)
