@@ -31,6 +31,10 @@ services:
     image: *api-image
     environment:
       <<: *database-connection
+      Recognition__Endpoint: http://worker:8080
+      Recognition__Youtube: ${MUSX_ANALYZE_YOUTUBE:-false}
+      Recognition__Yandex: ${MUSX_ANALYZE_YANDEX:-false}
+      Recognition__Secret: ${MUSX_ANALYSIS_SECRET:-}
       YandexMusic__Enabled: ${MUSX_YANDEX_ENABLED:-false}
       Playback__PublicBaseUrl: ${MUSX_PUBLIC_API_URL:-}
       PasswordReset__PublicUrl: ${MUSX_WEB_URL:-}
@@ -40,6 +44,21 @@ services:
       PasswordReset__From: ${SMTP_FROM:-no-reply@musx.local}
       PasswordReset__Username: ${SMTP_USERNAME:-}
       PasswordReset__Password: ${SMTP_PASSWORD:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    image: ${MUSX_IMAGE_PREFIX:-ghcr.io/vafle228/musx}-worker:${MUSX_VERSION:-local}
+    environment:
+      <<: *database-connection
+      Recognition__Youtube: ${MUSX_ANALYZE_YOUTUBE:-false}
+      Recognition__Yandex: ${MUSX_ANALYZE_YANDEX:-false}
+      Recognition__Secret: ${MUSX_ANALYSIS_SECRET:-}
+      Recognition__LoadLimit: ${MUSX_ANALYSIS_LOAD:-0.85}
+    cpus: ${MUSX_WORKER_CPUS:-1}
+    mem_limit: ${MUSX_WORKER_MEMORY:-1g}
     depends_on:
       migrate:
         condition: service_completed_successfully

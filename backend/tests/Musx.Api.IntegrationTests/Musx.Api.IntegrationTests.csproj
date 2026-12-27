@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../../src/Musx.Api/Musx.Api.csproj" />
+    <ProjectReference Include="../../src/Musx.Worker/Musx.Worker.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <Compile Include="../Fixtures/Mp4Fixture.cs" Link="Fixtures/Mp4Fixture.cs" />
+    <Compile Include="../Musx.Infrastructure.Tests/Recognition/Fixtures/EncodedProbe.cs" Link="Fixtures/EncodedProbe.cs" />
   </ItemGroup>
 </Project>

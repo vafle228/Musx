@@ -27,6 +27,7 @@ beforeEach(() => {
     if (url === '/api/imports/yandex') return Response.json({ hasData: false })
     if (url.startsWith('/api/history?')) return Response.json({ items: [] })
     if (url === '/api/connections/yandex') return Response.json({ enabled: false, connected: false })
+    if (url === '/api/admin/access') return Response.json({ grantId: null })
     if (url === '/api/taste/search') return Response.json({ items: [track] })
     return api(url, init)
   })

@@ -98,12 +98,20 @@ public sealed class PreparationService
     internal async Task<MediaTicket> PreparePreviewAsync(
         PlaybackOwner owner, string baseUrl, string trackId, CancellationToken cancellationToken)
     {
-        var connection = TrackFactory.IsYandex(trackId) ? connections.Require(owner) : null;
-        var prepared = await RunAsync(token => PrepareTrackAsync(trackId, connection, token), cancellationToken);
-        var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
+        var ticket = await PrepareSampleAsync(owner, baseUrl, trackId, cancellationToken);
         tickets.Save(ticket);
 
         return ticket;
+    }
+
+    // Служебное прослушивание тоже не планирует смену песни, но у него отдельная проверка билета.
+    internal async Task<MediaTicket> PrepareSampleAsync(
+        PlaybackOwner owner, string baseUrl, string trackId, CancellationToken cancellationToken)
+    {
+        var connection = TrackFactory.IsYandex(trackId) ? connections.Require(owner) : null;
+        var prepared = await RunAsync(token => PrepareTrackAsync(trackId, connection, token), cancellationToken);
+
+        return PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
     }
 
     private async Task<Reservation> PreparePlaybackAsync(
@@ -166,7 +174,7 @@ public sealed class PreparationService
         var connection = TrackFactory.IsYandex(selected.Track.TrackId) ? yandex : null;
         var prepared = playback.Audio;
         var ticket = PreparationFactory.CreateTicket(owner, baseUrl, connection, prepared, clock.GetUtcNow());
-        var reservation = PreparationFactory.Create(ticket, selected);
+        var reservation = PreparationFactory.Create(ticket, selected) with { ObservedAt = observedAt };
         catalog.ObservePlayback(reservation.Preparation.Track, observedAt);
 
         return reservation with { Next = next, Preload = preload, Replacement = replacement };

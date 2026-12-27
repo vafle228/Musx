@@ -1,3 +1,5 @@
+using Musx.Core.Recognition;
+
 namespace Musx.RecordingPilot.Analysis;
 
 internal sealed record Evidence(bool Baseline, bool Metadata, FingerprintMatch? Fingerprint, SpectralComparison? Spectrum,

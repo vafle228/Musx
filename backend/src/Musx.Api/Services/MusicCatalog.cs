@@ -31,7 +31,7 @@ public sealed class MusicCatalog : BackgroundService, IMusicCatalog
     }
 
     public async Task<CatalogSnapshot> SnapshotAsync(CancellationToken cancellationToken) =>
-        await ReadAsync((store, token) => store.SnapshotAsync(token), cancellationToken) ?? CatalogSnapshot.Empty;
+        await ReadAsync((store, token) => store.SnapshotAsync(token), cancellationToken) ?? CatalogSnapshot.Unavailable;
 
     public async Task<Track[]> PublicationsAsync(IEnumerable<string> trackIds, CancellationToken cancellationToken)
     {
@@ -147,7 +147,7 @@ public sealed class MusicCatalog : BackgroundService, IMusicCatalog
         var source = track.Sources[0];
 
         return new Publication(track.TrackId, track.Title, track.Artist, track.Kind, source.DurationMs, track.CoverUrl,
-            source.Channel, source.Kind, source.IntroMs, source.Official);
+            source.Channel, source.Kind, source.IntroMs, source.Official, Version: track.Details?.Version);
     }
 
     private static Track ToTrack(Publication card)
@@ -156,6 +156,11 @@ public sealed class MusicCatalog : BackgroundService, IMusicCatalog
             TimeSpan.FromMilliseconds(card.DurationMs), card.Kind, card.Channel);
         var source = track.Sources[0] with { Kind = card.Format, IntroMs = card.IntroMs, Official = card.Official };
 
-        return track with { Sources = [source], CoverUrl = card.Cover };
+        return track with
+        {
+            Sources = [source],
+            CoverUrl = card.Cover,
+            Details = card.Version == null ? null : new(card.Version, [], [])
+        };
     }
 }

@@ -11,15 +11,17 @@ internal readonly ref struct SegmentIndex
 
     private readonly ReadOnlySpan<byte> references;
 
-    private SegmentIndex(uint trackId, ulong firstTimestamp, long firstFragmentOffset, ReadOnlySpan<byte> references)
+    private SegmentIndex(uint trackId, uint timescale, ulong firstTimestamp, long firstFragmentOffset, ReadOnlySpan<byte> references)
     {
         TrackId = trackId;
+        Timescale = timescale;
         FirstTimestamp = firstTimestamp;
         FirstFragmentOffset = firstFragmentOffset;
         this.references = references;
     }
 
     public uint TrackId { get; }
+    public uint Timescale { get; }
     public ulong FirstTimestamp { get; }
     public long FirstFragmentOffset { get; }
     public int Count => references.Length / ReferenceSize;
@@ -68,7 +70,7 @@ internal readonly ref struct SegmentIndex
             return false;
 
         var firstTimestamp = wide ? ReadUInt64BigEndian(sidx[20..]) : ReadUInt32BigEndian(sidx[20..]);
-        index = new SegmentIndex(trackId, firstTimestamp, firstFragment, sidx[headerSize..]);
+        index = new SegmentIndex(trackId, timescale, firstTimestamp, firstFragment, sidx[headerSize..]);
         return true;
     }
 

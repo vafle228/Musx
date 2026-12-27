@@ -31,6 +31,13 @@ public sealed class DecisionImporter
 
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         await store.LockAsync(cancellationToken);
+        var count = await SaveAsync(lines, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return count;
+    }
+
+    internal async Task<int> SaveAsync(PairDecision[] lines, CancellationToken cancellationToken)
+    {
         var saved = await database.Database.SqlQueryRaw<PairDecision>("""
             SELECT first_id AS "Left", second_id AS "Right", decision AS "Decision", decided_at AS "Date",
                 reason AS "Reason", source AS "Source", false AS "Correct" FROM catalog.latest
@@ -47,17 +54,10 @@ public sealed class DecisionImporter
         if (changes.Count > 0)
         {
             var ids = changes.SelectMany(pair => new[] { pair.Left, pair.Right }).Distinct().ToArray();
-            await database.Database.ExecuteSqlAsync($"""
-                UPDATE catalog.publications p SET review_at = NULL
-                WHERE p.track_id = ANY({ids}) AND p.review_at IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM catalog.latest d
-                    WHERE (d.first_id = p.track_id OR d.second_id = p.track_id)
-                    AND d.decided_at <= p.review_at)
-                """, cancellationToken);
+            await store.ReleaseReviewAsync(ids, cancellationToken);
             await store.RefreshGroupsAsync(ids, cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
         return changes.Count;
     }
 

@@ -247,7 +247,7 @@ public sealed class CatalogWaveTests : PlaybackFixture
         {
             "hidden" => CatalogSnapshot.Create([(next.Track.TrackId, CopyId, true)], hidden: [CopyId]),
             "suspended" => CatalogSnapshot.Create([(next.Track.TrackId, CopyId, true)], suspended: [CopyId]),
-            "unavailable" => CatalogSnapshot.Empty,
+            "unavailable" => CatalogSnapshot.Unavailable,
             _ => Catalog.Snapshot
         };
 

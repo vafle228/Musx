@@ -110,6 +110,26 @@ public sealed class CatalogSearchTests : PlaybackFixture
     }
 
     [Test]
+    public async Task Search_UsesOnlyPublicationIdsUntilRecovery_WhenSnapshotReadFails()
+    {
+        Catalog.Hits = [new(Audio, true), new(Yandex, true)];
+        Search.Results = [new(AudioId, Audio.Title, Audio.Artist, TimeSpan.FromSeconds(258), "music")];
+        Catalog.Snapshot = CatalogSnapshot.Unavailable;
+
+        var unavailable = await SearchAsync(new { query = Audio.Title });
+        Catalog.Snapshot = CatalogSnapshot.Empty;
+        var restored = await SearchAsync(new { query = Audio.Title });
+        Catalog.Snapshot = CatalogSnapshot.Create([(AudioId, YandexId, false)]);
+        var prohibited = await SearchAsync(new { query = Audio.Title });
+
+        unavailable.Items.Select(track => track.TrackId).Should().Equal(AudioId, YandexId);
+        unavailable.Variants.Should().BeNull();
+        restored.Items.Should().ContainSingle();
+        restored.Variants![AudioId].Single().TrackId.Should().Be(YandexId);
+        prohibited.Items.Select(track => track.TrackId).Should().Equal(AudioId, YandexId);
+    }
+
+    [Test]
     public async Task Search_HidesClosedTracks_WhenTextLookupTimesOutButRulesAreAvailable()
     {
         Catalog.Hits = null;

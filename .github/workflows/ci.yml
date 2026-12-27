@@ -25,11 +25,14 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 12
     env:
       MUSX_TEST_POSTGRES: Host=localhost;Database=musx_tests;Username=postgres;Password=ci-test-password
+      MUSX_PILOT_FFMPEG: ffmpeg
+      MUSX_PILOT_FPCALC: fpcalc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libchromaprint-tools
       - run: dotnet test backend/Musx.slnx --configuration Release
 
   web-and-compose:
@@ -55,6 +58,8 @@ jobs:
           curl --retry 20 --retry-delay 2 --retry-all-errors -fsS http://localhost:8080/api/health
           curl -fsS http://localhost:8080/api/openapi/v1.json | jq -S . > "$RUNNER_TEMP/openapi.json"
           jq -S . docs/contracts/openapi.json | diff -u - "$RUNNER_TEMP/openapi.json"
+      - name: Check Worker isolation, coverage and recovery with synthetic audio
+        run: python3 backend/tools/worker_smoke.py
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: npm run test:e2e

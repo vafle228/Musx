@@ -21,6 +21,7 @@ beforeEach(() => {
     if (path === '/api/collection') return Promise.resolve(Response.json({ likes: [], playlists: [], albums: [] }))
     if (path === '/api/imports/yandex') return Promise.resolve(Response.json({ hasData: false }))
     if (path === '/api/connections/yandex') return Promise.resolve(Response.json({ enabled: false, connected: false }))
+    if (path === '/api/admin/access') return Promise.resolve(Response.json({ grantId: null }))
     return api(path, init)
   })
 })
@@ -59,6 +60,7 @@ test('регистрация сбрасывает гостевой плеер и
 
   click('Профиль')
   expect(screen.getByText(profile.email)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Управление каталогом' })).toBeNull()
   click('История')
   click('Назад')
   expect(screen.getByText(profile.name)).toBeTruthy()

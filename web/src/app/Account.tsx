@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, IconButton, MusXLogo, type AppearanceValue } from '@musx/design'
 import { ApiError, request } from './api'
 import { useMusic } from './music'
@@ -11,6 +11,20 @@ import { YandexConnection } from './YandexConnection'
 import './account.css'
 
 type Account = ReturnType<typeof useAccount>
+const Administration = lazy(() => import('./administration/Administration'))
+
+function AdminEntry({ open }: { open: (id: string) => void }) {
+  const [grantId, setGrantId] = useState<string>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
+    void request('/admin/access', signal).then(response => response.json()).then(access => {
+      if (!signal.aborted && access?.grantId) setGrantId(access.grantId)
+    }).catch(() => {}) // Недоступность служебного раздела не мешает открыть профиль.
+    return () => controller.abort()
+  }, [])
+  return grantId && <Button variant="secondary" onClick={() => open(grantId)}>Управление каталогом</Button>
+}
 export type AccessMode = 'login' | 'register'
 
 export function RestoreAccount({ account }: { account: Account }) {
@@ -28,6 +42,7 @@ export function AccountPanel({ account, open, preferences, taste }: {
 }) {
   const { go, player } = useMusic()
   const [settings, setSettings] = useState(false)
+  const [grantId, setGrantId] = useState<string>()
   const [state, setState] = useState<'ready' | 'pending' | 'unsaved' | 'error'>('ready')
   const { profile, profileSave } = account
 
@@ -55,6 +70,10 @@ export function AccountPanel({ account, open, preferences, taste }: {
   if (settings) return <Settings profile={profile} save={account.edit} preferences={preferences}
     back={() => setSettings(false)} />
 
+  if (grantId) return <Suspense fallback={<p role="status">Открываем каталог…</p>}>
+    <Administration grantId={grantId} back={() => setGrantId(undefined)} />
+  </Suspense>
+
   return <>
     <h1>Профиль</h1>
     <Summary profile={profile} />
@@ -68,6 +87,7 @@ export function AccountPanel({ account, open, preferences, taste }: {
     </> : <div className="account-actions">
       <Button disabled={state === 'pending' || profileSave === 'saving'} onClick={() => setSettings(true)}>Настройки</Button>
       <Button variant="secondary" onClick={() => go('history')}>История</Button>
+      <AdminEntry open={setGrantId} />
       <Button variant="quiet" disabled={state === 'pending' || profileSave === 'saving' || preferences.status === 'saving'}
         onClick={() => logout()}>
         {state === 'pending' ? 'Выходим…' : 'Выйти'}

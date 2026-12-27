@@ -3,6 +3,8 @@ namespace Musx.Api.Exceptions;
 internal static class ApiErrorCodes
 {
     public const string Unauthorized = "unauthorized";
+    public const string AdministratorRequired = "administrator_required";
+    public const string RecognitionConflict = "recognition_conflict";
     public const string InvalidCredentials = "invalid_credentials";
     public const string InvalidResetLink = "invalid_reset_link";
     public const string AccountExists = "account_exists";

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Musx.Infrastructure/Musx.Infrastructure.csproj" />
+    <ProjectReference Include="../Musx.RecordingPilot/Musx.RecordingPilot.csproj" />
+  </ItemGroup>
+</Project>

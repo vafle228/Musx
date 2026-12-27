@@ -15,6 +15,12 @@ public class Program
         builder.Services.AddApi(builder.Configuration);
 
         await using var app = builder.Build();
+        if (args.FirstOrDefault() == "--recording-admin")
+        {
+            await app.Services.ChangeAdministratorAsync(args);
+            return;
+        }
+
         if (args.FirstOrDefault() == "--catalog-pairs")
         {
             await ImportPairsAsync(app.Services, args);
